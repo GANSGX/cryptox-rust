@@ -1865,13 +1865,6 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                                 }}
                                 className="flex shrink-0 items-center gap-0.5"
                               >
-                                {chatSearchResults.length > 0 && (
-                                  <span className="mr-1 text-[11.5px] tabular-nums text-zinc-400 select-none">
-                                    {Math.max(1, activeSearchMatchIdx + 1)}/
-                                    {chatSearchResults.length}
-                                    {chatSearchHasMore ? "+" : ""}
-                                  </span>
-                                )}
                                 <motion.button
                                   type="button"
                                   whileTap={{ scale: 0.86 }}
@@ -2033,49 +2026,50 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 </div>
               </div>
 
-              {/* Выпадашка результатов поиска с пружинным раскрытием сверху и постепенной пагинацией при скролле */}
-              <AnimatePresence>
-                {chatSearchOpen &&
-                  searchDropdownOpen &&
-                  (chatSearchQuery.trim().length > 0 || appliedDateRange) && (
-                    <motion.div
-                      key="chat-search-dropdown"
-                      style={{ originY: 0 }}
-                      initial={{
-                        opacity: 0,
-                        y: -10,
-                        scaleY: 0.9,
-                        scaleX: 0.985,
-                        filter: "blur(6px)",
-                      }}
-                      animate={{
-                        opacity: 1,
-                        y: 0,
-                        scaleY: 1,
-                        scaleX: 1,
-                        filter: "blur(0px)",
-                      }}
-                      exit={{
-                        opacity: 0,
-                        y: -8,
-                        scaleY: 0.92,
-                        scaleX: 0.985,
-                        filter: "blur(5px)",
-                      }}
-                      transition={{
-                        type: "spring",
-                        stiffness: 430,
-                        damping: 29,
-                        mass: 0.62,
-                      }}
-                      onScroll={handleSearchDropdownScroll}
-                      className={cn(
-                        "pointer-events-auto mt-2 max-h-[340px] w-full max-w-[740px] overflow-y-auto rounded-[20px] border p-1.5 shadow-2xl backdrop-blur-2xl",
-                        isDark
-                          ? "border-zinc-800/90 bg-[#181820]/96 text-zinc-100"
-                          : "border-zinc-200/90 bg-white/96 text-zinc-900"
-                      )}
-                    >
+              {/* Выпадашка результатов поиска строго по ширине капсулы ввода (между аватаром и календарём, как в ТГ) */}
+              <div className="pointer-events-none w-full max-w-[740px] pl-[66px] pr-[60px]">
+                <AnimatePresence>
+                  {chatSearchOpen &&
+                    searchDropdownOpen &&
+                    (chatSearchQuery.trim().length > 0 || appliedDateRange) && (
+                      <motion.div
+                        key="chat-search-dropdown"
+                        style={{ originY: 0 }}
+                        initial={{
+                          opacity: 0,
+                          y: -8,
+                          scaleY: 0.9,
+                          scaleX: 0.985,
+                          filter: "blur(6px)",
+                        }}
+                        animate={{
+                          opacity: 1,
+                          y: 0,
+                          scaleY: 1,
+                          scaleX: 1,
+                          filter: "blur(0px)",
+                        }}
+                        exit={{
+                          opacity: 0,
+                          y: -6,
+                          scaleY: 0.92,
+                          scaleX: 0.985,
+                          filter: "blur(5px)",
+                        }}
+                        transition={{
+                          type: "spring",
+                          stiffness: 430,
+                          damping: 29,
+                          mass: 0.62,
+                        }}
+                        onScroll={handleSearchDropdownScroll}
+                        className={cn(
+                          "pointer-events-auto mt-1 max-h-[340px] w-full overflow-y-auto rounded-[16px] border p-1.5 shadow-2xl backdrop-blur-2xl",
+                          isDark
+                            ? "border-zinc-800/90 bg-[#181820]/96 text-zinc-100"
+                            : "border-zinc-200/90 bg-white/96 text-zinc-900"
+                        )}
+                      >
                       {chatSearchResults.length === 0 ? (
                         <motion.div
                           initial={{ opacity: 0 }}
@@ -2171,7 +2165,8 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                       )}
                     </motion.div>
                   )}
-              </AnimatePresence>
+                </AnimatePresence>
+              </div>
             </header>
 
             {/* Полновысотная область скролла: сообщения затухают ТОЛЬКО в 12px-зазоре над самой шапкой (0..20px), оставаясь видимыми в полупрозрачном виде, как на скрине ТГ Web */}
