@@ -1532,9 +1532,9 @@ fn handle_client_wire_proto_inner(
             let peer_user_id = session_ref.peer_user_id();
 
             let req_limit = if req.limit == 0 {
-                50
+                100
             } else {
-                (req.limit as usize).clamp(1, 100)
+                (req.limit as usize).clamp(1, 200)
             };
             let history_page = if req.date_to_ms > 0
                 && let Some(storage) = &state.disk_storage
