@@ -741,6 +741,7 @@ pub enum ClientWireOp {
     CheckUsername = 11,
     EditChatMessage = 12,
     DeleteChatMessage = 13,
+    SearchChatMessages = 14,
 }
 
 impl ClientWireOp {
@@ -760,6 +761,7 @@ impl ClientWireOp {
             11 => Some(Self::CheckUsername),
             12 => Some(Self::EditChatMessage),
             13 => Some(Self::DeleteChatMessage),
+            14 => Some(Self::SearchChatMessages),
             _ => None,
         }
     }
@@ -849,6 +851,14 @@ pub struct ClientWireRequestProto {
     pub reply_to_text: String,
     #[prost(bool, tag = "15")]
     pub delete_for_everyone: bool,
+    #[prost(uint64, tag = "16")]
+    pub date_from_ms: u64,
+    #[prost(uint64, tag = "17")]
+    pub date_to_ms: u64,
+    #[prost(string, tag = "18")]
+    pub before_message_id_short: String,
+    #[prost(uint32, tag = "19")]
+    pub limit: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -943,6 +953,10 @@ pub struct ClientWireResponseProto {
     pub peers: Vec<ClientDirectoryPeerProto>,
     #[prost(message, repeated, tag = "17")]
     pub messages: Vec<ClientDecryptedMessageItemProto>,
+    #[prost(bool, tag = "18")]
+    pub has_more: bool,
+    #[prost(string, tag = "19")]
+    pub next_before_message_id_short: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]

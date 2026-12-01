@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Calendar,
   Check,
   CheckCheck,
   ChevronDown,
+  ChevronUp,
   Copy,
   Mic,
   MoreVertical,
@@ -136,6 +138,76 @@ function getReplyQuoteClasses(isMine: boolean, isDark: boolean): string {
   return "border-sky-500 bg-sky-50 hover:bg-sky-100/80";
 }
 
+function formatSearchResultDate(tsMs: number): string {
+  if (!tsMs) return "";
+  const now = new Date();
+  if (isSameCalendarDay(tsMs, now.getTime())) {
+    return new Date(tsMs).toLocaleTimeString("ru-RU", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  const d = new Date(tsMs);
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleDateString(
+    "ru-RU",
+    sameYear
+      ? { day: "numeric", month: "short" }
+      : { day: "numeric", month: "short", year: "2-digit" }
+  );
+}
+
+function renderHighlightedSnippet(text: string, query: string): React.ReactNode {
+  const clean = query.trim();
+  if (!clean) return text;
+  const lowerText = text.toLowerCase();
+  const lowerQuery = clean.toLowerCase();
+  const idx = lowerText.indexOf(lowerQuery);
+  if (idx === -1) return text;
+  const start = Math.max(0, idx - 24);
+  const prefix = start > 0 ? "…" : "";
+  const before = text.slice(start, idx);
+  const match = text.slice(idx, idx + clean.length);
+  const after = text.slice(idx + clean.length);
+  return (
+    <>
+      {prefix}
+      {before}
+      <span className="font-semibold text-sky-400">{match}</span>
+      {after}
+    </>
+  );
+}
+
+const MONTH_NAMES_RU = [
+  "Январь",
+  "Февраль",
+  "Март",
+  "Апрель",
+  "Май",
+  "Июнь",
+  "Июль",
+  "Август",
+  "Сентябрь",
+  "Октябрь",
+  "Ноябрь",
+  "Декабрь",
+];
+
+function buildCalendarDays(year: number, month: number): Array<Date | null> {
+  const firstDay = new Date(year, month, 1);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0
+  const cells: Array<Date | null> = [];
+  for (let i = 0; i < startOffset; i++) {
+    cells.push(null);
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    cells.push(new Date(year, month, d));
+  }
+  return cells;
+}
+
 /**
  * Анимированный SVG-самолётик оригами:
  * при появлении кнопки раскладывает левое и правое крыло из центрального бумажного сгиба,
@@ -252,6 +324,33 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   const [highlightedMessageId, setHighlightedMessageId] = useState<string>("");
   const [copiedToastVisible, setCopiedToastVisible] = useState<boolean>(false);
 
+  // Быстрый O(log N) поиск по переписке + календарь (день или период)
+  const [chatSearchOpen, setChatSearchOpen] = useState<boolean>(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState<string>("");
+  const [chatSearchResults, setChatSearchResults] = useState<
+    ClientDecryptedMessageItem[]
+  >([]);
+  const [chatSearchHasMore, setChatSearchHasMore] = useState<boolean>(false);
+  const [chatSearchNextCursor, setChatSearchNextCursor] = useState<string>("");
+  const [chatSearchLoading, setChatSearchLoading] = useState<boolean>(false);
+  const [chatSearchLoadingMore, setChatSearchLoadingMore] =
+    useState<boolean>(false);
+  const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState<number>(-1);
+  const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
+  const [calendarViewDate, setCalendarViewDate] = useState<Date>(
+    () => new Date()
+  );
+  const [calendarMode, setCalendarMode] = useState<"day" | "period">("day");
+  const [calStartDate, setCalStartDate] = useState<Date | null>(
+    () => new Date()
+  );
+  const [calEndDate, setCalEndDate] = useState<Date | null>(null);
+  const [appliedDateRange, setAppliedDateRange] = useState<{
+    fromMs: number;
+    toMs: number;
+    label: string;
+  } | null>(null);
+
   // Индикатор набора текста и непрочитанных сообщений (бинарный WebSocket)
   const [peerTyping, setPeerTyping] = useState<Record<string, number>>({});
   const [unreadByPeer, setUnreadByPeer] = useState<Record<string, number>>({});
@@ -264,6 +363,8 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const messageInputRef = useRef<HTMLInputElement | null>(null);
+  const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchSeqRef = useRef<number>(0);
   const isNearBottomRef = useRef<boolean>(true);
   const prevMessagesLenRef = useRef<number>(0);
   const lastTypingSentRef = useRef<number>(0);
@@ -432,6 +533,14 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
       setContextMenu(null);
       setReplyingToMessage(null);
       setEditingMessage(null);
+      setChatSearchOpen(false);
+      setChatSearchQuery("");
+      setChatSearchResults([]);
+      setChatSearchHasMore(false);
+      setChatSearchNextCursor("");
+      setActiveSearchMatchIdx(-1);
+      setAppliedDateRange(null);
+      setCalendarOpen(false);
       void loadChatHistory(selectedPeer);
     }
   }, [selectedPeer, activeUsername, loadChatHistory]);
@@ -443,10 +552,17 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
     };
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
-        if (deleteModalMessage) {
+        if (calendarOpen) {
+          setCalendarOpen(false);
+        } else if (deleteModalMessage) {
           setDeleteModalMessage(null);
         } else if (contextMenu) {
           setContextMenu(null);
+        } else if (chatSearchOpen) {
+          setChatSearchOpen(false);
+          setChatSearchQuery("");
+          setAppliedDateRange(null);
+          setChatSearchResults([]);
         } else if (editingMessage) {
           setEditingMessage(null);
           setMessageInput("");
@@ -461,7 +577,286 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
       window.removeEventListener("click", handleGlobalClick);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [contextMenu, deleteModalMessage, editingMessage, replyingToMessage]);
+  }, [
+    calendarOpen,
+    chatSearchOpen,
+    contextMenu,
+    deleteModalMessage,
+    editingMessage,
+    replyingToMessage,
+  ]);
+
+  // Мгновенный O(log N) поиск по сообщениям чата (текст + диапазон дат) с курсорной пагинацией
+  const runChatMessageSearch = useCallback(
+    async (
+      query: string,
+      dateRange: { fromMs: number; toMs: number } | null,
+      cursorShort: string,
+      append: boolean
+    ) => {
+      const peer = selectedPeerRef.current;
+      const caller = activeUserRef.current;
+      if (!peer || !caller) return;
+      if (!query.trim() && !dateRange) {
+        setChatSearchResults([]);
+        setChatSearchHasMore(false);
+        setChatSearchNextCursor("");
+        setActiveSearchMatchIdx(-1);
+        return;
+      }
+
+      const seq = ++searchSeqRef.current;
+      if (append) {
+        setChatSearchLoadingMore(true);
+      } else {
+        setChatSearchLoading(true);
+        // Мгновенный 0ms превью-поиск по уже загруженным сообщениям в памяти до ответа сервера
+        const qLower = query.trim().toLowerCase();
+        const instantMatches = messages
+          .filter((m) => {
+            if (qLower && !m.decrypted_text.toLowerCase().includes(qLower)) {
+              return false;
+            }
+            if (
+              dateRange &&
+              (m.timestamp_ms < dateRange.fromMs ||
+                m.timestamp_ms > dateRange.toMs)
+            ) {
+              return false;
+            }
+            return true;
+          })
+          .slice()
+          .reverse()
+          .slice(0, 20);
+        if (instantMatches.length > 0) {
+          setChatSearchResults(instantMatches);
+          setActiveSearchMatchIdx(0);
+        }
+      }
+
+      try {
+        const resp = await callClientWireProtobuf({
+          op: ClientWireOp.SearchChatMessages,
+          caller_username: caller,
+          peer_username: peer,
+          search_query: query.trim(),
+          date_from_ms: dateRange?.fromMs ?? 0,
+          date_to_ms: dateRange?.toMs ?? 0,
+          before_message_id_short: cursorShort,
+          limit: 20,
+        });
+        if (seq !== searchSeqRef.current) return;
+        if (resp.ok) {
+          setChatSearchResults((prev) =>
+            append ? [...prev, ...resp.messages] : resp.messages
+          );
+          setChatSearchHasMore(resp.has_more);
+          setChatSearchNextCursor(resp.next_before_message_id_short);
+          if (!append) {
+            setActiveSearchMatchIdx(resp.messages.length > 0 ? 0 : -1);
+          }
+        }
+      } finally {
+        if (seq === searchSeqRef.current) {
+          setChatSearchLoading(false);
+          setChatSearchLoadingMore(false);
+        }
+      }
+    },
+    [messages]
+  );
+
+  useEffect(() => {
+    if (!chatSearchOpen) return;
+    if (!chatSearchQuery.trim() && !appliedDateRange) {
+      setChatSearchResults([]);
+      setChatSearchHasMore(false);
+      setChatSearchNextCursor("");
+      setActiveSearchMatchIdx(-1);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runChatMessageSearch(chatSearchQuery, appliedDateRange, "", false);
+    }, 110);
+    return () => window.clearTimeout(timer);
+  }, [chatSearchOpen, chatSearchQuery, appliedDateRange, runChatMessageSearch]);
+
+  const handleSearchDropdownScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 60 &&
+      chatSearchHasMore &&
+      !chatSearchLoadingMore &&
+      chatSearchNextCursor
+    ) {
+      void runChatMessageSearch(
+        chatSearchQuery,
+        appliedDateRange,
+        chatSearchNextCursor,
+        true
+      );
+    }
+  };
+
+  const jumpToSearchResult = async (
+    msg: ClientDecryptedMessageItem,
+    idx?: number
+  ) => {
+    if (typeof idx === "number") {
+      setActiveSearchMatchIdx(idx);
+    }
+    const existingEl = document.getElementById(
+      `msg-bubble-${msg.message_id_short}`
+    );
+    if (existingEl) {
+      existingEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightedMessageId(msg.message_id_short);
+      window.setTimeout(() => {
+        setHighlightedMessageId((curr) =>
+          curr === msg.message_id_short ? "" : curr
+        );
+      }, 1700);
+      return;
+    }
+
+    // Если сообщение старое и ещё не подгружено в окно — запрашиваем исторический срез вокруг него за O(log N)
+    const peer = selectedPeerRef.current;
+    const caller = activeUserRef.current;
+    if (!peer || !caller) return;
+    const hist = await callClientWireProtobuf({
+      op: ClientWireOp.FetchChatHistory,
+      caller_username: caller,
+      peer_username: peer,
+      date_to_ms: msg.timestamp_ms + 1,
+      limit: 50,
+    });
+    if (hist.ok && hist.messages.length > 0) {
+      setMessages(hist.messages);
+      window.setTimeout(() => {
+        const el = document.getElementById(`msg-bubble-${msg.message_id_short}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          setHighlightedMessageId(msg.message_id_short);
+          window.setTimeout(() => {
+            setHighlightedMessageId((curr) =>
+              curr === msg.message_id_short ? "" : curr
+            );
+          }, 1700);
+        }
+      }, 60);
+    }
+  };
+
+  const stepSearchMatch = (direction: "older" | "newer") => {
+    if (chatSearchResults.length === 0) return;
+    let nextIdx = activeSearchMatchIdx;
+    if (direction === "older") {
+      nextIdx =
+        activeSearchMatchIdx < chatSearchResults.length - 1
+          ? activeSearchMatchIdx + 1
+          : chatSearchResults.length - 1;
+    } else {
+      nextIdx = activeSearchMatchIdx > 0 ? activeSearchMatchIdx - 1 : 0;
+    }
+    const target = chatSearchResults[nextIdx];
+    if (target) {
+      void jumpToSearchResult(target, nextIdx);
+    }
+  };
+
+  const handleOpenChatSearch = () => {
+    setChatSearchOpen(true);
+    window.setTimeout(() => {
+      chatSearchInputRef.current?.focus();
+    }, 30);
+  };
+
+  const handleCloseChatSearch = () => {
+    setChatSearchOpen(false);
+    setChatSearchQuery("");
+    setAppliedDateRange(null);
+    setChatSearchResults([]);
+    setChatSearchHasMore(false);
+    setChatSearchNextCursor("");
+    setActiveSearchMatchIdx(-1);
+    setCalendarOpen(false);
+  };
+
+  const handleCalendarDayClick = (day: Date) => {
+    if (calendarMode === "day") {
+      setCalStartDate(day);
+      setCalEndDate(null);
+      return;
+    }
+    if (!calStartDate || (calStartDate && calEndDate)) {
+      setCalStartDate(day);
+      setCalEndDate(null);
+    } else if (day.getTime() < calStartDate.getTime()) {
+      setCalEndDate(calStartDate);
+      setCalStartDate(day);
+    } else {
+      setCalEndDate(day);
+    }
+  };
+
+  const handleApplyCalendar = async () => {
+    if (!calStartDate) return;
+    const start = new Date(
+      calStartDate.getFullYear(),
+      calStartDate.getMonth(),
+      calStartDate.getDate(),
+      0,
+      0,
+      0,
+      0
+    ).getTime();
+    const endDateObj = calEndDate ?? calStartDate;
+    const end = new Date(
+      endDateObj.getFullYear(),
+      endDateObj.getMonth(),
+      endDateObj.getDate(),
+      23,
+      59,
+      59,
+      999
+    ).getTime();
+
+    const fmt = (d: Date) =>
+      d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+    const label =
+      calEndDate && !isSameCalendarDay(start, end)
+        ? `${fmt(calStartDate)} – ${fmt(endDateObj)}`
+        : fmt(calStartDate);
+
+    setCalendarOpen(false);
+    setChatSearchOpen(true);
+    setAppliedDateRange({ fromMs: start, toMs: end, label });
+
+    // В режиме «День» также сразу перескакиваем к сообщениям этого дня в ленте, если они есть
+    if (calendarMode === "day" && !chatSearchQuery.trim()) {
+      const peer = selectedPeerRef.current;
+      const caller = activeUserRef.current;
+      if (peer && caller) {
+        const resp = await callClientWireProtobuf({
+          op: ClientWireOp.SearchChatMessages,
+          caller_username: caller,
+          peer_username: peer,
+          date_from_ms: start,
+          date_to_ms: end,
+          limit: 20,
+        });
+        if (resp.ok) {
+          setChatSearchResults(resp.messages);
+          setChatSearchHasMore(resp.has_more);
+          setChatSearchNextCursor(resp.next_before_message_id_short);
+          if (resp.messages.length > 0) {
+            void jumpToSearchResult(resp.messages[0], 0);
+          }
+        }
+      }
+    }
+  };
 
   // Умная автопрокрутка: скроллит вниз при открытии чата, отправке своего сообщения или если юзер уже внизу ленты
   useEffect(() => {
@@ -1155,8 +1550,8 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
           </div>
         ) : (
           <>
-            {/* Верхняя плавающая капсула собеседника строго в ширину центральной колонки чата (740px, на одном уровне top-3 с левым сайдбаром) */}
-            <header className="pointer-events-none absolute inset-x-0 top-3 z-30 flex items-center justify-center px-4">
+            {/* Верхняя плавающая капсула собеседника (или строка поиска по переписке с календарём) */}
+            <header className="pointer-events-none absolute inset-x-0 top-3 z-30 flex flex-col items-center px-4">
               <div
                 className={cn(
                   "pointer-events-auto flex w-full max-w-[740px] items-center justify-between gap-3 rounded-full border px-3.5 py-2 shadow-xl",
@@ -1165,86 +1560,301 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                     : "border-zinc-200/90 bg-white"
                 )}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-3.5">
-                  <div
-                    className={cn(
-                      "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-xs",
-                      avatarGradientFor(activePeerObj.username)
-                    )}
-                  >
-                    {initials(
-                      activePeerObj.display_name || activePeerObj.username
-                    )}
-                    {activePeerObj.is_online && (
-                      <span
+                {chatSearchOpen ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCloseChatSearch}
+                      aria-label="Закрыть поиск"
+                      className={cn(
+                        "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-xs cursor-pointer",
+                        avatarGradientFor(activePeerObj.username)
+                      )}
+                    >
+                      {initials(
+                        activePeerObj.display_name || activePeerObj.username
+                      )}
+                    </button>
+
+                    <div
+                      className={cn(
+                        "flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border px-3.5",
+                        isDark
+                          ? "border-zinc-800/80 bg-[#23232d]"
+                          : "border-zinc-200 bg-zinc-100"
+                      )}
+                    >
+                      <Search className="h-[18px] w-[18px] shrink-0 text-zinc-400" />
+                      {appliedDateRange && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[12px] font-medium text-sky-400">
+                          {appliedDateRange.label}
+                          <button
+                            type="button"
+                            onClick={() => setAppliedDateRange(null)}
+                            className="hover:text-sky-200 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      )}
+                      <input
+                        ref={chatSearchInputRef}
+                        type="text"
+                        value={chatSearchQuery}
+                        onChange={(e) => setChatSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && chatSearchResults.length > 0) {
+                            e.preventDefault();
+                            stepSearchMatch(e.shiftKey ? "newer" : "older");
+                          }
+                        }}
+                        placeholder="Поиск"
+                        aria-label="Поиск по сообщениям"
                         className={cn(
-                          "absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 bg-emerald-500",
-                          isDark ? "border-[#17171f]" : "border-white"
+                          "h-full min-w-0 flex-1 bg-transparent text-[14.5px] outline-none",
+                          isDark
+                            ? "text-zinc-100 placeholder:text-zinc-500"
+                            : "text-zinc-900 placeholder:text-zinc-400"
                         )}
                       />
-                    )}
-                  </div>
 
-                  <div className="flex min-w-0 flex-col">
-                    <span className="truncate text-[16px] font-semibold leading-tight">
-                      {activePeerObj.display_name}
-                    </span>
-                    <span className="truncate text-[13px] text-zinc-400">
-                      {peerTyping[activePeerObj.username] ? (
-                        <span className="font-medium text-sky-400">
-                          печатает...
-                        </span>
-                      ) : activePeerObj.is_online ? (
-                        <span className="font-medium text-emerald-400">
-                          в сети
-                        </span>
-                      ) : (
-                        "был(а) недавно"
+                      {(chatSearchQuery || appliedDateRange) && (
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => stepSearchMatch("older")}
+                            disabled={chatSearchResults.length === 0}
+                            aria-label="Предыдущее совпадение"
+                            className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ChevronUp className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => stepSearchMatch("newer")}
+                            disabled={chatSearchResults.length === 0}
+                            aria-label="Следующее совпадение"
+                            className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ChevronDown className="h-4 w-4" />
+                          </button>
+                        </div>
                       )}
-                    </span>
-                  </div>
-                </div>
 
-                {/* Правый блок иконок шапки чата: Звонок, Поиск (лупа) и 3 вертикальные точки */}
-                <div className="flex shrink-0 items-center gap-1 pr-1">
-                  <button
-                    type="button"
-                    aria-label="Позвонить"
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
-                      isDark
-                        ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
-                        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-                    )}
-                  >
-                    <Phone className="h-5 w-5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Поиск в чате"
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
-                      isDark
-                        ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
-                        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-                    )}
-                  >
-                    <Search className="h-5 w-5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Меню чата"
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
-                      isDark
-                        ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
-                        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-                    )}
-                  >
-                    <MoreVertical className="h-5 w-5" />
-                  </button>
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (chatSearchQuery || appliedDateRange) {
+                            setChatSearchQuery("");
+                            setAppliedDateRange(null);
+                            setChatSearchResults([]);
+                          } else {
+                            handleCloseChatSearch();
+                          }
+                        }}
+                        aria-label="Очистить или закрыть поиск"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setCalendarOpen((v) => !v)}
+                      aria-label="Поиск по дате или периоду"
+                      className={cn(
+                        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer",
+                        calendarOpen || appliedDateRange
+                          ? "bg-sky-500/20 text-sky-400"
+                          : isDark
+                            ? "text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+                            : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                      )}
+                    >
+                      <Calendar className="h-5 w-5" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                      <div
+                        className={cn(
+                          "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-xs",
+                          avatarGradientFor(activePeerObj.username)
+                        )}
+                      >
+                        {initials(
+                          activePeerObj.display_name || activePeerObj.username
+                        )}
+                        {activePeerObj.is_online && (
+                          <span
+                            className={cn(
+                              "absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 bg-emerald-500",
+                              isDark ? "border-[#17171f]" : "border-white"
+                            )}
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex min-w-0 flex-col">
+                        <span className="truncate text-[16px] font-semibold leading-tight">
+                          {activePeerObj.display_name}
+                        </span>
+                        <span className="truncate text-[13px] text-zinc-400">
+                          {peerTyping[activePeerObj.username] ? (
+                            <span className="font-medium text-sky-400">
+                              печатает...
+                            </span>
+                          ) : activePeerObj.is_online ? (
+                            <span className="font-medium text-emerald-400">
+                              в сети
+                            </span>
+                          ) : (
+                            "был(а) недавно"
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Правый блок иконок шапки чата: Звонок, Поиск (лупа) и 3 вертикальные точки */}
+                    <div className="flex shrink-0 items-center gap-1 pr-1">
+                      <button
+                        type="button"
+                        aria-label="Позвонить"
+                        className={cn(
+                          "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
+                          isDark
+                            ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                        )}
+                      >
+                        <Phone className="h-5 w-5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenChatSearch}
+                        aria-label="Поиск в чате"
+                        className={cn(
+                          "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
+                          isDark
+                            ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                        )}
+                      >
+                        <Search className="h-5 w-5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Меню чата"
+                        className={cn(
+                          "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
+                          isDark
+                            ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                        )}
+                      >
+                        <MoreVertical className="h-5 w-5" />
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
+
+              {/* Выпадашка результатов поиска с постепенной пагинацией при скролле */}
+              <AnimatePresence>
+                {chatSearchOpen &&
+                  (chatSearchQuery.trim().length > 0 || appliedDateRange) && (
+                    <motion.div
+                      key="chat-search-dropdown"
+                      initial={{ opacity: 0, y: -6, scale: 0.985 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.985 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      onScroll={handleSearchDropdownScroll}
+                      className={cn(
+                        "pointer-events-auto mt-2 max-h-[340px] w-full max-w-[740px] overflow-y-auto rounded-[20px] border p-1.5 shadow-2xl backdrop-blur-2xl",
+                        isDark
+                          ? "border-zinc-800/90 bg-[#181820]/96 text-zinc-100"
+                          : "border-zinc-200/90 bg-white/96 text-zinc-900"
+                      )}
+                    >
+                      {chatSearchResults.length === 0 ? (
+                        <div className="py-6 text-center text-[13.5px] text-zinc-400">
+                          {chatSearchLoading
+                            ? "Поиск по истории..."
+                            : "Совпадений не найдено"}
+                        </div>
+                      ) : (
+                        <div className="space-y-0.5">
+                          {chatSearchResults.map((item, idx) => {
+                            const senderLabel = resolveSenderDisplayName(
+                              item.sender_username
+                            );
+                            const isActiveMatch = idx === activeSearchMatchIdx;
+                            return (
+                              <button
+                                key={`sr-${item.message_id_short}-${idx}`}
+                                type="button"
+                                onClick={() => void jumpToSearchResult(item, idx)}
+                                className={cn(
+                                  "flex w-full items-center gap-3 rounded-[14px] px-3 py-2 text-left transition-colors cursor-pointer",
+                                  isActiveMatch
+                                    ? isDark
+                                      ? "bg-white/[0.08]"
+                                      : "bg-sky-50"
+                                    : isDark
+                                      ? "hover:bg-white/[0.05]"
+                                      : "hover:bg-zinc-100"
+                                )}
+                              >
+                                <div
+                                  className={cn(
+                                    "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-xs",
+                                    avatarGradientFor(item.sender_username)
+                                  )}
+                                >
+                                  {initials(senderLabel)}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="truncate text-[14.5px] font-semibold">
+                                      {senderLabel}
+                                    </span>
+                                    <span className="shrink-0 text-[12px] text-zinc-400">
+                                      {formatSearchResultDate(item.timestamp_ms)}
+                                    </span>
+                                  </div>
+                                  <p
+                                    className={cn(
+                                      "mt-0.5 truncate text-[13.5px]",
+                                      isDark ? "text-zinc-300" : "text-zinc-600"
+                                    )}
+                                  >
+                                    {item.reply_to_text ? (
+                                      <span className="mr-1 text-zinc-400">
+                                        ↪
+                                      </span>
+                                    ) : null}
+                                    {renderHighlightedSnippet(
+                                      item.decrypted_text,
+                                      chatSearchQuery
+                                    )}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                          {chatSearchLoadingMore && (
+                            <div className="py-2 text-center text-[12px] text-zinc-400">
+                              Подгрузка следующих сообщений...
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </motion.div>
+                  )}
+              </AnimatePresence>
             </header>
 
             {/* Полновысотная область скролла: сообщения затухают ТОЛЬКО в 12px-зазоре над самой шапкой (0..20px), оставаясь видимыми в полупрозрачном виде, как на скрине ТГ Web */}
@@ -1669,6 +2279,202 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                         Удалить
                       </button>
                     </div>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Модальное окно календаря (переход к дню или выбор периода для поиска) */}
+            <AnimatePresence>
+              {calendarOpen && (
+                <motion.div
+                  key="calendar-modal-backdrop"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  onClick={() => setCalendarOpen(false)}
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4 backdrop-blur-xs"
+                >
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.92, y: 8 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: 8 }}
+                    transition={{
+                      type: "spring",
+                      stiffness: 440,
+                      damping: 30,
+                      mass: 0.6,
+                    }}
+                    onClick={(ev) => ev.stopPropagation()}
+                    className={cn(
+                      "w-full max-w-[340px] rounded-[22px] border p-4 shadow-2xl",
+                      isDark
+                        ? "border-zinc-800/90 bg-[#1e1e26] text-zinc-100"
+                        : "border-zinc-200 bg-white text-zinc-900"
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setCalendarOpen(false)}
+                          aria-label="Закрыть календарь"
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                        <span className="text-[16px] font-semibold">
+                          {MONTH_NAMES_RU[calendarViewDate.getMonth()]}{" "}
+                          {calendarViewDate.getFullYear()}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label="Предыдущий месяц"
+                          onClick={() =>
+                            setCalendarViewDate(
+                              (d) =>
+                                new Date(d.getFullYear(), d.getMonth() - 1, 1)
+                            )
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-sky-400 transition-colors hover:bg-white/[0.08] cursor-pointer"
+                        >
+                          <ChevronUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Следующий месяц"
+                          onClick={() =>
+                            setCalendarViewDate(
+                              (d) =>
+                                new Date(d.getFullYear(), d.getMonth() + 1, 1)
+                            )
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-sky-400 transition-colors hover:bg-white/[0.08] cursor-pointer"
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Переключатель режима: конкретный День или Период */}
+                    <div
+                      className={cn(
+                        "mt-3 grid grid-cols-2 rounded-xl p-1 text-[12.5px] font-medium",
+                        isDark ? "bg-zinc-900/80" : "bg-zinc-100"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarMode("day");
+                          setCalEndDate(null);
+                        }}
+                        className={cn(
+                          "rounded-lg py-1 transition-colors cursor-pointer",
+                          calendarMode === "day"
+                            ? "bg-sky-500 text-white shadow-xs"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        )}
+                      >
+                        День
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCalendarMode("period")}
+                        className={cn(
+                          "rounded-lg py-1 transition-colors cursor-pointer",
+                          calendarMode === "period"
+                            ? "bg-sky-500 text-white shadow-xs"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        )}
+                      >
+                        Период
+                      </button>
+                    </div>
+
+                    {/* Дни недели */}
+                    <div className="mt-3 grid grid-cols-7 text-center text-[12px] font-medium">
+                      {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map(
+                        (wd, idx) => (
+                          <div
+                            key={wd}
+                            className={cn(
+                              "py-1",
+                              idx >= 5 ? "text-rose-400" : "text-zinc-400"
+                            )}
+                          >
+                            {wd}
+                          </div>
+                        )
+                      )}
+                    </div>
+
+                    {/* Сетка чисел месяца */}
+                    <div className="mt-1 grid grid-cols-7 gap-y-1 text-center text-[13.5px]">
+                      {buildCalendarDays(
+                        calendarViewDate.getFullYear(),
+                        calendarViewDate.getMonth()
+                      ).map((day, idx) => {
+                        if (!day) {
+                          return <div key={`empty-${idx}`} />;
+                        }
+                        const dayMs = day.getTime();
+                        const todayMs = Date.now();
+                        const isFuture =
+                          dayMs > todayMs && !isSameCalendarDay(dayMs, todayMs);
+                        const isStart =
+                          calStartDate !== null &&
+                          isSameCalendarDay(dayMs, calStartDate.getTime());
+                        const isEnd =
+                          calEndDate !== null &&
+                          isSameCalendarDay(dayMs, calEndDate.getTime());
+                        const inRange =
+                          calStartDate !== null &&
+                          calEndDate !== null &&
+                          dayMs > calStartDate.getTime() &&
+                          dayMs < calEndDate.getTime();
+                        const isWeekend =
+                          day.getDay() === 0 || day.getDay() === 6;
+
+                        return (
+                          <button
+                            key={day.toISOString()}
+                            type="button"
+                            disabled={isFuture}
+                            onClick={() => handleCalendarDayClick(day)}
+                            className={cn(
+                              "mx-auto flex h-9 w-9 items-center justify-center rounded-full font-medium transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default",
+                              isStart || isEnd
+                                ? "bg-sky-500 text-white shadow-sm"
+                                : inRange
+                                  ? "bg-sky-500/20 text-sky-300"
+                                  : isWeekend
+                                    ? "text-rose-400/80 hover:bg-white/[0.06]"
+                                    : isDark
+                                      ? "text-zinc-200 hover:bg-white/[0.06]"
+                                      : "text-zinc-800 hover:bg-zinc-100"
+                            )}
+                          >
+                            {day.getDate()}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!calStartDate}
+                      onClick={() => void handleApplyCalendar()}
+                      className="mt-4 w-full rounded-xl bg-sky-500 py-2.5 text-[14px] font-semibold text-white shadow-md transition-colors hover:bg-sky-400 disabled:opacity-45 cursor-pointer"
+                    >
+                      {calendarMode === "period"
+                        ? "Показать за период"
+                        : "Перейти к дате"}
+                    </button>
                   </motion.div>
                 </motion.div>
               )}

@@ -673,6 +673,106 @@ impl EncryptedStorageEngine {
         })
     }
 
+    /// Формирует 16-байтную границу `UUIDv7` для заданной метки времени `ts_ms` (в миллисекундах)
+    /// для O(log N) диапазонной выборки по датам в B+Tree индексе `redb`.
+    #[must_use]
+    pub fn uuidv7_bound_for_timestamp(ts_ms: u64, fill_tail: u8) -> [u8; 16] {
+        let mut bytes = [fill_tail; 16];
+        let ts48 = ts_ms & 0x0000_FFFF_FFFF_FFFF;
+        bytes[0] = ((ts48 >> 40) & 0xFF) as u8;
+        bytes[1] = ((ts48 >> 32) & 0xFF) as u8;
+        bytes[2] = ((ts48 >> 24) & 0xFF) as u8;
+        bytes[3] = ((ts48 >> 16) & 0xFF) as u8;
+        bytes[4] = ((ts48 >> 8) & 0xFF) as u8;
+        bytes[5] = (ts48 & 0xFF) as u8;
+        bytes
+    }
+
+    /// Курсорная обратная выборка (от новых к старым) конвертов канала из `redb`
+    /// с O(log N) ограничением по диапазону дат `[date_from_ms ..= date_to_ms]` через префикс `UUIDv7`.
+    pub fn fetch_channel_range_desc_from_disk(
+        &self,
+        tenant_id: TenantId,
+        channel_id: ChannelId,
+        date_from_ms: Option<u64>,
+        date_to_ms: Option<u64>,
+        before_cursor: Option<MessageId>,
+        limit: usize,
+    ) -> Result<(Vec<EncryptedEnvelope>, bool), StorageError> {
+        let capped_limit = limit.clamp(1, 200);
+        self.l2_reads.fetch_add(1, Ordering::Relaxed);
+
+        let mut lower_bound = [0u8; 48];
+        lower_bound[..16].copy_from_slice(tenant_id.as_bytes());
+        lower_bound[16..32].copy_from_slice(channel_id.as_bytes());
+        if let Some(from_ms) = date_from_ms.filter(|&v| v > 0) {
+            lower_bound[32..48].copy_from_slice(&Self::uuidv7_bound_for_timestamp(from_ms, 0x00));
+        }
+
+        let mut upper_bound = [0u8; 48];
+        upper_bound[..16].copy_from_slice(tenant_id.as_bytes());
+        upper_bound[16..32].copy_from_slice(channel_id.as_bytes());
+        match date_to_ms.filter(|&v| v > 0) {
+            Some(to_ms) => {
+                upper_bound[32..48].copy_from_slice(&Self::uuidv7_bound_for_timestamp(to_ms, 0xFF));
+            }
+            None => upper_bound[32..48].fill(0xFF),
+        }
+
+        if let Some(cursor) = before_cursor {
+            let mut cursor_48 = [0u8; 48];
+            cursor_48[..16].copy_from_slice(tenant_id.as_bytes());
+            cursor_48[16..32].copy_from_slice(channel_id.as_bytes());
+            cursor_48[32..48].copy_from_slice(cursor.as_bytes());
+            if cursor_48 < upper_bound {
+                upper_bound = cursor_48;
+            }
+        }
+
+        if lower_bound > upper_bound {
+            return Ok((Vec::new(), false));
+        }
+
+        let read_txn = self
+            .db
+            .begin_read()
+            .map_err(|e| StorageError::Redb(e.to_string()))?;
+        let table = read_txn
+            .open_table(MESSAGES_TIMELINE_TABLE)
+            .map_err(|e| StorageError::Redb(e.to_string()))?;
+
+        let mut out_desc = Vec::with_capacity(capped_limit);
+        let mut has_more = false;
+
+        let iter = if before_cursor.is_some_and(|c| upper_bound[32..48] == *c.as_bytes()) {
+            table
+                .range(lower_bound..upper_bound)
+                .map_err(|e| StorageError::Redb(e.to_string()))?
+        } else {
+            table
+                .range(lower_bound..=upper_bound)
+                .map_err(|e| StorageError::Redb(e.to_string()))?
+        };
+
+        for (idx, item) in iter.rev().enumerate() {
+            if idx == capped_limit {
+                has_more = true;
+                break;
+            }
+            let (k_guard, v_guard) = item.map_err(|e| StorageError::Redb(e.to_string()))?;
+            let k_val = k_guard.value();
+            let raw = self.open_disk_record(
+                tenant_id,
+                b"table:messages_timeline_v1:",
+                &k_val,
+                v_guard.value(),
+            )?;
+            out_desc.push(EncryptedEnvelope::from_wire_bytes(&raw)?);
+        }
+
+        Ok((out_desc, has_more))
+    }
+
     // =========================================================================
     // 4. WRITE-BEHIND FLUSH СХЛОПНУТЫХ СТАТУСОВ ПРОЧТЕНИЯ (Read Watermarks)
     // =========================================================================

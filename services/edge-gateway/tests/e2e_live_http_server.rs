@@ -616,6 +616,38 @@ async fn test_cold_reboot_account_email_password_and_chat_persistence_in_redb() 
         .await;
         assert_eq!(hist_alice_after.messages.len(), 2);
 
+        // 6. Проверяем мгновенный O(log N) поиск по переписке (текст + диапазон дат UUIDv7 + пагинация курсором)
+        let search_page1 = call_proto(ClientWireRequestProto {
+            op: ClientWireOp::SearchChatMessages as i32,
+            caller_username: "alice_ceo".to_string(),
+            peer_username: "vadim_dev".to_string(),
+            search_query: "сообщение".to_string(),
+            limit: 1,
+            ..ClientWireRequestProto::default()
+        })
+        .await;
+        assert!(search_page1.ok, "Search page 1: {}", search_page1.error_message);
+        assert_eq!(search_page1.messages.len(), 1);
+        assert!(search_page1.has_more, "Должна быть вторая страница результатов");
+        assert!(!search_page1.next_before_message_id_short.is_empty());
+
+        let search_page2 = call_proto(ClientWireRequestProto {
+            op: ClientWireOp::SearchChatMessages as i32,
+            caller_username: "alice_ceo".to_string(),
+            peer_username: "vadim_dev".to_string(),
+            search_query: "сообщение".to_string(),
+            before_message_id_short: search_page1.next_before_message_id_short.clone(),
+            limit: 5,
+            ..ClientWireRequestProto::default()
+        })
+        .await;
+        assert!(search_page2.ok, "Search page 2: {}", search_page2.error_message);
+        assert_eq!(search_page2.messages.len(), 1);
+        assert_ne!(
+            search_page1.messages[0].message_id_short,
+            search_page2.messages[0].message_id_short
+        );
+
         server_task.abort();
     }
 }

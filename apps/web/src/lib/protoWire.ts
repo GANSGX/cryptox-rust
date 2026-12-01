@@ -15,6 +15,7 @@ export const ClientWireOp = {
   CheckUsername: 11,
   EditChatMessage: 12,
   DeleteChatMessage: 13,
+  SearchChatMessages: 14,
 } as const;
 
 export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
@@ -35,6 +36,10 @@ export interface ClientWireRequest {
   reply_to_sender?: string;
   reply_to_text?: string;
   delete_for_everyone?: boolean;
+  date_from_ms?: number;
+  date_to_ms?: number;
+  before_message_id_short?: string;
+  limit?: number;
 }
 
 export interface ClientDirectoryPeer {
@@ -85,6 +90,8 @@ export interface ClientWireResponse {
   absorbed_sidecar_failures: number;
   peers: ClientDirectoryPeer[];
   messages: ClientDecryptedMessageItem[];
+  has_more: boolean;
+  next_before_message_id_short: string;
 }
 
 export interface ClientWireWsEvent {
@@ -113,7 +120,11 @@ const ClientWireRequestProtoType = new protobuf.Type("ClientWireRequestProto")
   .add(new protobuf.Field("reply_to_message_id_short", 12, "string"))
   .add(new protobuf.Field("reply_to_sender", 13, "string"))
   .add(new protobuf.Field("reply_to_text", 14, "string"))
-  .add(new protobuf.Field("delete_for_everyone", 15, "bool"));
+  .add(new protobuf.Field("delete_for_everyone", 15, "bool"))
+  .add(new protobuf.Field("date_from_ms", 16, "uint64"))
+  .add(new protobuf.Field("date_to_ms", 17, "uint64"))
+  .add(new protobuf.Field("before_message_id_short", 18, "string"))
+  .add(new protobuf.Field("limit", 19, "uint32"));
 
 const ClientDirectoryPeerProtoType = new protobuf.Type("ClientDirectoryPeerProto")
   .add(new protobuf.Field("username", 1, "string"))
@@ -160,7 +171,9 @@ const ClientWireResponseProtoType = new protobuf.Type("ClientWireResponseProto")
   .add(new protobuf.Field("storage_records_written", 14, "uint64"))
   .add(new protobuf.Field("absorbed_sidecar_failures", 15, "uint64"))
   .add(new protobuf.Field("peers", 16, "ClientDirectoryPeerProto", "repeated"))
-  .add(new protobuf.Field("messages", 17, "ClientDecryptedMessageItemProto", "repeated"));
+  .add(new protobuf.Field("messages", 17, "ClientDecryptedMessageItemProto", "repeated"))
+  .add(new protobuf.Field("has_more", 18, "bool"))
+  .add(new protobuf.Field("next_before_message_id_short", 19, "string"));
 
 const ClientWireWsEventProtoType = new protobuf.Type("ClientWireWsEventProto")
   .add(new protobuf.Field("event_type", 1, "string"))
@@ -201,6 +214,10 @@ export function encodeClientWireRequest(req: ClientWireRequest): Uint8Array {
     reply_to_sender: req.reply_to_sender ?? "",
     reply_to_text: req.reply_to_text ?? "",
     delete_for_everyone: Boolean(req.delete_for_everyone),
+    date_from_ms: req.date_from_ms ?? 0,
+    date_to_ms: req.date_to_ms ?? 0,
+    before_message_id_short: req.before_message_id_short ?? "",
+    limit: req.limit ?? 0,
   });
   return ClientWireRequestProtoType.encode(msg).finish();
 }
@@ -232,6 +249,8 @@ export function decodeClientWireResponse(bytes: Uint8Array): ClientWireResponse 
     storage_disk_commits: toNum(raw.storage_disk_commits),
     storage_records_written: toNum(raw.storage_records_written),
     absorbed_sidecar_failures: toNum(raw.absorbed_sidecar_failures),
+    has_more: Boolean(raw.has_more),
+    next_before_message_id_short: String(raw.next_before_message_id_short ?? ""),
     peers: rawPeers.map((p: Record<string, unknown>) => ({
       username: String(p.username ?? ""),
       display_name: String(p.display_name ?? ""),

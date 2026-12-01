@@ -1531,14 +1531,43 @@ fn handle_client_wire_proto_inner(
             let channel_id = session_ref.channel_id();
             let peer_user_id = session_ref.peer_user_id();
 
-            let Ok(history_page) = state.fetch_merged_channel_history(
-                &caller.active_token,
-                channel_id,
-                None,
-                50,
-                now_ms,
-            ) else {
-                return proto_err_resp("Ошибка чтения истории чата");
+            let req_limit = if req.limit == 0 {
+                50
+            } else {
+                (req.limit as usize).clamp(1, 100)
+            };
+            let history_page = if req.date_to_ms > 0
+                && let Some(storage) = &state.disk_storage
+                && let Ok((mut desc_envs, _)) = storage.fetch_channel_range_desc_from_disk(
+                    state.tenant_id,
+                    channel_id,
+                    if req.date_from_ms > 0 {
+                        Some(req.date_from_ms)
+                    } else {
+                        None
+                    },
+                    Some(req.date_to_ms),
+                    None,
+                    req_limit,
+                ) {
+                desc_envs.reverse();
+                cryptox_proto::ChannelHistoryPageProto {
+                    channel_id: channel_id.to_vec(),
+                    envelopes: desc_envs,
+                    next_before_cursor: Vec::new(),
+                    has_more: false,
+                }
+            } else {
+                let Ok(hp) = state.fetch_merged_channel_history(
+                    &caller.active_token,
+                    channel_id,
+                    None,
+                    req_limit,
+                    now_ms,
+                ) else {
+                    return proto_err_resp("Ошибка чтения истории чата");
+                };
+                hp
             };
 
             let peer_read_watermark_bytes: Option<Vec<u8>> = state
@@ -1949,6 +1978,193 @@ fn handle_client_wire_proto_inner(
 
             ClientWireResponseProto {
                 ok: true,
+                ..ClientWireResponseProto::default()
+            }
+        }
+        Some(ClientWireOp::SearchChatMessages) => {
+            let caller_norm = state.resolve_identifier(&req.caller_username);
+            let peer_norm = state.resolve_identifier(&req.peer_username);
+            let Some(caller) = state.client_enclaves.get(&caller_norm).map(|r| Arc::clone(&*r))
+            else {
+                return proto_err_resp("Актор не найден");
+            };
+            let Some(session_ref) = caller.sessions.get(&peer_norm) else {
+                return ClientWireResponseProto {
+                    ok: true,
+                    ..ClientWireResponseProto::default()
+                };
+            };
+            let channel_id = session_ref.channel_id();
+            let peer_user_id = session_ref.peer_user_id();
+
+            let page_limit = if req.limit == 0 {
+                20
+            } else {
+                (req.limit as usize).clamp(1, 50)
+            };
+            let query_lower = req.search_query.trim().to_lowercase();
+            let date_from = (req.date_from_ms > 0).then_some(req.date_from_ms);
+            let date_to = (req.date_to_ms > 0).then_some(req.date_to_ms);
+            let cursor_short = req.before_message_id_short.trim().to_string();
+
+            let mut cursor_msg_id: Option<MessageId> = None;
+            if !cursor_short.is_empty()
+                && cursor_short.len() >= 12
+                && let Ok(ts_ms) = u64::from_str_radix(&cursor_short[..12], 16)
+            {
+                let bound =
+                    EncryptedStorageEngine::uuidv7_bound_for_timestamp(ts_ms, 0xFF);
+                cursor_msg_id = MessageId::from_slice(&bound).ok();
+            }
+
+            let caller_deleted_ids: Vec<String> = state
+                .persisted_accounts
+                .get(&caller_norm)
+                .map(|acc| acc.deleted_for_me_message_ids.clone())
+                .unwrap_or_default();
+
+            let peer_read_watermark_bytes: Option<Vec<u8>> = state
+                .gateway
+                .presence_service()
+                .get_read_watermark(&caller.active_token, channel_id, peer_user_id, now_ms)
+                .ok()
+                .flatten()
+                .or_else(|| {
+                    state.disk_storage.as_ref().and_then(|s| {
+                        s.get_read_watermark(state.tenant_id, channel_id, peer_user_id)
+                            .ok()
+                            .flatten()
+                    })
+                })
+                .map(|wm| wm.last_read_message_id);
+
+            let mut matched: Vec<ClientDecryptedMessageItemProto> =
+                Vec::with_capacity(page_limit + 1);
+            let mut has_more = false;
+            let mut last_scanned_short = String::new();
+            let mut seen_cursor_passed = cursor_short.is_empty();
+
+            if let Some(storage) = &state.disk_storage {
+                let mut batch_cursor = cursor_msg_id;
+                let mut scanned_total = 0usize;
+                const MAX_SCAN_PER_CALL: usize = 5_000;
+
+                while matched.len() <= page_limit && scanned_total < MAX_SCAN_PER_CALL {
+                    let Ok((batch, disk_has_more)) = storage.fetch_channel_range_desc_from_disk(
+                        state.tenant_id,
+                        channel_id,
+                        date_from,
+                        date_to,
+                        batch_cursor,
+                        100,
+                    ) else {
+                        break;
+                    };
+                    if batch.is_empty() {
+                        break;
+                    }
+                    scanned_total += batch.len();
+
+                    for env in &batch {
+                        let mid_hex = bytes_to_hex(&env.message_id);
+                        let mid_short = mid_hex[..12.min(mid_hex.len())].to_string();
+                        if !seen_cursor_passed {
+                            if mid_short == cursor_short {
+                                seen_cursor_passed = true;
+                            }
+                            continue;
+                        }
+                        last_scanned_short = mid_short.clone();
+
+                        if caller_deleted_ids.iter().any(|d| d == &mid_short) {
+                            continue;
+                        }
+                        let Ok(parsed_payload) = session_ref
+                            .decrypt_historical_message(
+                                &caller.identity,
+                                &XChaCha20Poly1305Provider,
+                                env,
+                            )
+                            .map(|bytes| E2eeRichMessagePayloadProto::decode_or_plain_utf8(&bytes))
+                        else {
+                            continue;
+                        };
+
+                        if !query_lower.is_empty()
+                            && !parsed_payload.text.to_lowercase().contains(&query_lower)
+                        {
+                            continue;
+                        }
+
+                        if matched.len() == page_limit {
+                            has_more = true;
+                            break;
+                        }
+
+                        let sender_uid = UserId::from_slice(&env.sender_user_id)
+                            .unwrap_or_else(|_| UserId::new_v7());
+                        let is_mine = sender_uid == caller.identity.user_id();
+                        let sender_uname = if is_mine {
+                            caller.username.clone()
+                        } else {
+                            peer_norm.clone()
+                        };
+                        let msg_ts_ms = MessageId::from_slice(&env.message_id)
+                            .map(|m| m.timestamp_ms())
+                            .unwrap_or(now_ms);
+                        let is_read_by_peer = is_mine
+                            && peer_read_watermark_bytes.as_ref().is_some_and(|wm_bytes| {
+                                wm_bytes.as_slice() >= env.message_id.as_slice()
+                            });
+
+                        matched.push(ClientDecryptedMessageItemProto {
+                            sender_username: sender_uname,
+                            ratchet_step: env.ratchet_step,
+                            message_id_short: mid_short,
+                            timestamp_ms: msg_ts_ms,
+                            is_read_by_peer,
+                            decrypted_text: parsed_payload.text,
+                            wire_bytes_len: 0,
+                            nonce_hex: String::new(),
+                            ciphertext_hex: String::new(),
+                            signature_hex_short: String::new(),
+                            reply_to_message_id_short: parsed_payload.reply_to_message_id_short,
+                            reply_to_sender: parsed_payload.reply_to_sender,
+                            reply_to_text: parsed_payload.reply_to_text,
+                            is_edited: parsed_payload.is_edited,
+                        });
+                    }
+
+                    if has_more || !disk_has_more {
+                        break;
+                    }
+                    batch_cursor = batch
+                        .last()
+                        .and_then(|e| MessageId::from_slice(&e.message_id).ok());
+                    if batch_cursor.is_none() {
+                        break;
+                    }
+                }
+                if !has_more && scanned_total >= MAX_SCAN_PER_CALL {
+                    has_more = true;
+                }
+            }
+
+            let next_cursor = if has_more {
+                matched
+                    .last()
+                    .map(|m| m.message_id_short.clone())
+                    .unwrap_or(last_scanned_short)
+            } else {
+                String::new()
+            };
+
+            ClientWireResponseProto {
+                ok: true,
+                channel_id_hex: bytes_to_hex(channel_id.as_bytes()),
+                messages: matched,
+                has_more,
+                next_before_message_id_short: next_cursor,
                 ..ClientWireResponseProto::default()
             }
         }
