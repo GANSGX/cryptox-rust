@@ -1505,9 +1505,9 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                   }}
                   onClick={(ev) => ev.stopPropagation()}
                   className={cn(
-                    "fixed z-50 w-52 overflow-hidden rounded-xl border py-1.5 shadow-2xl backdrop-blur-2xl",
+                    "fixed z-50 w-[208px] overflow-hidden rounded-[14px] border p-1 shadow-2xl backdrop-blur-2xl",
                     isDark
-                      ? "border-zinc-800/80 bg-[#17212b]/95 text-zinc-100"
+                      ? "border-zinc-800/85 bg-[#1c1c24]/95 text-zinc-100"
                       : "border-zinc-200/90 bg-white/95 text-zinc-800"
                   )}
                 >
@@ -1515,14 +1515,14 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                     type="button"
                     onClick={() => handleStartReply(contextMenu.message)}
                     className={cn(
-                      "flex w-full items-center gap-4 px-4 py-2 text-left text-[13.5px] font-normal transition-colors cursor-pointer",
-                      isDark ? "hover:bg-white/[0.06]" : "hover:bg-zinc-100"
+                      "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
+                      isDark ? "hover:bg-white/[0.08]" : "hover:bg-zinc-100"
                     )}
                   >
                     <Reply
                       className={cn(
-                        "h-[18px] w-[18px] shrink-0 stroke-[1.75]",
-                        isDark ? "text-zinc-300" : "text-zinc-600"
+                        "h-[18px] w-[18px] shrink-0 stroke-[1.8]",
+                        isDark ? "text-zinc-200" : "text-zinc-700"
                       )}
                     />
                     <span>Ответить</span>
@@ -1534,14 +1534,14 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                         type="button"
                         onClick={() => handleStartEdit(contextMenu.message)}
                         className={cn(
-                          "flex w-full items-center gap-4 px-4 py-2 text-left text-[13.5px] font-normal transition-colors cursor-pointer",
-                          isDark ? "hover:bg-white/[0.06]" : "hover:bg-zinc-100"
+                          "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
+                          isDark ? "hover:bg-white/[0.08]" : "hover:bg-zinc-100"
                         )}
                       >
                         <Pencil
                           className={cn(
-                            "h-[18px] w-[18px] shrink-0 stroke-[1.75]",
-                            isDark ? "text-zinc-300" : "text-zinc-600"
+                            "h-[18px] w-[18px] shrink-0 stroke-[1.8]",
+                            isDark ? "text-zinc-200" : "text-zinc-700"
                           )}
                         />
                         <span>Изменить</span>
@@ -1552,14 +1552,14 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                     type="button"
                     onClick={() => handleCopyMessageText(contextMenu.message)}
                     className={cn(
-                      "flex w-full items-center gap-4 px-4 py-2 text-left text-[13.5px] font-normal transition-colors cursor-pointer",
-                      isDark ? "hover:bg-white/[0.06]" : "hover:bg-zinc-100"
+                      "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
+                      isDark ? "hover:bg-white/[0.08]" : "hover:bg-zinc-100"
                     )}
                   >
                     <Copy
                       className={cn(
-                        "h-[18px] w-[18px] shrink-0 stroke-[1.75]",
-                        isDark ? "text-zinc-300" : "text-zinc-600"
+                        "h-[18px] w-[18px] shrink-0 stroke-[1.8]",
+                        isDark ? "text-zinc-200" : "text-zinc-700"
                       )}
                     />
                     <span>Копировать текст</span>
@@ -1569,16 +1569,13 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                     type="button"
                     onClick={() => handleOpenDeleteModal(contextMenu.message)}
                     className={cn(
-                      "flex w-full items-center gap-4 px-4 py-2 text-left text-[13.5px] font-normal transition-colors cursor-pointer",
-                      isDark ? "hover:bg-white/[0.06]" : "hover:bg-zinc-100"
+                      "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
+                      isDark
+                        ? "text-rose-400 hover:bg-rose-500/12"
+                        : "text-rose-600 hover:bg-rose-50"
                     )}
                   >
-                    <Trash2
-                      className={cn(
-                        "h-[18px] w-[18px] shrink-0 stroke-[1.75]",
-                        isDark ? "text-zinc-300" : "text-zinc-600"
-                      )}
-                    />
+                    <Trash2 className="h-[18px] w-[18px] shrink-0 stroke-[1.8]" />
                     <span>Удалить</span>
                   </button>
                 </motion.div>
