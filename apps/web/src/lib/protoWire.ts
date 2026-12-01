@@ -16,7 +16,31 @@ export const ClientWireOp = {
   EditChatMessage: 12,
   DeleteChatMessage: 13,
   SearchChatMessages: 14,
+  UploadVoiceChunk: 15,
+  FetchVoiceChunks: 16,
+  DiscardVoiceUpload: 17,
 } as const;
+
+export const VOICE_CHUNK_SIZE_BYTES = 32_768;
+
+/**
+ * Генерирует 16-байтный UUIDv7-совместимый идентификатор голосового медиа (32 hex-символа)
+ * с префиксом `timestamp_ms` (48 бит) и криптостойким случайным хвостом `crypto.getRandomValues`.
+ */
+export function generateVoiceMediaIdHex(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const nowMs = BigInt(Date.now());
+  bytes[0] = Number((nowMs >> 40n) & 0xffn);
+  bytes[1] = Number((nowMs >> 32n) & 0xffn);
+  bytes[2] = Number((nowMs >> 24n) & 0xffn);
+  bytes[3] = Number((nowMs >> 16n) & 0xffn);
+  bytes[4] = Number((nowMs >> 8n) & 0xffn);
+  bytes[5] = Number(nowMs & 0xffn);
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
 
@@ -40,6 +64,14 @@ export interface ClientWireRequest {
   date_to_ms?: number;
   before_message_id_short?: string;
   limit?: number;
+  voice_media_id?: string;
+  voice_chunk_index?: number;
+  voice_total_chunks?: number;
+  voice_chunk_data?: Uint8Array;
+  voice_duration_ms?: number;
+  voice_mime_type?: string;
+  voice_total_bytes?: number;
+  voice_waveform?: Uint8Array;
 }
 
 export interface ClientDirectoryPeer {
@@ -70,6 +102,12 @@ export interface ClientDecryptedMessageItem {
   reply_to_sender: string;
   reply_to_text: string;
   is_edited: boolean;
+  voice_media_id?: string;
+  voice_duration_ms?: number;
+  voice_mime_type?: string;
+  voice_total_chunks?: number;
+  voice_total_bytes?: number;
+  voice_waveform?: Uint8Array;
 }
 
 export interface ClientWireResponse {
@@ -92,6 +130,9 @@ export interface ClientWireResponse {
   messages: ClientDecryptedMessageItem[];
   has_more: boolean;
   next_before_message_id_short: string;
+  voice_media_id: string;
+  voice_chunks: Uint8Array[];
+  voice_total_chunks: number;
 }
 
 export interface ClientWireWsEvent {
@@ -124,7 +165,15 @@ const ClientWireRequestProtoType = new protobuf.Type("ClientWireRequestProto")
   .add(new protobuf.Field("date_from_ms", 16, "uint64"))
   .add(new protobuf.Field("date_to_ms", 17, "uint64"))
   .add(new protobuf.Field("before_message_id_short", 18, "string"))
-  .add(new protobuf.Field("limit", 19, "uint32"));
+  .add(new protobuf.Field("limit", 19, "uint32"))
+  .add(new protobuf.Field("voice_media_id", 20, "string"))
+  .add(new protobuf.Field("voice_chunk_index", 21, "uint32"))
+  .add(new protobuf.Field("voice_total_chunks", 22, "uint32"))
+  .add(new protobuf.Field("voice_chunk_data", 23, "bytes"))
+  .add(new protobuf.Field("voice_duration_ms", 24, "uint32"))
+  .add(new protobuf.Field("voice_mime_type", 25, "string"))
+  .add(new protobuf.Field("voice_total_bytes", 26, "uint32"))
+  .add(new protobuf.Field("voice_waveform", 27, "bytes"));
 
 const ClientDirectoryPeerProtoType = new protobuf.Type("ClientDirectoryPeerProto")
   .add(new protobuf.Field("username", 1, "string"))
@@ -152,7 +201,13 @@ const ClientDecryptedMessageItemProtoType = new protobuf.Type("ClientDecryptedMe
   .add(new protobuf.Field("reply_to_message_id_short", 11, "string"))
   .add(new protobuf.Field("reply_to_sender", 12, "string"))
   .add(new protobuf.Field("reply_to_text", 13, "string"))
-  .add(new protobuf.Field("is_edited", 14, "bool"));
+  .add(new protobuf.Field("is_edited", 14, "bool"))
+  .add(new protobuf.Field("voice_media_id", 15, "string"))
+  .add(new protobuf.Field("voice_duration_ms", 16, "uint32"))
+  .add(new protobuf.Field("voice_mime_type", 17, "string"))
+  .add(new protobuf.Field("voice_total_chunks", 18, "uint32"))
+  .add(new protobuf.Field("voice_total_bytes", 19, "uint32"))
+  .add(new protobuf.Field("voice_waveform", 20, "bytes"));
 
 const ClientWireResponseProtoType = new protobuf.Type("ClientWireResponseProto")
   .add(new protobuf.Field("ok", 1, "bool"))
@@ -173,7 +228,10 @@ const ClientWireResponseProtoType = new protobuf.Type("ClientWireResponseProto")
   .add(new protobuf.Field("peers", 16, "ClientDirectoryPeerProto", "repeated"))
   .add(new protobuf.Field("messages", 17, "ClientDecryptedMessageItemProto", "repeated"))
   .add(new protobuf.Field("has_more", 18, "bool"))
-  .add(new protobuf.Field("next_before_message_id_short", 19, "string"));
+  .add(new protobuf.Field("next_before_message_id_short", 19, "string"))
+  .add(new protobuf.Field("voice_media_id", 20, "string"))
+  .add(new protobuf.Field("voice_chunks", 21, "bytes", "repeated"))
+  .add(new protobuf.Field("voice_total_chunks", 22, "uint32"));
 
 const ClientWireWsEventProtoType = new protobuf.Type("ClientWireWsEventProto")
   .add(new protobuf.Field("event_type", 1, "string"))
@@ -197,6 +255,12 @@ function toNum(v: unknown): number {
   return 0;
 }
 
+function toBytes(v: unknown): Uint8Array {
+  if (v instanceof Uint8Array) return v;
+  if (Array.isArray(v)) return new Uint8Array(v);
+  return new Uint8Array(0);
+}
+
 export function encodeClientWireRequest(req: ClientWireRequest): Uint8Array {
   const msg = ClientWireRequestProtoType.create({
     op: req.op,
@@ -218,6 +282,14 @@ export function encodeClientWireRequest(req: ClientWireRequest): Uint8Array {
     date_to_ms: req.date_to_ms ?? 0,
     before_message_id_short: req.before_message_id_short ?? "",
     limit: req.limit ?? 0,
+    voice_media_id: req.voice_media_id ?? "",
+    voice_chunk_index: req.voice_chunk_index ?? 0,
+    voice_total_chunks: req.voice_total_chunks ?? 0,
+    voice_chunk_data: req.voice_chunk_data ?? new Uint8Array(0),
+    voice_duration_ms: req.voice_duration_ms ?? 0,
+    voice_mime_type: req.voice_mime_type ?? "",
+    voice_total_bytes: req.voice_total_bytes ?? 0,
+    voice_waveform: req.voice_waveform ?? new Uint8Array(0),
   });
   return ClientWireRequestProtoType.encode(msg).finish();
 }
@@ -228,10 +300,12 @@ export function decodeClientWireResponse(bytes: Uint8Array): ClientWireResponse 
     defaults: true,
     arrays: true,
     longs: Number,
+    bytes: Uint8Array,
   }) as Record<string, unknown>;
 
   const rawPeers = Array.isArray(raw.peers) ? raw.peers : [];
   const rawMsgs = Array.isArray(raw.messages) ? raw.messages : [];
+  const rawVoiceChunks = Array.isArray(raw.voice_chunks) ? raw.voice_chunks : [];
 
   return {
     ok: Boolean(raw.ok),
@@ -251,6 +325,9 @@ export function decodeClientWireResponse(bytes: Uint8Array): ClientWireResponse 
     absorbed_sidecar_failures: toNum(raw.absorbed_sidecar_failures),
     has_more: Boolean(raw.has_more),
     next_before_message_id_short: String(raw.next_before_message_id_short ?? ""),
+    voice_media_id: String(raw.voice_media_id ?? ""),
+    voice_chunks: rawVoiceChunks.map((c: unknown) => toBytes(c)),
+    voice_total_chunks: toNum(raw.voice_total_chunks),
     peers: rawPeers.map((p: Record<string, unknown>) => ({
       username: String(p.username ?? ""),
       display_name: String(p.display_name ?? ""),
@@ -278,6 +355,12 @@ export function decodeClientWireResponse(bytes: Uint8Array): ClientWireResponse 
       reply_to_sender: String(m.reply_to_sender ?? ""),
       reply_to_text: String(m.reply_to_text ?? ""),
       is_edited: Boolean(m.is_edited),
+      voice_media_id: String(m.voice_media_id ?? ""),
+      voice_duration_ms: toNum(m.voice_duration_ms),
+      voice_mime_type: String(m.voice_mime_type ?? ""),
+      voice_total_chunks: toNum(m.voice_total_chunks),
+      voice_total_bytes: toNum(m.voice_total_bytes),
+      voice_waveform: toBytes(m.voice_waveform),
     })),
   };
 }

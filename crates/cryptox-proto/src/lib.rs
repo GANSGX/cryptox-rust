@@ -742,6 +742,9 @@ pub enum ClientWireOp {
     EditChatMessage = 12,
     DeleteChatMessage = 13,
     SearchChatMessages = 14,
+    UploadVoiceChunk = 15,
+    FetchVoiceChunks = 16,
+    DiscardVoiceUpload = 17,
 }
 
 impl ClientWireOp {
@@ -762,12 +765,15 @@ impl ClientWireOp {
             12 => Some(Self::EditChatMessage),
             13 => Some(Self::DeleteChatMessage),
             14 => Some(Self::SearchChatMessages),
+            15 => Some(Self::UploadVoiceChunk),
+            16 => Some(Self::FetchVoiceChunks),
+            17 => Some(Self::DiscardVoiceUpload),
             _ => None,
         }
     }
 }
 
-/// Внутренняя E2EE-полезная нагрузка сообщения (текст + цитата Reply + флаг редактирования),
+/// Внутренняя E2EE-полезная нагрузка сообщения (текст + цитата Reply + флаг редактирования + метаданные голосового),
 /// шифруемая ВНУТРИ `EncryptedEnvelope.ciphertext` (`XChaCha20-Poly1305`) с магическим префиксом `CXR1`.
 #[derive(Clone, PartialEq, Eq, Message)]
 pub struct E2eeRichMessagePayloadProto {
@@ -781,6 +787,18 @@ pub struct E2eeRichMessagePayloadProto {
     pub reply_to_text: String,
     #[prost(bool, tag = "5")]
     pub is_edited: bool,
+    #[prost(string, tag = "6")]
+    pub voice_media_id: String,
+    #[prost(uint32, tag = "7")]
+    pub voice_duration_ms: u32,
+    #[prost(string, tag = "8")]
+    pub voice_mime_type: String,
+    #[prost(uint32, tag = "9")]
+    pub voice_total_chunks: u32,
+    #[prost(uint32, tag = "10")]
+    pub voice_total_bytes: u32,
+    #[prost(bytes = "vec", tag = "11")]
+    pub voice_waveform: Vec<u8>,
 }
 
 impl E2eeRichMessagePayloadProto {
@@ -792,6 +810,7 @@ impl E2eeRichMessagePayloadProto {
             && self.reply_to_sender.is_empty()
             && self.reply_to_text.is_empty()
             && !self.is_edited
+            && self.voice_media_id.is_empty()
         {
             return self.text.as_bytes().to_vec();
         }
@@ -811,10 +830,7 @@ impl E2eeRichMessagePayloadProto {
         }
         Self {
             text: String::from_utf8_lossy(raw_decrypted).to_string(),
-            reply_to_message_id_short: String::new(),
-            reply_to_sender: String::new(),
-            reply_to_text: String::new(),
-            is_edited: false,
+            ..Self::default()
         }
     }
 }
@@ -859,6 +875,22 @@ pub struct ClientWireRequestProto {
     pub before_message_id_short: String,
     #[prost(uint32, tag = "19")]
     pub limit: u32,
+    #[prost(string, tag = "20")]
+    pub voice_media_id: String,
+    #[prost(uint32, tag = "21")]
+    pub voice_chunk_index: u32,
+    #[prost(uint32, tag = "22")]
+    pub voice_total_chunks: u32,
+    #[prost(bytes = "vec", tag = "23")]
+    pub voice_chunk_data: Vec<u8>,
+    #[prost(uint32, tag = "24")]
+    pub voice_duration_ms: u32,
+    #[prost(string, tag = "25")]
+    pub voice_mime_type: String,
+    #[prost(uint32, tag = "26")]
+    pub voice_total_bytes: u32,
+    #[prost(bytes = "vec", tag = "27")]
+    pub voice_waveform: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -915,6 +947,18 @@ pub struct ClientDecryptedMessageItemProto {
     pub reply_to_text: String,
     #[prost(bool, tag = "14")]
     pub is_edited: bool,
+    #[prost(string, tag = "15")]
+    pub voice_media_id: String,
+    #[prost(uint32, tag = "16")]
+    pub voice_duration_ms: u32,
+    #[prost(string, tag = "17")]
+    pub voice_mime_type: String,
+    #[prost(uint32, tag = "18")]
+    pub voice_total_chunks: u32,
+    #[prost(uint32, tag = "19")]
+    pub voice_total_bytes: u32,
+    #[prost(bytes = "vec", tag = "20")]
+    pub voice_waveform: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -957,6 +1001,12 @@ pub struct ClientWireResponseProto {
     pub has_more: bool,
     #[prost(string, tag = "19")]
     pub next_before_message_id_short: String,
+    #[prost(string, tag = "20")]
+    pub voice_media_id: String,
+    #[prost(bytes = "vec", repeated, tag = "21")]
+    pub voice_chunks: Vec<Vec<u8>>,
+    #[prost(uint32, tag = "22")]
+    pub voice_total_chunks: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]

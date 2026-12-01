@@ -15,7 +15,7 @@
 ![unsafe](https://img.shields.io/badge/unsafe__code-forbid-success?style=flat-square)
 ![clippy](https://img.shields.io/badge/clippy-0_warnings-success?style=flat-square)
 ![sonar](https://img.shields.io/badge/SonarQube-0_issues-success?style=flat-square)
-![tests](https://img.shields.io/badge/tests-32_passing-success?style=flat-square)
+![tests](https://img.shields.io/badge/tests-33_passing-success?style=flat-square)
 
 </div>
 
@@ -88,7 +88,8 @@ cryptox-rust/
 - Персистентная история: слияние `redb` и RAM по UUIDv7
 - Ответы, редактирование, удаление «для себя» и «для всех»
 - Поиск по переписке за `O(log N)` по диапазону UUIDv7 с курсорной пагинацией
-- Индикатор набора, онлайн-статусы, отметки прочтения
+- Чанковое E2EE-хранилище голосовых сообщений (`voice_chunks_v1`, 32 КБ чанки, `XChaCha20-Poly1305` + `AES-256-GCM`)
+- Индикатор набора и записи голосового, онлайн-статусы, отметки прочтения
 - Rate limiting, Circuit Breakers, Prometheus-метрики, health-пробы
 
 </td>
@@ -97,6 +98,7 @@ cryptox-rust/
 **Клиент**
 - Бинарный протокол Protobuf по HTTP и WebSocket
 - Optimistic UI: отправка сообщения за 0 мс
+- Голосовые сообщения: живая вейвформа, пауза/дозапись, предпрослушивание, скраббинг и скорости `1× / 1.5× / 2×`
 - Группировка сообщений, разделители дат, хвостики баблов
 - Контекстное меню: ответить, изменить, копировать, удалить
 - Поиск в чате с выпадающим списком результатов и навигацией `↑` `↓`

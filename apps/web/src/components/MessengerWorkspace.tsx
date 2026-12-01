@@ -18,10 +18,19 @@ import {
 } from "lucide-react";
 import { type WallpaperVariant } from "./TelegramPatternWallpapers";
 import {
+  formatVoiceDurationShort,
+  pickSupportedVoiceMimeType,
+  quantizeWaveformTo64Bars,
+  VoiceMessageBubblePlayer,
+  VoiceRecorderComposerBar,
+} from "./VoiceAudioComponents";
+import {
   callClientWireProtobuf,
   ClientWireOp,
   decodeWsProtoEvent,
   encodeWsProtoEvent,
+  generateVoiceMediaIdHex,
+  VOICE_CHUNK_SIZE_BYTES,
   type ClientDecryptedMessageItem,
   type ClientDirectoryPeer,
 } from "../lib/protoWire";
@@ -50,6 +59,43 @@ interface MessageContextMenuState {
   x: number;
   y: number;
   message: ClientDecryptedMessageItem;
+}
+
+interface ActiveVoiceRecordingSession {
+  mediaId: string;
+  peer: string;
+  mimeType: string;
+  stream: MediaStream;
+  audioCtx: AudioContext;
+  analyser: AnalyserNode;
+  recorder: MediaRecorder;
+  rawChunks: Uint8Array[];
+  pendingQueue: Uint8Array;
+  nextChunkIndex: number;
+  uploadChain: Promise<void>;
+  accumulatedMs: number;
+  segmentStartPerfMs: number;
+  rawWaveformSamples: number[];
+  rafId: number;
+  lastBarSamplePerfMs: number;
+  lastWsSignalMs: number;
+  aborted: boolean;
+}
+
+function formatMessageSummaryLabel(msg: ClientDecryptedMessageItem): string {
+  if (msg.voice_media_id) {
+    return `🎤 Голосовое сообщение (${formatVoiceDurationShort(msg.voice_duration_ms ?? 0)})`;
+  }
+  return msg.decrypted_text;
+}
+
+function concatUint8Arrays(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (a.length === 0) return b;
+  if (b.length === 0) return a;
+  const merged = new Uint8Array(a.length + b.length);
+  merged.set(a, 0);
+  merged.set(b, a.length);
+  return merged;
 }
 
 const AVATAR_GRADIENTS = [
@@ -406,11 +452,36 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
     label: string;
   } | null>(null);
 
-  // Индикатор набора текста и непрочитанных сообщений (бинарный WebSocket)
+  // Индикатор набора текста, записи голосового и непрочитанных сообщений (бинарный WebSocket)
   const [peerTyping, setPeerTyping] = useState<Record<string, number>>({});
+  const [peerRecordingVoice, setPeerRecordingVoice] = useState<
+    Record<string, number>
+  >({});
   const [unreadByPeer, setUnreadByPeer] = useState<Record<string, number>>({});
   const [showScrollToBottom, setShowScrollToBottom] = useState<boolean>(false);
   const [unseenBelowCount, setUnseenBelowCount] = useState<number>(0);
+
+  // Рекордер голосовых сообщений (живая вейвформа, пауза/дозапись, предпрослушивание, потоковая загрузка чанков)
+  const [voiceRecorderState, setVoiceRecorderState] = useState<
+    "idle" | "recording" | "paused"
+  >("idle");
+  const [voiceElapsedMs, setVoiceElapsedMs] = useState<number>(0);
+  const [voiceLiveBars, setVoiceLiveBars] = useState<number[]>([]);
+  const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
+  const [voiceUploadedChunks, setVoiceUploadedChunks] = useState<number>(0);
+
+  // Плеер голосовых сообщений в бабблах чата
+  const [playingVoiceMediaId, setPlayingVoiceMediaId] = useState<string>("");
+  const [isVoiceAudioPlaying, setIsVoiceAudioPlaying] =
+    useState<boolean>(false);
+  const [voicePlaybackProgress, setVoicePlaybackProgress] = useState<number>(0);
+  const [voicePlaybackTimeMs, setVoicePlaybackTimeMs] = useState<number>(0);
+  const [voicePlaybackRate, setVoicePlaybackRate] = useState<1 | 1.5 | 2>(1);
+  const [loadingVoiceMediaId, setLoadingVoiceMediaId] = useState<string>("");
+  const [loadingVoiceProgress, setLoadingVoiceProgress] = useState<number>(0);
+  const [listenedVoiceIds, setListenedVoiceIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const wsRef = useRef<WebSocket | null>(null);
   const selectedPeerRef = useRef<string>("");
@@ -427,10 +498,17 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   const prevLastMsgKeyRef = useRef<string>("");
   const highlightTimerRef = useRef<number | undefined>(undefined);
   const lastTypingSentRef = useRef<number>(0);
+  const voiceRecordingSessionRef =
+    useRef<ActiveVoiceRecordingSession | null>(null);
+  const voicePreviewUrlRef = useRef<string | null>(null);
+  const voiceBlobUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const voicePlayerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voicePlaybackRateRef = useRef<1 | 1.5 | 2>(1);
 
   selectedPeerRef.current = selectedPeer;
   activeUserRef.current = activeUsername;
   messagesRef.current = messages;
+  voicePlaybackRateRef.current = voicePlaybackRate;
 
   // Параллельная подгрузка существующих переписок для формирования списка личных чатов без задержек
   const syncPeerSummaries = useCallback(async (peers: ClientDirectoryPeer[]) => {
@@ -452,7 +530,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
             if (hist.ok && hist.messages.length > 0) {
               const last = hist.messages[hist.messages.length - 1];
               nextSummaries[p.username] = {
-                lastText: last.decrypted_text,
+                lastText: formatMessageSummaryLabel(last),
                 timestampMs: last.timestamp_ms,
                 isMine: last.sender_username === caller,
                 isReadByPeer: last.is_read_by_peer,
@@ -521,7 +599,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
             setChatSummaries((prev) => ({
               ...prev,
               [peerUsername]: {
-                lastText: last.decrypted_text,
+                lastText: formatMessageSummaryLabel(last),
                 timestampMs: last.timestamp_ms,
                 isMine: last.sender_username === activeUserRef.current,
                 isReadByPeer: last.is_read_by_peer,
@@ -1131,6 +1209,13 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 [ev.sender]: Date.now(),
               }));
             }
+          } else if (ev.event_type === "recording_voice") {
+            if (ev.recipient === activeUserRef.current) {
+              setPeerRecordingVoice((prev) => ({
+                ...prev,
+                [ev.sender]: Date.now(),
+              }));
+            }
           }
         }
       };
@@ -1150,6 +1235,18 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
         const next: Record<string, number> = {};
         for (const [k, ts] of Object.entries(prev)) {
           if (now - ts < 3000) {
+            next[k] = ts;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setPeerRecordingVoice((prev) => {
+        let changed = false;
+        const next: Record<string, number> = {};
+        for (const [k, ts] of Object.entries(prev)) {
+          if (now - ts < 3200) {
             next[k] = ts;
           } else {
             changed = true;
@@ -1275,7 +1372,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
       setChatSummaries((prevSum) => ({
         ...prevSum,
         [peer]: {
-          lastText: last ? last.decrypted_text : "",
+          lastText: last ? formatMessageSummaryLabel(last) : "",
           timestampMs: last ? last.timestamp_ms : 0,
           isMine: last ? last.sender_username === activeUsername : false,
           isReadByPeer: last ? last.is_read_by_peer : false,
@@ -1352,7 +1449,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
 
     const replyIdShort = currentReply?.message_id_short ?? "";
     const replySender = currentReply?.sender_username ?? "";
-    const replyText = currentReply?.decrypted_text ?? "";
+    const replyText = currentReply ? formatMessageSummaryLabel(currentReply) : "";
 
     // 2. Оптимистично добавляем сообщение в ленту чата и превью слева за 0 мс
     const optimisticId = `opt-${nowMs}`;
@@ -1423,6 +1520,588 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   };
 
   const activePeerObj = directoryPeers.find((p) => p.username === selectedPeer);
+
+  const revokeVoicePreviewUrl = useCallback(() => {
+    if (voicePreviewUrlRef.current) {
+      URL.revokeObjectURL(voicePreviewUrlRef.current);
+      voicePreviewUrlRef.current = null;
+    }
+    setVoicePreviewUrl(null);
+  }, []);
+
+  const teardownVoiceHardware = useCallback(
+    (sess: ActiveVoiceRecordingSession | null) => {
+      if (!sess) return;
+      if (sess.rafId) {
+        window.cancelAnimationFrame(sess.rafId);
+      }
+      sess.stream.getTracks().forEach((t) => t.stop());
+      if (sess.audioCtx.state !== "closed") {
+        void sess.audioCtx.close().catch(() => {});
+      }
+    },
+    []
+  );
+
+  // Очистка микрофона и ObjectURL кэша при размонтировании или смене чата
+  useEffect(() => {
+    const urlCache = voiceBlobUrlCacheRef.current;
+    return () => {
+      const activeRec = voiceRecordingSessionRef.current;
+      if (activeRec) {
+        activeRec.aborted = true;
+        teardownVoiceHardware(activeRec);
+      }
+      if (voicePlayerAudioRef.current) {
+        voicePlayerAudioRef.current.pause();
+        voicePlayerAudioRef.current = null;
+      }
+      revokeVoicePreviewUrl();
+      urlCache.forEach((u) => URL.revokeObjectURL(u));
+      urlCache.clear();
+    };
+  }, [revokeVoicePreviewUrl, teardownVoiceHardware]);
+
+  const cancelVoiceRecording = useCallback(() => {
+    const sess = voiceRecordingSessionRef.current;
+    voiceRecordingSessionRef.current = null;
+    revokeVoicePreviewUrl();
+    setVoiceRecorderState("idle");
+    setVoiceElapsedMs(0);
+    setVoiceLiveBars([]);
+    setVoiceUploadedChunks(0);
+    if (!sess) return;
+
+    sess.aborted = true;
+    try {
+      if (sess.recorder.state !== "inactive") {
+        sess.recorder.stop();
+      }
+    } catch {
+      // Игнорируем
+    }
+    teardownVoiceHardware(sess);
+
+    if (sess.nextChunkIndex > 0) {
+      void callClientWireProtobuf({
+        op: ClientWireOp.DiscardVoiceUpload,
+        caller_username: activeUserRef.current,
+        peer_username: sess.peer,
+        voice_media_id: sess.mediaId,
+      }).catch(() => {});
+    }
+  }, [revokeVoicePreviewUrl, teardownVoiceHardware]);
+
+  useEffect(() => {
+    if (voiceRecordingSessionRef.current) {
+      cancelVoiceRecording();
+    }
+  }, [selectedPeer, cancelVoiceRecording]);
+
+  const sendWsRecordingVoiceSignal = useCallback((peerUsername: string) => {
+    if (
+      wsRef.current &&
+      wsRef.current.readyState === WebSocket.OPEN &&
+      peerUsername
+    ) {
+      const frame = encodeWsProtoEvent({
+        event_type: "recording_voice",
+        sender: activeUserRef.current,
+        recipient: peerUsername,
+        wire_bytes_len: 0,
+        timestamp_ms: Date.now(),
+      });
+      wsRef.current.send(frame);
+    }
+  }, []);
+
+  const pumpPendingVoiceChunks = useCallback(
+    (sess: ActiveVoiceRecordingSession, flushRemainder: boolean) => {
+      while (
+        !sess.aborted &&
+        (sess.pendingQueue.length >= VOICE_CHUNK_SIZE_BYTES ||
+          (flushRemainder && sess.pendingQueue.length > 0))
+      ) {
+        const takeLen = Math.min(
+          VOICE_CHUNK_SIZE_BYTES,
+          sess.pendingQueue.length
+        );
+        const slice = sess.pendingQueue.slice(0, takeLen);
+        sess.pendingQueue = sess.pendingQueue.slice(takeLen);
+        const chunkIdx = sess.nextChunkIndex;
+        sess.nextChunkIndex += 1;
+
+        sess.uploadChain = sess.uploadChain.then(async () => {
+          if (sess.aborted) return;
+          const resp = await callClientWireProtobuf({
+            op: ClientWireOp.UploadVoiceChunk,
+            caller_username: activeUserRef.current,
+            peer_username: sess.peer,
+            voice_media_id: sess.mediaId,
+            voice_chunk_index: chunkIdx,
+            voice_chunk_data: slice,
+          });
+          if (resp.ok && !sess.aborted) {
+            setVoiceUploadedChunks(chunkIdx + 1);
+          }
+        });
+      }
+    },
+    []
+  );
+
+  const startVoiceWaveformLoop = useCallback(
+    (sess: ActiveVoiceRecordingSession) => {
+      const timeDomainBuf = new Uint8Array(sess.analyser.fftSize);
+      const tick = () => {
+        if (
+          sess.aborted ||
+          voiceRecordingSessionRef.current?.mediaId !== sess.mediaId
+        ) {
+          return;
+        }
+        const nowPerf = performance.now();
+        if (sess.recorder.state === "recording") {
+          const totalMs = sess.accumulatedMs + (nowPerf - sess.segmentStartPerfMs);
+          setVoiceElapsedMs(totalMs);
+
+          if (nowPerf - sess.lastBarSamplePerfMs >= 44) {
+            sess.lastBarSamplePerfMs = nowPerf;
+            sess.analyser.getByteTimeDomainData(timeDomainBuf);
+            let sumSq = 0;
+            let peak = 0;
+            for (let i = 0; i < timeDomainBuf.length; i++) {
+              const centered = (timeDomainBuf[i] - 128) / 128;
+              const abs = Math.abs(centered);
+              sumSq += centered * centered;
+              if (abs > peak) peak = abs;
+            }
+            const rms = Math.sqrt(sumSq / timeDomainBuf.length);
+            const blended = Math.min(1, rms * 2.4 + peak * 0.65);
+            sess.rawWaveformSamples.push(blended);
+            setVoiceLiveBars((prev) =>
+              prev.length >= 240 ? [...prev.slice(-239), blended] : [...prev, blended]
+            );
+          }
+
+          const nowWall = Date.now();
+          if (nowWall - sess.lastWsSignalMs >= 1600) {
+            sess.lastWsSignalMs = nowWall;
+            sendWsRecordingVoiceSignal(sess.peer);
+          }
+        }
+        sess.rafId = window.requestAnimationFrame(tick);
+      };
+      sess.rafId = window.requestAnimationFrame(tick);
+    },
+    [sendWsRecordingVoiceSignal]
+  );
+
+  const handleStartVoiceRecording = async () => {
+    const peer = selectedPeerRef.current;
+    if (!peer || !navigator.mediaDevices?.getUserMedia) return;
+
+    if (voicePlayerAudioRef.current) {
+      voicePlayerAudioRef.current.pause();
+      setIsVoiceAudioPlaying(false);
+    }
+    setEditingMessage(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      const mimeType = pickSupportedVoiceMimeType();
+      const audioCtx = new AudioContext();
+      const sourceNode = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.55;
+      sourceNode.connect(analyser);
+
+      const recorder = mimeType
+        ? new MediaRecorder(stream, {
+            mimeType,
+            audioBitsPerSecond: 48_000,
+          })
+        : new MediaRecorder(stream);
+
+      const nowPerf = performance.now();
+      const sess: ActiveVoiceRecordingSession = {
+        mediaId: generateVoiceMediaIdHex(),
+        peer,
+        mimeType: recorder.mimeType || mimeType || "audio/webm",
+        stream,
+        audioCtx,
+        analyser,
+        recorder,
+        rawChunks: [],
+        pendingQueue: new Uint8Array(0),
+        nextChunkIndex: 0,
+        uploadChain: Promise.resolve(),
+        accumulatedMs: 0,
+        segmentStartPerfMs: nowPerf,
+        rawWaveformSamples: [],
+        rafId: 0,
+        lastBarSamplePerfMs: nowPerf,
+        lastWsSignalMs: Date.now(),
+        aborted: false,
+      };
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (sess.aborted || ev.data.size === 0) return;
+        void ev.data.arrayBuffer().then((buf) => {
+          if (sess.aborted) return;
+          const arr = new Uint8Array(buf);
+          sess.rawChunks.push(arr);
+          sess.pendingQueue = concatUint8Arrays(sess.pendingQueue, arr);
+          pumpPendingVoiceChunks(sess, false);
+        });
+      };
+
+      voiceRecordingSessionRef.current = sess;
+      revokeVoicePreviewUrl();
+      setVoiceElapsedMs(0);
+      setVoiceLiveBars([]);
+      setVoiceUploadedChunks(0);
+      setVoiceRecorderState("recording");
+
+      recorder.start(250);
+      sendWsRecordingVoiceSignal(peer);
+      startVoiceWaveformLoop(sess);
+    } catch {
+      // Пользователь отклонил доступ к микрофону или аудиоустройство недоступно
+    }
+  };
+
+  const handlePauseVoiceRecording = () => {
+    const sess = voiceRecordingSessionRef.current;
+    if (!sess || sess.recorder.state !== "recording") return;
+    sess.accumulatedMs += performance.now() - sess.segmentStartPerfMs;
+    setVoiceElapsedMs(sess.accumulatedMs);
+    sess.recorder.requestData();
+    sess.recorder.pause();
+    setVoiceRecorderState("paused");
+
+    window.setTimeout(() => {
+      if (sess.aborted || sess.rawChunks.length === 0) return;
+      revokeVoicePreviewUrl();
+      const blob = new Blob(sess.rawChunks as BlobPart[], {
+        type: sess.mimeType,
+      });
+      const url = URL.createObjectURL(blob);
+      voicePreviewUrlRef.current = url;
+      setVoicePreviewUrl(url);
+    }, 90);
+  };
+
+  const handleResumeVoiceRecording = () => {
+    const sess = voiceRecordingSessionRef.current;
+    if (!sess || sess.recorder.state !== "paused") return;
+    revokeVoicePreviewUrl();
+    sess.segmentStartPerfMs = performance.now();
+    sess.recorder.resume();
+    setVoiceRecorderState("recording");
+    sendWsRecordingVoiceSignal(sess.peer);
+  };
+
+  const handleSendVoiceRecording = async () => {
+    const sess = voiceRecordingSessionRef.current;
+    if (!sess) return;
+    voiceRecordingSessionRef.current = null;
+
+    const finalElapsedMs =
+      sess.recorder.state === "recording"
+        ? sess.accumulatedMs + (performance.now() - sess.segmentStartPerfMs)
+        : sess.accumulatedMs;
+    const durationMs = Math.max(400, Math.round(finalElapsedMs));
+
+    const stopDone = new Promise<void>((resolve) => {
+      if (sess.recorder.state === "inactive") {
+        resolve();
+        return;
+      }
+      sess.recorder.addEventListener("stop", () => resolve(), { once: true });
+      sess.recorder.stop();
+    });
+
+    await stopDone;
+    // Даём последнему асинхронному `ev.data.arrayBuffer()` завершиться
+    await new Promise<void>((r) => window.setTimeout(r, 45));
+    teardownVoiceHardware(sess);
+    revokeVoicePreviewUrl();
+
+    setVoiceRecorderState("idle");
+    setVoiceElapsedMs(0);
+    setVoiceLiveBars([]);
+    setVoiceUploadedChunks(0);
+
+    let totalBytes = 0;
+    for (const part of sess.rawChunks) {
+      totalBytes += part.length;
+    }
+    if (totalBytes === 0) return;
+
+    const fullBlob = new Blob(sess.rawChunks as BlobPart[], {
+      type: sess.mimeType,
+    });
+    const localObjUrl = URL.createObjectURL(fullBlob);
+    voiceBlobUrlCacheRef.current.set(sess.mediaId, localObjUrl);
+    setListenedVoiceIds((prev) => ({ ...prev, [sess.mediaId]: true }));
+
+    const waveform64 = quantizeWaveformTo64Bars(sess.rawWaveformSamples);
+    pumpPendingVoiceChunks(sess, true);
+    const totalChunks = Math.max(1, sess.nextChunkIndex);
+
+    const peer = sess.peer;
+    const nowMs = Date.now();
+    const currentReply = replyingToMessage;
+    setReplyingToMessage(null);
+    setActiveChatPeers((prev) => (prev.includes(peer) ? prev : [peer, ...prev]));
+
+    const replyIdShort = currentReply?.message_id_short ?? "";
+    const replySender = currentReply?.sender_username ?? "";
+    const replyText = currentReply
+      ? formatMessageSummaryLabel(currentReply)
+      : "";
+    const summaryLabel = `🎤 Голосовое сообщение (${formatVoiceDurationShort(durationMs)})`;
+
+    // 0ms Optimistic UI добавление голосового сообщения в чат с готовой вейвформой и локальным кэшем воспроизведения
+    setMessages((prev) => [
+      ...prev,
+      {
+        sender_username: activeUsername,
+        ratchet_step: prev.length + 1,
+        message_id_short: `opt-${nowMs}`,
+        timestamp_ms: nowMs,
+        is_read_by_peer: false,
+        decrypted_text: "🎤 Голосовое сообщение",
+        wire_bytes_len: totalBytes,
+        nonce_hex: "",
+        ciphertext_hex: "",
+        signature_hex_short: "",
+        reply_to_message_id_short: replyIdShort,
+        reply_to_sender: replySender,
+        reply_to_text: replyText,
+        is_edited: false,
+        voice_media_id: sess.mediaId,
+        voice_duration_ms: durationMs,
+        voice_mime_type: sess.mimeType,
+        voice_total_chunks: totalChunks,
+        voice_total_bytes: totalBytes,
+        voice_waveform: waveform64,
+      },
+    ]);
+    setChatSummaries((prev) => ({
+      ...prev,
+      [peer]: {
+        lastText: summaryLabel,
+        timestampMs: nowMs,
+        isMine: true,
+        isReadByPeer: false,
+      },
+    }));
+
+    // Дожидаемся завершения потоковой выгрузки хвоста чанков и отправляем E2EE-конверт сообщения
+    await sess.uploadChain;
+    const resp = await callClientWireProtobuf({
+      op: ClientWireOp.SendChatMessage,
+      caller_username: activeUsername,
+      peer_username: peer,
+      plaintext_message: "🎤 Голосовое сообщение",
+      reply_to_message_id_short: replyIdShort,
+      reply_to_sender: replySender,
+      reply_to_text: replyText,
+      voice_media_id: sess.mediaId,
+      voice_duration_ms: durationMs,
+      voice_mime_type: sess.mimeType,
+      voice_total_chunks: totalChunks,
+      voice_total_bytes: totalBytes,
+      voice_waveform: waveform64,
+    });
+    if (resp.ok) {
+      void loadChatHistory(peer, false);
+    }
+  };
+
+  const ensureVoiceBlobUrlLoaded = useCallback(
+    async (msg: ClientDecryptedMessageItem): Promise<string | null> => {
+      const mediaId = msg.voice_media_id;
+      const peer = selectedPeerRef.current;
+      if (!mediaId || !peer) return null;
+
+      const cached = voiceBlobUrlCacheRef.current.get(mediaId);
+      if (cached) return cached;
+
+      setLoadingVoiceMediaId(mediaId);
+      setLoadingVoiceProgress(0.05);
+
+      try {
+        const expectedTotal = Math.max(1, msg.voice_total_chunks ?? 1);
+        const collected: Uint8Array[] = [];
+        let cursorIdx = 0;
+        const BATCH_CHUNKS = 8;
+
+        while (cursorIdx < 4096) {
+          const resp = await callClientWireProtobuf({
+            op: ClientWireOp.FetchVoiceChunks,
+            caller_username: activeUserRef.current,
+            peer_username: peer,
+            voice_media_id: mediaId,
+            voice_chunk_index: cursorIdx,
+            limit: BATCH_CHUNKS,
+          });
+          if (!resp.ok || resp.voice_chunks.length === 0) {
+            break;
+          }
+          collected.push(...resp.voice_chunks);
+          cursorIdx += resp.voice_chunks.length;
+          setLoadingVoiceProgress(Math.min(1, cursorIdx / expectedTotal));
+          if (!resp.has_more) {
+            break;
+          }
+        }
+
+        if (collected.length === 0) {
+          return null;
+        }
+        const blob = new Blob(collected as BlobPart[], {
+          type: msg.voice_mime_type || "audio/webm",
+        });
+        const objUrl = URL.createObjectURL(blob);
+        voiceBlobUrlCacheRef.current.set(mediaId, objUrl);
+        return objUrl;
+      } finally {
+        setLoadingVoiceMediaId((curr) => (curr === mediaId ? "" : curr));
+        setLoadingVoiceProgress(0);
+      }
+    },
+    []
+  );
+
+  const playVoiceMessageInternal = useCallback(
+    async (msg: ClientDecryptedMessageItem, initialRatio?: number) => {
+      const mediaId = msg.voice_media_id;
+      if (!mediaId) return;
+
+      if (
+        playingVoiceMediaId === mediaId &&
+        voicePlayerAudioRef.current &&
+        typeof initialRatio !== "number"
+      ) {
+        const currentAudio = voicePlayerAudioRef.current;
+        if (!currentAudio.paused) {
+          currentAudio.pause();
+          setIsVoiceAudioPlaying(false);
+        } else {
+          currentAudio.playbackRate = voicePlaybackRateRef.current;
+          await currentAudio.play().catch(() => {});
+          setIsVoiceAudioPlaying(true);
+        }
+        return;
+      }
+
+      if (voicePlayerAudioRef.current) {
+        voicePlayerAudioRef.current.pause();
+        voicePlayerAudioRef.current = null;
+      }
+
+      const blobUrl = await ensureVoiceBlobUrlLoaded(msg);
+      if (!blobUrl) return;
+
+      const audio = new Audio(blobUrl);
+      audio.preservesPitch = true;
+      audio.playbackRate = voicePlaybackRateRef.current;
+
+      const fallbackDurMs = Math.max(400, msg.voice_duration_ms ?? 1000);
+      if (typeof initialRatio === "number") {
+        audio.currentTime = (initialRatio * fallbackDurMs) / 1000;
+        setVoicePlaybackProgress(initialRatio);
+        setVoicePlaybackTimeMs(initialRatio * fallbackDurMs);
+      } else {
+        setVoicePlaybackProgress(0);
+        setVoicePlaybackTimeMs(0);
+      }
+
+      audio.ontimeupdate = () => {
+        const effectiveDurMs =
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration * 1000
+            : fallbackDurMs;
+        const curMs = audio.currentTime * 1000;
+        setVoicePlaybackTimeMs(curMs);
+        setVoicePlaybackProgress(Math.min(1, curMs / Math.max(1, effectiveDurMs)));
+      };
+
+      audio.onended = () => {
+        setIsVoiceAudioPlaying(false);
+        setVoicePlaybackProgress(0);
+        setVoicePlaybackTimeMs(0);
+        setPlayingVoiceMediaId("");
+
+        // Автовоспроизведение следующего голосового сообщения подряд в чате (как в Telegram)
+        const list = messagesRef.current;
+        const currentIdx = list.findIndex(
+          (item) => item.voice_media_id === mediaId
+        );
+        if (currentIdx >= 0) {
+          for (let next = currentIdx + 1; next < list.length; next++) {
+            if (list[next].voice_media_id) {
+              void playVoiceMessageInternal(list[next]);
+              break;
+            }
+          }
+        }
+      };
+
+      voicePlayerAudioRef.current = audio;
+      setPlayingVoiceMediaId(mediaId);
+      setListenedVoiceIds((prev) => ({ ...prev, [mediaId]: true }));
+      await audio.play().catch(() => {});
+      setIsVoiceAudioPlaying(true);
+    },
+    [ensureVoiceBlobUrlLoaded, playingVoiceMediaId]
+  );
+
+  const handleSeekVoiceMessage = useCallback(
+    (msg: ClientDecryptedMessageItem, ratio: number) => {
+      const mediaId = msg.voice_media_id;
+      if (!mediaId) return;
+      const clamped = Math.max(0, Math.min(1, ratio));
+      if (playingVoiceMediaId === mediaId && voicePlayerAudioRef.current) {
+        const audio = voicePlayerAudioRef.current;
+        const durSec =
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : Math.max(0.4, (msg.voice_duration_ms ?? 1000) / 1000);
+        audio.currentTime = clamped * durSec;
+        setVoicePlaybackProgress(clamped);
+        setVoicePlaybackTimeMs(clamped * durSec * 1000);
+      } else {
+        void playVoiceMessageInternal(msg, clamped);
+      }
+    },
+    [playVoiceMessageInternal, playingVoiceMediaId]
+  );
+
+  const handleCycleVoicePlaybackRate = useCallback(() => {
+    setVoicePlaybackRate((prev) => {
+      let nextRate: 1 | 1.5 | 2 = 1;
+      if (prev === 1) {
+        nextRate = 1.5;
+      } else if (prev === 1.5) {
+        nextRate = 2;
+      }
+      if (voicePlayerAudioRef.current) {
+        voicePlayerAudioRef.current.playbackRate = nextRate;
+      }
+      return nextRate;
+    });
+  }, []);
 
   const initials = (name: string) => {
     const parts = name.trim().split(/\s+/);
@@ -1562,6 +2241,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 const isSelected = peer.username === selectedPeer;
                 const unread = unreadByPeer[peer.username] ?? 0;
                 const isTyping = Boolean(peerTyping[peer.username]);
+                const isRecVoice = Boolean(peerRecordingVoice[peer.username]);
                 const summary = chatSummaries[peer.username];
 
                 return (
@@ -1635,7 +2315,17 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                       </div>
 
                       <div className="mt-0.5 flex items-center justify-between gap-2">
-                        {isTyping ? (
+                        {isRecVoice && (
+                          <span
+                            className={cn(
+                              "truncate text-[14px] font-medium",
+                              isSelected ? "text-sky-200" : "text-sky-400"
+                            )}
+                          >
+                            записывает голосовое...
+                          </span>
+                        )}
+                        {!isRecVoice && isTyping && (
                           <span
                             className={cn(
                               "truncate text-[14px] font-medium",
@@ -1644,7 +2334,8 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                           >
                             печатает...
                           </span>
-                        ) : (
+                        )}
+                        {!isRecVoice && !isTyping && (
                           <span
                             className={cn(
                               "truncate text-[14px]",
@@ -1957,18 +2648,26 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                             {activePeerObj.display_name}
                           </span>
                           <span className="truncate text-[13px] text-zinc-400">
-                            {Boolean(peerTyping[activePeerObj.username]) && (
+                            {Boolean(peerRecordingVoice[activePeerObj.username]) && (
                               <span className="font-medium text-sky-400">
-                                печатает...
+                                записывает голосовое...
                               </span>
                             )}
-                            {!peerTyping[activePeerObj.username] &&
+                            {!peerRecordingVoice[activePeerObj.username] &&
+                              Boolean(peerTyping[activePeerObj.username]) && (
+                                <span className="font-medium text-sky-400">
+                                  печатает...
+                                </span>
+                              )}
+                            {!peerRecordingVoice[activePeerObj.username] &&
+                              !peerTyping[activePeerObj.username] &&
                               activePeerObj.is_online && (
                                 <span className="font-medium text-emerald-400">
                                   в сети
                                 </span>
                               )}
-                            {!peerTyping[activePeerObj.username] &&
+                            {!peerRecordingVoice[activePeerObj.username] &&
+                              !peerTyping[activePeerObj.username] &&
                               !activePeerObj.is_online &&
                               "был(а) недавно"}
                           </span>
@@ -2321,31 +3020,96 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                           </svg>
                         )}
 
-                        <div className="text-[15.5px] leading-[1.35] whitespace-pre-wrap break-words">
-                          <span>{m.decrypted_text}</span>
-                          <span
-                            className={cn(
-                              "float-right ml-2.5 mt-2 inline-flex translate-y-[2px] select-none items-center gap-1 text-[11.5px] leading-none",
-                              isMine ? "text-sky-100/75" : "text-zinc-400"
-                            )}
-                          >
-                            {m.is_edited && (
-                              <span className="italic opacity-80">изм.</span>
-                            )}
-                            <span>{formatShortTime(m.timestamp_ms)}</span>
+                        {m.voice_media_id ? (
+                          <div className="flex items-end gap-2.5">
+                            <VoiceMessageBubblePlayer
+                              mediaId={m.voice_media_id}
+                              durationMs={m.voice_duration_ms ?? 0}
+                              totalBytes={m.voice_total_bytes ?? 0}
+                              waveform={m.voice_waveform}
+                              isMine={isMine}
+                              isDark={isDark}
+                              isPlaying={
+                                playingVoiceMediaId === m.voice_media_id &&
+                                isVoiceAudioPlaying
+                              }
+                              isLoadingChunks={
+                                loadingVoiceMediaId === m.voice_media_id
+                              }
+                              downloadProgress={
+                                loadingVoiceMediaId === m.voice_media_id
+                                  ? loadingVoiceProgress
+                                  : 0
+                              }
+                              playbackProgress={
+                                playingVoiceMediaId === m.voice_media_id
+                                  ? voicePlaybackProgress
+                                  : 0
+                              }
+                              currentTimeMs={
+                                playingVoiceMediaId === m.voice_media_id
+                                  ? voicePlaybackTimeMs
+                                  : 0
+                              }
+                              playbackRate={voicePlaybackRate}
+                              isUnlistened={
+                                !isMine && !listenedVoiceIds[m.voice_media_id]
+                              }
+                              onTogglePlay={() =>
+                                void playVoiceMessageInternal(m)
+                              }
+                              onSeekRatio={(ratio) =>
+                                handleSeekVoiceMessage(m, ratio)
+                              }
+                              onCyclePlaybackRate={handleCycleVoicePlaybackRate}
+                            />
 
-                            {isMine &&
-                              (m.is_read_by_peer ? (
-                                <span title="Прочитано" className="inline-flex">
-                                  <CheckCheck className="h-4 w-4 text-sky-300" />
-                                </span>
-                              ) : (
-                                <span title="Отправлено" className="inline-flex">
-                                  <Check className="h-4 w-4 opacity-75" />
-                                </span>
-                              ))}
-                          </span>
-                        </div>
+                            <span
+                              className={cn(
+                                "mb-0.5 inline-flex shrink-0 select-none items-center gap-1 text-[11.5px] leading-none",
+                                isMine ? "text-sky-100/75" : "text-zinc-400"
+                              )}
+                            >
+                              <span>{formatShortTime(m.timestamp_ms)}</span>
+                              {isMine &&
+                                (m.is_read_by_peer ? (
+                                  <span title="Прочитано" className="inline-flex">
+                                    <CheckCheck className="h-4 w-4 text-sky-300" />
+                                  </span>
+                                ) : (
+                                  <span title="Отправлено" className="inline-flex">
+                                    <Check className="h-4 w-4 opacity-75" />
+                                  </span>
+                                ))}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="text-[15.5px] leading-[1.35] whitespace-pre-wrap break-words">
+                            <span>{m.decrypted_text}</span>
+                            <span
+                              className={cn(
+                                "float-right ml-2.5 mt-2 inline-flex translate-y-[2px] select-none items-center gap-1 text-[11.5px] leading-none",
+                                isMine ? "text-sky-100/75" : "text-zinc-400"
+                              )}
+                            >
+                              {m.is_edited && (
+                                <span className="italic opacity-80">изм.</span>
+                              )}
+                              <span>{formatShortTime(m.timestamp_ms)}</span>
+
+                              {isMine &&
+                                (m.is_read_by_peer ? (
+                                  <span title="Прочитано" className="inline-flex">
+                                    <CheckCheck className="h-4 w-4 text-sky-300" />
+                                  </span>
+                                ) : (
+                                  <span title="Отправлено" className="inline-flex">
+                                    <Check className="h-4 w-4 opacity-75" />
+                                  </span>
+                                ))}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </motion.div>
                   </React.Fragment>
@@ -2460,6 +3224,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                   </button>
 
                   {contextMenu.message.sender_username === activeUsername &&
+                    !contextMenu.message.voice_media_id &&
                     !contextMenu.message.message_id_short.startsWith("opt-") && (
                       <button
                         type="button"
@@ -2479,22 +3244,24 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                       </button>
                     )}
 
-                  <button
-                    type="button"
-                    onClick={() => handleCopyMessageText(contextMenu.message)}
-                    className={cn(
-                      "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
-                      isDark ? "hover:bg-white/[0.08]" : "hover:bg-zinc-100"
-                    )}
-                  >
-                    <Copy
+                  {!contextMenu.message.voice_media_id && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyMessageText(contextMenu.message)}
                       className={cn(
-                        "h-[18px] w-[18px] shrink-0 stroke-[1.8]",
-                        isDark ? "text-zinc-200" : "text-zinc-700"
+                        "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
+                        isDark ? "hover:bg-white/[0.08]" : "hover:bg-zinc-100"
                       )}
-                    />
-                    <span>Копировать текст</span>
-                  </button>
+                    >
+                      <Copy
+                        className={cn(
+                          "h-[18px] w-[18px] shrink-0 stroke-[1.8]",
+                          isDark ? "text-zinc-200" : "text-zinc-700"
+                        )}
+                      />
+                      <span>Копировать текст</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2921,9 +3688,10 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                               : `В ответ ${resolveSenderDisplayName(replyingToMessage?.sender_username ?? "")}`}
                           </span>
                           <span className="truncate text-xs text-zinc-400">
-                            {editingMessage
-                              ? editingMessage.decrypted_text
-                              : replyingToMessage?.decrypted_text}
+                            {editingMessage?.decrypted_text ??
+                              (replyingToMessage
+                                ? formatMessageSummaryLabel(replyingToMessage)
+                                : "")}
                           </span>
                         </div>
                       </div>
@@ -2947,82 +3715,115 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                   )}
                 </AnimatePresence>
 
-                <form
-                  onSubmit={handleSendMessage}
-                  className="pointer-events-auto flex w-full items-center justify-center"
-                >
-                  <div
-                    className={cn(
-                      "relative flex h-[52px] w-full items-center overflow-hidden rounded-full border pr-2 pl-5 shadow-lg backdrop-blur-xl",
-                      isDark
-                        ? "border-zinc-800/90 bg-[#17171f]/92"
-                        : "border-zinc-200/90 bg-white/95"
-                    )}
-                  >
-                    <input
-                      ref={messageInputRef}
-                      type="text"
-                      value={messageInput}
-                      onChange={(e) => handleInputTyping(e.target.value)}
-                      placeholder="Сообщение"
-                      aria-label="Сообщение"
-                      className={cn(
-                        "h-full min-w-0 flex-1 bg-transparent text-[15.5px] outline-none",
-                        isDark
-                          ? "text-zinc-100 placeholder:text-zinc-500"
-                          : "text-zinc-900 placeholder:text-zinc-400"
-                      )}
+                <AnimatePresence mode="wait" initial={false}>
+                  {voiceRecorderState !== "idle" ? (
+                    <VoiceRecorderComposerBar
+                      key="active-voice-recorder"
+                      isDark={isDark}
+                      recorderState={voiceRecorderState}
+                      elapsedMs={voiceElapsedMs}
+                      liveBars={voiceLiveBars}
+                      previewBlobUrl={voicePreviewUrl}
+                      uploadedChunksCount={voiceUploadedChunks}
+                      onCancel={cancelVoiceRecording}
+                      onPauseRecording={handlePauseVoiceRecording}
+                      onResumeRecording={handleResumeVoiceRecording}
+                      onSendVoice={() => void handleSendVoiceRecording()}
+                      renderSendPlaneIcon={() => <OrigamiPaperPlaneIcon />}
                     />
-
-                    <div className="ml-2 flex h-9 w-9 shrink-0 items-center justify-center">
-                      <AnimatePresence mode="wait" initial={false}>
-                        {messageInput.trim().length > 0 ? (
-                          <motion.button
-                            key="origami-send-btn"
-                            type="submit"
-                            aria-label="Отправить сообщение"
-                            initial={{ opacity: 0, scale: 0.45, rotate: -15 }}
-                            animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                            exit={{ opacity: 0, scale: 0.45, rotate: 15 }}
-                            transition={{
-                              type: "spring",
-                              stiffness: 460,
-                              damping: 24,
-                              mass: 0.55,
-                            }}
-                            whileTap={{ scale: 0.9 }}
-                            className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-sky-500 text-white shadow-md hover:bg-sky-400 cursor-pointer"
-                          >
-                            <OrigamiPaperPlaneIcon />
-                          </motion.button>
-                        ) : (
-                          <motion.button
-                            key="voice-mic-btn"
-                            type="button"
-                            aria-label="Записать голосовое сообщение"
-                            initial={{ opacity: 0, scale: 0.5 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            exit={{ opacity: 0, scale: 0.5 }}
-                            transition={{
-                              type: "spring",
-                              stiffness: 440,
-                              damping: 26,
-                              mass: 0.55,
-                            }}
-                            className={cn(
-                              "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
-                              isDark
-                                ? "bg-zinc-800/80 text-zinc-400 hover:bg-zinc-700/80 hover:text-zinc-200"
-                                : "bg-zinc-100 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800"
-                            )}
-                          >
-                            <Mic className="h-[19px] w-[19px]" />
-                          </motion.button>
+                  ) : (
+                    <motion.form
+                      key="text-compose-form"
+                      initial={{ opacity: 0, scale: 0.985, y: 4 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.985, y: 4 }}
+                      transition={{
+                        type: "spring",
+                        stiffness: 450,
+                        damping: 31,
+                        mass: 0.6,
+                      }}
+                      onSubmit={handleSendMessage}
+                      className="pointer-events-auto flex w-full items-center justify-center"
+                    >
+                      <div
+                        className={cn(
+                          "relative flex h-[52px] w-full items-center overflow-hidden rounded-full border pr-2 pl-5 shadow-lg backdrop-blur-xl",
+                          isDark
+                            ? "border-zinc-800/90 bg-[#17171f]/92"
+                            : "border-zinc-200/90 bg-white/95"
                         )}
-                      </AnimatePresence>
-                    </div>
-                  </div>
-                </form>
+                      >
+                        <input
+                          ref={messageInputRef}
+                          type="text"
+                          value={messageInput}
+                          onChange={(e) => handleInputTyping(e.target.value)}
+                          placeholder="Сообщение"
+                          aria-label="Сообщение"
+                          className={cn(
+                            "h-full min-w-0 flex-1 bg-transparent text-[15.5px] outline-none",
+                            isDark
+                              ? "text-zinc-100 placeholder:text-zinc-500"
+                              : "text-zinc-900 placeholder:text-zinc-400"
+                          )}
+                        />
+
+                        <div className="ml-2 flex h-9 w-9 shrink-0 items-center justify-center">
+                          <AnimatePresence mode="wait" initial={false}>
+                            {messageInput.trim().length > 0 ? (
+                              <motion.button
+                                key="origami-send-btn"
+                                type="submit"
+                                aria-label="Отправить сообщение"
+                                initial={{ opacity: 0, scale: 0.45, rotate: -15 }}
+                                animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                                exit={{ opacity: 0, scale: 0.45, rotate: 15 }}
+                                transition={{
+                                  type: "spring",
+                                  stiffness: 460,
+                                  damping: 24,
+                                  mass: 0.55,
+                                }}
+                                whileTap={{ scale: 0.9 }}
+                                className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-sky-500 text-white shadow-md hover:bg-sky-400 cursor-pointer"
+                              >
+                                <OrigamiPaperPlaneIcon />
+                              </motion.button>
+                            ) : (
+                              <motion.button
+                                key="voice-mic-btn"
+                                type="button"
+                                onClick={() => void handleStartVoiceRecording()}
+                                aria-label="Записать голосовое сообщение"
+                                title="Записать голосовое сообщение"
+                                initial={{ opacity: 0, scale: 0.5 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.5 }}
+                                whileHover={{ scale: 1.07 }}
+                                whileTap={{ scale: 0.9 }}
+                                transition={{
+                                  type: "spring",
+                                  stiffness: 440,
+                                  damping: 26,
+                                  mass: 0.55,
+                                }}
+                                className={cn(
+                                  "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
+                                  isDark
+                                    ? "bg-zinc-800/80 text-zinc-400 hover:bg-zinc-700/80 hover:text-zinc-200"
+                                    : "bg-zinc-100 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800"
+                                )}
+                              >
+                                <Mic className="h-[19px] w-[19px]" />
+                              </motion.button>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      </div>
+                    </motion.form>
+                  )}
+                </AnimatePresence>
             </div>
           </footer>
           </>
