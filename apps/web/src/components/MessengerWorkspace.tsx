@@ -143,8 +143,8 @@ function getReplyQuoteClasses(isMine: boolean, isDark: boolean): string {
  */
 const OrigamiPaperPlaneIcon: React.FC = () => (
   <motion.svg
-    width="17"
-    height="17"
+    width="20"
+    height="20"
     viewBox="0 0 24 24"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
@@ -936,16 +936,16 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
           ===================================================================== */}
       <aside
         className={cn(
-          "relative z-20 my-3 ml-3 flex h-[calc(100%-24px)] w-[360px] shrink-0 flex-col overflow-hidden rounded-[24px] border shadow-2xl backdrop-blur-xl",
+          "relative z-20 my-3 ml-3 flex h-[calc(100%-24px)] w-[380px] shrink-0 flex-col overflow-hidden rounded-[24px] border shadow-2xl backdrop-blur-xl",
           isDark
             ? "border-zinc-800/80 bg-[#15151b]/95"
             : "border-zinc-200/90 bg-white/95"
         )}
       >
         {/* Верхняя строка поиска внутри плавающего острова */}
-        <div className="shrink-0 px-3 pt-3 pb-2">
+        <div className="shrink-0 px-3 pt-3 pb-2.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-4 h-[18px] w-[18px] -translate-y-1/2 text-zinc-400" />
             <input
               type="text"
               value={searchQuery}
@@ -953,7 +953,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
               placeholder="Поиск"
               aria-label="Поиск"
               className={cn(
-                "h-9 w-full rounded-full border pr-8 pl-10 text-xs outline-none transition-colors",
+                "h-10 w-full rounded-full border pr-9 pl-11 text-[14.5px] outline-none transition-colors",
                 isDark
                   ? "border-zinc-800/90 bg-[#202028] text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-700"
                   : "border-zinc-200/80 bg-zinc-100 text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-300 focus:bg-white"
@@ -963,9 +963,9 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute top-1/2 right-3 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                className="absolute top-1/2 right-3.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
@@ -1027,7 +1027,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                     type="button"
                     onClick={() => handleSelectChat(peer.username)}
                     className={cn(
-                      "flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors cursor-pointer",
+                      "flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors cursor-pointer",
                       isSelected
                         ? "bg-[#2b5278] text-white"
                         : isDark
@@ -1037,7 +1037,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                   >
                     <div
                       className={cn(
-                        "relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-xs",
+                        "relative flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-[16px] font-bold text-white shadow-xs",
                         avatarGradientFor(peer.username)
                       )}
                     >
@@ -1045,7 +1045,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                       {peer.is_online && (
                         <span
                           className={cn(
-                            "absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 bg-emerald-500",
+                            "absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 bg-emerald-500",
                             isSelected
                               ? "border-[#2b5278]"
                               : isDark
@@ -1058,23 +1058,23 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[14px] font-semibold">
+                        <span className="truncate text-[15.5px] font-semibold">
                           {peer.display_name}
                         </span>
 
-                        <div className="flex shrink-0 items-center gap-1 text-[11px]">
+                        <div className="flex shrink-0 items-center gap-1 text-[12px]">
                           {summary?.isMine &&
                             (summary.isReadByPeer ? (
                               <CheckCheck
                                 className={cn(
-                                  "h-3.5 w-3.5",
+                                  "h-4 w-4",
                                   isSelected ? "text-sky-200" : "text-sky-400"
                                 )}
                               />
                             ) : (
                               <Check
                                 className={cn(
-                                  "h-3.5 w-3.5",
+                                  "h-4 w-4",
                                   isSelected ? "text-sky-200" : "text-zinc-500"
                                 )}
                               />
@@ -1095,7 +1095,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                         {isTyping ? (
                           <span
                             className={cn(
-                              "truncate text-[13px] font-medium",
+                              "truncate text-[14px] font-medium",
                               isSelected ? "text-sky-200" : "text-sky-400"
                             )}
                           >
@@ -1104,7 +1104,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                         ) : (
                           <span
                             className={cn(
-                              "truncate text-[13px]",
+                              "truncate text-[14px]",
                               isSelected ? "text-sky-100/85" : "text-zinc-500"
                             )}
                           >
@@ -1117,7 +1117,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                         {unread > 0 && (
                           <span
                             className={cn(
-                              "flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-bold",
+                              "flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 text-[12px] font-bold",
                               isSelected
                                 ? "bg-white text-[#2b5278]"
                                 : "bg-sky-500 text-white"
@@ -1155,20 +1155,20 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
           </div>
         ) : (
           <>
-            {/* Верхняя плавающая капсула собеседника строго в ширину центральной колонки чата (668px, плотный фон как в Telegram Web) */}
+            {/* Верхняя плавающая капсула собеседника строго в ширину центральной колонки чата (740px, на одном уровне top-3 с левым сайдбаром) */}
             <header className="pointer-events-none absolute inset-x-0 top-3 z-30 flex items-center justify-center px-4">
               <div
                 className={cn(
-                  "pointer-events-auto flex w-full max-w-[668px] items-center justify-between gap-3 rounded-full border px-3 py-1.5 shadow-xl",
+                  "pointer-events-auto flex w-full max-w-[740px] items-center justify-between gap-3 rounded-full border px-3.5 py-2 shadow-xl",
                   isDark
                     ? "border-zinc-800/90 bg-[#181820]"
                     : "border-zinc-200/90 bg-white"
                 )}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3.5">
                   <div
                     className={cn(
-                      "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-xs font-bold text-white shadow-xs",
+                      "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-xs",
                       avatarGradientFor(activePeerObj.username)
                     )}
                   >
@@ -1178,7 +1178,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                     {activePeerObj.is_online && (
                       <span
                         className={cn(
-                          "absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 bg-emerald-500",
+                          "absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 bg-emerald-500",
                           isDark ? "border-[#17171f]" : "border-white"
                         )}
                       />
@@ -1186,10 +1186,10 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                   </div>
 
                   <div className="flex min-w-0 flex-col">
-                    <span className="truncate text-[14px] font-semibold leading-tight">
+                    <span className="truncate text-[16px] font-semibold leading-tight">
                       {activePeerObj.display_name}
                     </span>
-                    <span className="truncate text-[11.5px] text-zinc-400">
+                    <span className="truncate text-[13px] text-zinc-400">
                       {peerTyping[activePeerObj.username] ? (
                         <span className="font-medium text-sky-400">
                           печатает...
@@ -1206,42 +1206,42 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 </div>
 
                 {/* Правый блок иконок шапки чата: Звонок, Поиск (лупа) и 3 вертикальные точки */}
-                <div className="flex shrink-0 items-center gap-0.5 pr-1">
+                <div className="flex shrink-0 items-center gap-1 pr-1">
                   <button
                     type="button"
                     aria-label="Позвонить"
                     className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer",
+                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
                       isDark
                         ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                         : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                     )}
                   >
-                    <Phone className="h-4 w-4" />
+                    <Phone className="h-5 w-5" />
                   </button>
                   <button
                     type="button"
                     aria-label="Поиск в чате"
                     className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer",
+                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
                       isDark
                         ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                         : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                     )}
                   >
-                    <Search className="h-4 w-4" />
+                    <Search className="h-5 w-5" />
                   </button>
                   <button
                     type="button"
                     aria-label="Меню чата"
                     className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer",
+                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
                       isDark
                         ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                         : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                     )}
                   >
-                    <MoreVertical className="h-4 w-4" />
+                    <MoreVertical className="h-5 w-5" />
                   </button>
                 </div>
               </div>
@@ -1262,7 +1262,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 messages.length === 0 ? "overflow-hidden" : "overflow-y-auto"
               )}
             >
-              <div className="mx-auto flex min-h-full w-full max-w-[668px] flex-col justify-end pt-20">
+              <div className="mx-auto flex min-h-full w-full max-w-[740px] flex-col justify-end pt-[84px]">
               {messages.map((m, idx) => {
                 const isMine = m.sender_username === activeUsername;
                 const prevMsg = idx > 0 ? messages[idx - 1] : undefined;
@@ -1284,10 +1284,10 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 return (
                   <React.Fragment key={`${m.message_id_short}-${m.ratchet_step}`}>
                     {showDateSeparator && (
-                      <div className="my-3 flex items-center justify-center select-none">
+                      <div className="my-3.5 flex items-center justify-center select-none">
                         <span
                           className={cn(
-                            "rounded-full border px-3.5 py-0.5 text-[11.5px] font-medium shadow-sm backdrop-blur-md",
+                            "rounded-full border px-3.5 py-1 text-[13px] font-medium shadow-sm backdrop-blur-md",
                             isDark
                               ? "border-zinc-800/80 bg-[#17171f]/80 text-zinc-300"
                               : "border-zinc-200/80 bg-white/85 text-zinc-600"
@@ -1313,7 +1313,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                     >
                       <div
                         className={cn(
-                          "relative max-w-lg px-3.5 py-1.5 shadow-md backdrop-blur-md transition-shadow duration-300",
+                          "relative max-w-[540px] px-4 py-2 shadow-md backdrop-blur-md transition-shadow duration-300",
                           bubbleShape,
                           isMine
                             ? "bg-[#2b5278] text-white"
@@ -1339,7 +1339,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                           >
                             <span
                               className={cn(
-                                "truncate text-[11px] font-semibold leading-tight",
+                                "truncate text-[13px] font-semibold leading-tight",
                                 isMine ? "text-sky-200" : "text-sky-400"
                               )}
                             >
@@ -1347,7 +1347,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                             </span>
                             <span
                               className={cn(
-                                "truncate text-[12px] leading-snug",
+                                "truncate text-[13.5px] leading-snug",
                                 isMine ? "text-sky-100/85" : "text-zinc-400"
                               )}
                             >
@@ -1390,11 +1390,11 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                           </svg>
                         )}
 
-                        <div className="text-[13.5px] leading-[1.38] whitespace-pre-wrap break-words">
+                        <div className="text-[15.5px] leading-[1.35] whitespace-pre-wrap break-words">
                           <span>{m.decrypted_text}</span>
                           <span
                             className={cn(
-                              "float-right ml-2.5 mt-1.5 inline-flex translate-y-[2px] select-none items-center gap-1 text-[10px] leading-none",
+                              "float-right ml-2.5 mt-2 inline-flex translate-y-[2px] select-none items-center gap-1 text-[11.5px] leading-none",
                               isMine ? "text-sky-100/75" : "text-zinc-400"
                             )}
                           >
@@ -1406,11 +1406,11 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                             {isMine &&
                               (m.is_read_by_peer ? (
                                 <span title="Прочитано" className="inline-flex">
-                                  <CheckCheck className="h-3.5 w-3.5 text-sky-300" />
+                                  <CheckCheck className="h-4 w-4 text-sky-300" />
                                 </span>
                               ) : (
                                 <span title="Отправлено" className="inline-flex">
-                                  <Check className="h-3.5 w-3.5 opacity-75" />
+                                  <Check className="h-4 w-4 opacity-75" />
                                 </span>
                               ))}
                           </span>
@@ -1424,7 +1424,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 ref={messagesEndRef}
                 className={cn(
                   "w-full shrink-0",
-                  replyingToMessage || editingMessage ? "h-[126px]" : "h-[74px]"
+                  replyingToMessage || editingMessage ? "h-[134px]" : "h-[76px]"
                 )}
               />
               </div>
@@ -1448,13 +1448,13 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                   }}
                   whileTap={{ scale: 0.92 }}
                   className={cn(
-                    "absolute bottom-20 left-1/2 z-20 ml-[294px] flex h-10 w-10 items-center justify-center rounded-full border shadow-xl backdrop-blur-xl transition-colors cursor-pointer",
+                    "absolute bottom-[78px] left-1/2 z-20 ml-[322px] flex h-11 w-11 items-center justify-center rounded-full border shadow-xl backdrop-blur-xl transition-colors cursor-pointer",
                     isDark
                       ? "border-zinc-800/90 bg-[#17171f]/90 text-zinc-200 hover:bg-zinc-800/90"
                       : "border-zinc-200/90 bg-white/95 text-zinc-700 hover:bg-zinc-100"
                   )}
                 >
-                  <ChevronDown className="h-5 w-5" />
+                  <ChevronDown className="h-6 w-6" />
                   {unseenBelowCount > 0 && (
                     <span className="absolute -top-1.5 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-sky-500 px-1.5 text-[10px] font-bold text-white shadow-sm">
                       {unseenBelowCount}
@@ -1677,9 +1677,9 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
               )}
             </AnimatePresence>
 
-            {/* Плавающая нижняя капсула ввода (строго одной ширины с сообщениями и шапкой: 668px) */}
-            <footer className="pointer-events-none absolute inset-x-0 bottom-5 z-20 px-4">
-              <div className="mx-auto flex w-full max-w-[668px] flex-col items-center">
+            {/* Плавающая нижняя капсула ввода (строго одной ширины 740px и на одном уровне bottom-3 с левым сайдбаром) */}
+            <footer className="pointer-events-none absolute inset-x-0 bottom-3 z-20 px-4">
+              <div className="mx-auto flex w-full max-w-[740px] flex-col items-center">
                 <AnimatePresence>
                   {(replyingToMessage || editingMessage) && (
                     <motion.div
@@ -1755,7 +1755,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                 >
                   <div
                     className={cn(
-                      "relative flex h-11 w-full items-center overflow-hidden rounded-full border pr-1.5 pl-5 shadow-lg backdrop-blur-xl",
+                      "relative flex h-[52px] w-full items-center overflow-hidden rounded-full border pr-2 pl-5 shadow-lg backdrop-blur-xl",
                       isDark
                         ? "border-zinc-800/90 bg-[#17171f]/92"
                         : "border-zinc-200/90 bg-white/95"
@@ -1769,14 +1769,14 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                       placeholder="Сообщение"
                       aria-label="Сообщение"
                       className={cn(
-                        "h-full min-w-0 flex-1 bg-transparent text-sm outline-none",
+                        "h-full min-w-0 flex-1 bg-transparent text-[15.5px] outline-none",
                         isDark
                           ? "text-zinc-100 placeholder:text-zinc-500"
                           : "text-zinc-900 placeholder:text-zinc-400"
                       )}
                     />
 
-                    <div className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center">
+                    <div className="ml-2 flex h-9 w-9 shrink-0 items-center justify-center">
                       <AnimatePresence mode="wait" initial={false}>
                         {messageInput.trim().length > 0 ? (
                           <motion.button
@@ -1793,7 +1793,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                               mass: 0.55,
                             }}
                             whileTap={{ scale: 0.9 }}
-                            className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-sky-500 text-white shadow-md hover:bg-sky-400 cursor-pointer"
+                            className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-sky-500 text-white shadow-md hover:bg-sky-400 cursor-pointer"
                           >
                             <OrigamiPaperPlaneIcon />
                           </motion.button>
@@ -1812,13 +1812,13 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                               mass: 0.55,
                             }}
                             className={cn(
-                              "flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer",
+                              "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
                               isDark
                                 ? "bg-zinc-800/80 text-zinc-400 hover:bg-zinc-700/80 hover:text-zinc-200"
                                 : "bg-zinc-100 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800"
                             )}
                           >
-                            <Mic className="h-4 w-4" />
+                            <Mic className="h-[19px] w-[19px]" />
                           </motion.button>
                         )}
                       </AnimatePresence>
