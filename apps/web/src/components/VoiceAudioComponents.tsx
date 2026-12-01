@@ -728,7 +728,21 @@ const BubbleWaveformCanvas: React.FC<{
   return (
     <div
       ref={wrapRef}
-      onClick={(e) => e.stopPropagation()}
+      role="slider"
+      tabIndex={0}
+      aria-label="Позиция голосового сообщения"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(progressRatio * 100)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          onSeekRatio(Math.min(1, progressRatio + 0.05));
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          onSeekRatio(Math.max(0, progressRatio - 0.05));
+        }
+      }}
       onPointerDown={(e) => {
         e.stopPropagation();
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -739,7 +753,7 @@ const BubbleWaveformCanvas: React.FC<{
           seekFromClientX(e.clientX);
         }
       }}
-      className="relative h-[24px] w-[188px] sm:w-[212px] cursor-pointer touch-none"
+      className="relative h-[24px] w-[188px] sm:w-[212px] outline-none cursor-pointer touch-none"
     >
       <canvas ref={canvasRef} className="block h-[24px] w-full" />
     </div>
@@ -927,7 +941,6 @@ export const TopVoiceMediaPlayerBar: React.FC<TopVoiceMediaPlayerBarProps> = ({
   onClosePlayer,
 }) => {
   const [volumeHover, setVolumeHover] = useState<boolean>(false);
-  const bottomBarRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveVol = isMuted ? 0 : volume;
   let speedBtnToneClass = "text-zinc-700 hover:bg-zinc-100";
@@ -1132,8 +1145,9 @@ export const TopVoiceMediaPlayerBar: React.FC<TopVoiceMediaPlayerBarProps> = ({
       </div>
 
       {/* Тонкая плавная полоска прогресса вдоль нижнего края верхней капсулы (как на скрине ТГ Web) */}
-      <div
-        ref={bottomBarRef}
+      <button
+        type="button"
+        aria-label="Перемотать голосовое сообщение"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           if (rect.width > 0) {
@@ -1142,16 +1156,16 @@ export const TopVoiceMediaPlayerBar: React.FC<TopVoiceMediaPlayerBarProps> = ({
             );
           }
         }}
-        className="absolute inset-x-0 bottom-0 h-[3px] bg-white/[0.05] cursor-pointer"
+        className="absolute inset-x-0 bottom-0 block h-[3px] w-full bg-white/[0.05] p-0 cursor-pointer"
       >
-        <div
+        <span
           style={{
             transform: `scaleX(${Math.max(0, Math.min(1, playbackProgress))})`,
             transformOrigin: "left",
           }}
-          className="h-full w-full bg-sky-400 will-change-transform"
+          className="block h-full w-full bg-sky-400 will-change-transform"
         />
-      </div>
+      </button>
     </motion.div>
   );
 };
