@@ -58,6 +58,7 @@ cryptox-rust/
 │   └── edge-gateway/           HTTP / WebSocket шлюз, RPC mesh, метрики, встроенный SPA
 └── apps/
     └── web/                    React 19 · TypeScript · Tailwind v4 · Framer Motion · protobufjs
+        └── src/modules/        Доменные модули UI: auth, directory, search, voice, messaging
 ```
 
 ## 🔐 Криптография
