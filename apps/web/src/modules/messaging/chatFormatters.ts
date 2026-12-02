@@ -72,13 +72,17 @@ export function formatShortTime(ms: number): string {
   });
 }
 
+export function stripVoiceEmojiPrefix(text: string): string {
+  return text.replace(/^🎤\s*/, "");
+}
+
 export function formatMessageSummaryLabel(
   msg: ClientDecryptedMessageItem
 ): string {
   if (msg.voice_media_id) {
-    return `🎤 Голосовое сообщение (${formatVoiceDurationShort(msg.voice_duration_ms ?? 0)})`;
+    return `Голосовое сообщение (${formatVoiceDurationShort(msg.voice_duration_ms ?? 0)})`;
   }
-  return msg.decrypted_text;
+  return stripVoiceEmojiPrefix(msg.decrypted_text);
 }
 
 export function isSameCalendarDay(tsA: number, tsB: number): boolean {

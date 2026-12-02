@@ -4,6 +4,7 @@ import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
 import {
   avatarGradientFor,
+  formatMessageSummaryLabel,
   formatSearchResultDate,
   getInitials,
   getSearchRowHoverClasses,
@@ -157,7 +158,7 @@ export const ChatSearchDropdown: React.FC<ChatSearchDropdownProps> = ({
                             <span className="mr-1 text-zinc-400">↪</span>
                           ) : null}
                           {renderHighlightedSnippet(
-                            item.decrypted_text,
+                            formatMessageSummaryLabel(item),
                             chatSearchQuery
                           )}
                         </p>

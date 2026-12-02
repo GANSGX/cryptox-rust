@@ -1640,7 +1640,7 @@ fn handle_client_wire_proto_inner(
             let effective_text = if !req.plaintext_message.trim().is_empty() {
                 req.plaintext_message.clone()
             } else if !clean_voice_id.is_empty() {
-                "🎤 Голосовое сообщение".to_string()
+                "Голосовое сообщение".to_string()
             } else {
                 return proto_err_resp("Пустое сообщение");
             };

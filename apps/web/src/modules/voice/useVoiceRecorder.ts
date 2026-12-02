@@ -403,7 +403,7 @@ export function useVoiceRecorder({
     const replyText = currentReply
       ? formatMessageSummaryLabel(currentReply)
       : "";
-    const summaryLabel = `🎤 Голосовое сообщение (${formatVoiceDurationShort(durationMs)})`;
+    const summaryLabel = `Голосовое сообщение (${formatVoiceDurationShort(durationMs)})`;
 
     onOptimisticVoiceAppend(
       peer,
@@ -413,7 +413,7 @@ export function useVoiceRecorder({
         message_id_short: `opt-${nowMs}`,
         timestamp_ms: nowMs,
         is_read_by_peer: false,
-        decrypted_text: "🎤 Голосовое сообщение",
+        decrypted_text: "Голосовое сообщение",
         wire_bytes_len: totalBytes,
         nonce_hex: "",
         ciphertext_hex: "",
@@ -438,7 +438,7 @@ export function useVoiceRecorder({
       op: ClientWireOp.SendChatMessage,
       caller_username: activeUsername,
       peer_username: peer,
-      plaintext_message: "🎤 Голосовое сообщение",
+      plaintext_message: "Голосовое сообщение",
       reply_to_message_id_short: replyIdShort,
       reply_to_sender: replySender,
       reply_to_text: replyText,

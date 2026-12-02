@@ -11,6 +11,7 @@ import {
   getReplyQuoteClasses,
   isGroupedWithAdjacent,
   isSameCalendarDay,
+  stripVoiceEmojiPrefix,
 } from "./chatFormatters";
 
 export interface ChatMessageFeedProps {
@@ -186,7 +187,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                           isMine ? "text-sky-100/85" : "text-zinc-400"
                         )}
                       >
-                        {m.reply_to_text}
+                        {stripVoiceEmojiPrefix(m.reply_to_text)}
                       </span>
                     </button>
                   )}
