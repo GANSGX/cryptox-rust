@@ -119,24 +119,25 @@ export const MessageOverlays: React.FC<MessageOverlaysProps> = ({
               </button>
             )}
 
-          {!contextMenu.message.voice_media_id && (
-            <button
-              type="button"
-              onClick={() => onCopyText(contextMenu.message)}
-              className={cn(
-                "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
-                isDark ? "hover:bg-white/[0.08]" : "hover:bg-zinc-100"
-              )}
-            >
-              <Copy
+          {!contextMenu.message.voice_media_id &&
+            Boolean(contextMenu.message.decrypted_text.trim()) && (
+              <button
+                type="button"
+                onClick={() => onCopyText(contextMenu.message)}
                 className={cn(
-                  "h-[18px] w-[18px] shrink-0 stroke-[1.8]",
-                  isDark ? "text-zinc-200" : "text-zinc-700"
+                  "flex w-full items-center gap-3.5 rounded-[10px] px-3 py-[7px] text-left text-[14px] font-medium transition-colors cursor-pointer",
+                  isDark ? "hover:bg-white/[0.08]" : "hover:bg-zinc-100"
                 )}
-              />
-              <span>Копировать текст</span>
-            </button>
-          )}
+              >
+                <Copy
+                  className={cn(
+                    "h-[18px] w-[18px] shrink-0 stroke-[1.8]",
+                    isDark ? "text-zinc-200" : "text-zinc-700"
+                  )}
+                />
+                <span>Копировать текст</span>
+              </button>
+            )}
 
           <button
             type="button"

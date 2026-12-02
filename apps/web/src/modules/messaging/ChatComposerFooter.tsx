@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Mic, Pencil, Reply, X } from "lucide-react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
+import { AttachMenuButton } from "../attachments/AttachMenuButton";
 import { VoiceRecorderControls } from "../voice/VoiceRecorderControls";
 import { type LiveWaveformSample } from "../voice/voiceFormatters";
 import { formatMessageSummaryLabel } from "./chatFormatters";
@@ -27,6 +28,7 @@ export interface ChatComposerFooterProps {
   onResumeVoiceRecording: () => void;
   onCancelVoiceRecording: () => void;
   onSendVoiceRecording: () => void;
+  onFilesSelected: (files: File[], asDocument: boolean) => void;
 }
 
 const BANNER_HEIGHT_SPRING = {
@@ -55,9 +57,14 @@ export const ChatComposerFooter: React.FC<ChatComposerFooterProps> = ({
   onResumeVoiceRecording,
   onCancelVoiceRecording,
   onSendVoiceRecording,
+  onFilesSelected,
 }) => {
   const showSendButton =
     voiceRecorderState !== "idle" || messageInput.trim().length > 0;
+  const bannerTarget = editingMessage ?? replyingToMessage;
+  const bannerPreviewText = bannerTarget
+    ? formatMessageSummaryLabel(bannerTarget)
+    : "";
 
   return (
     <footer className="pointer-events-none absolute inset-x-0 bottom-3 z-20 px-4">
@@ -113,10 +120,7 @@ export const ChatComposerFooter: React.FC<ChatComposerFooterProps> = ({
                         : `В ответ ${resolveSenderDisplayName(replyingToMessage?.sender_username ?? "")}`}
                     </span>
                     <span className="truncate text-xs text-zinc-400">
-                      {editingMessage?.decrypted_text ??
-                        (replyingToMessage
-                          ? formatMessageSummaryLabel(replyingToMessage)
-                          : "")}
+                      {bannerPreviewText}
                     </span>
                   </div>
                 </div>
@@ -148,13 +152,21 @@ export const ChatComposerFooter: React.FC<ChatComposerFooterProps> = ({
         >
           <div
             className={cn(
-              "relative flex h-[52px] w-full items-center gap-2 overflow-hidden rounded-full border shadow-xl backdrop-blur-xl transition-[padding] duration-200",
-              voiceRecorderState !== "idle" ? "pr-1.5 pl-2" : "pr-2 pl-5",
+              "relative flex h-[52px] w-full items-center gap-1.5 overflow-hidden rounded-full border shadow-xl backdrop-blur-xl transition-[padding] duration-200",
+              voiceRecorderState !== "idle" ? "pr-1.5 pl-2" : "pr-2 pl-2",
               isDark
                 ? "border-zinc-800/90 bg-[#17171f]/94"
                 : "border-zinc-200/90 bg-white/95"
             )}
           >
+            {voiceRecorderState === "idle" && (
+              <AttachMenuButton
+                isDark={isDark}
+                disabled={Boolean(editingMessage)}
+                onFilesSelected={onFilesSelected}
+              />
+            )}
+
             <div className="relative flex h-full min-w-0 flex-1 items-center">
               <AnimatePresence mode="popLayout" initial={false}>
                 {voiceRecorderState !== "idle" ? (

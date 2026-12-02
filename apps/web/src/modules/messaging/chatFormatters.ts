@@ -82,6 +82,14 @@ export function formatMessageSummaryLabel(
   if (msg.voice_media_id) {
     return `Голосовое сообщение (${formatVoiceDurationShort(msg.voice_duration_ms ?? 0)})`;
   }
+  if (msg.attachment_media_id) {
+    const caption = msg.decrypted_text.trim();
+    if (msg.attachment_kind === "photo") {
+      return caption ? `Фото · ${caption}` : "Фото";
+    }
+    const baseName = msg.attachment_file_name || "Файл";
+    return caption ? `${baseName} · ${caption}` : baseName;
+  }
   return stripVoiceEmojiPrefix(msg.decrypted_text);
 }
 

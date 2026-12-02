@@ -1,4 +1,4 @@
-//! Живой HTTP + WebSocket сервер на `Axum 0.8` (`http_server.rs`), соединяющий
+﻿//! Живой HTTP + WebSocket сервер на `Axum 0.8` (`http_server.rs`), соединяющий
 //! продуктовый UI мессенджера с реальными Rust-сервисами (`edge-gateway`, `auth-vault-svc`,
 //! `user-directory-svc`, `presence-receipts-svc`, `messaging-svc`), клиентскими крипто-анклавами `cryptox-core`
 //! и зашифрованным дисковым хранилищем `cryptox-storage` (`redb` + `AES-256-GCM` + `Blind Index`).
@@ -7,6 +7,7 @@ use crate::{
     cluster_mesh::{InternalRpcCommand, InternalRpcResponse},
     EdgeGateway,
 };
+use crate::media_handlers::{build_rich_payload_from_request, handle_discard_media_upload_op, handle_fetch_media_chunks_op, handle_upload_media_chunk_op, payload_into_message_item, wipe_envelope_media_chunks};
 use axum::{
     body::Bytes,
     extract::{
@@ -957,210 +958,6 @@ fn proto_err_resp(msg: impl Into<String>) -> ClientWireResponseProto {
     }
 }
 
-fn parse_hex_16(raw: &str) -> Option<[u8; 16]> {
-    let clean = raw.trim();
-    if clean.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 16];
-    for (idx, slot) in out.iter_mut().enumerate() {
-        let byte = u8::from_str_radix(&clean[idx * 2..idx * 2 + 2], 16).ok()?;
-        *slot = byte;
-    }
-    Some(out)
-}
-
-fn ensure_enclave_peer_session(
-    state: &LivePrototypeState,
-    caller: &Arc<ClientDeviceEnclave>,
-    peer_norm: &str,
-) -> Result<bool, String> {
-    if caller.sessions.contains_key(peer_norm) {
-        return Ok(false);
-    }
-    let peer_bundle = if let Some(b) = caller.peer_bundles.get(peer_norm) {
-        b.value().clone()
-    } else if let Some(storage) = &state.disk_storage
-        && let Ok(Some(entry)) =
-            storage.get_directory_entry_by_username(state.tenant_id, peer_norm)
-        && let Some(b) = &entry.public_key_bundle
-    {
-        caller.peer_bundles.insert(peer_norm.to_string(), b.clone());
-        b.clone()
-    } else if let Some(peer_enclave) = state.client_enclaves.get(peer_norm) {
-        let b = peer_enclave
-            .identity
-            .export_public_bundle()
-            .map_err(|_| "Ошибка экспорта ключей собеседника".to_string())?;
-        caller.peer_bundles.insert(peer_norm.to_string(), b.clone());
-        b
-    } else {
-        return Err("Собеседник не найден".to_string());
-    };
-
-    let new_session = ChatSession::establish_direct(
-        &caller.identity,
-        &peer_bundle,
-        EncryptionPolicy::StrictZeroKnowledge,
-        None,
-    )
-    .map_err(|_| "Не удалось установить X25519 E2EE сессию".to_string())?;
-    caller.sessions.insert(peer_norm.to_string(), new_session);
-    Ok(true)
-}
-
-fn handle_upload_voice_chunk_op(
-    state: &LivePrototypeState,
-    req: &ClientWireRequestProto,
-) -> ClientWireResponseProto {
-    let caller_norm = state.resolve_identifier(&req.caller_username);
-    let peer_norm = state.resolve_identifier(&req.peer_username);
-    let Some(media_id) = parse_hex_16(&req.voice_media_id) else {
-        return proto_err_resp("Некорректный идентификатор голосового медиа (ожидается 32 hex)");
-    };
-    if req.voice_chunk_data.is_empty() || req.voice_chunk_data.len() > 131_072 {
-        return proto_err_resp("Некорректный размер аудио-чанка (1B .. 128KB)");
-    }
-
-    let Some(caller) = state.client_enclaves.get(&caller_norm).map(|r| Arc::clone(&*r)) else {
-        return proto_err_resp("Отправитель не найден");
-    };
-    let is_new = match ensure_enclave_peer_session(state, &caller, &peer_norm) {
-        Ok(created) => created,
-        Err(msg) => return proto_err_resp(msg),
-    };
-    let Some(session_ref) = caller.sessions.get(&peer_norm) else {
-        return proto_err_resp("Сессия чата не найдена");
-    };
-
-    let Ok(sealed_e2ee_chunk) = session_ref.encrypt_media_chunk(
-        &XChaCha20Poly1305Provider,
-        media_id,
-        req.voice_chunk_index,
-        &req.voice_chunk_data,
-    ) else {
-        return proto_err_resp("Ошибка E2EE-шифрования аудио-чанка");
-    };
-    drop(session_ref);
-
-    let wire_len = sealed_e2ee_chunk.len() as u32;
-    if let Some(storage) = &state.disk_storage {
-        if let Err(e) =
-            storage.put_voice_chunk(state.tenant_id, media_id, req.voice_chunk_index, &sealed_e2ee_chunk)
-        {
-            return proto_err_resp(format!("Ошибка записи аудио-чанка на диск: {e}"));
-        }
-    } else {
-        state
-            .ram_voice_chunks
-            .insert((media_id, req.voice_chunk_index), sealed_e2ee_chunk);
-    }
-
-    if is_new {
-        state.sync_enclave_sessions_to_disk(&caller);
-    }
-
-    ClientWireResponseProto {
-        ok: true,
-        voice_media_id: req.voice_media_id.trim().to_ascii_lowercase(),
-        wire_bytes_len: wire_len,
-        ..ClientWireResponseProto::default()
-    }
-}
-
-fn handle_fetch_voice_chunks_op(
-    state: &LivePrototypeState,
-    req: &ClientWireRequestProto,
-) -> ClientWireResponseProto {
-    let caller_norm = state.resolve_identifier(&req.caller_username);
-    let peer_norm = state.resolve_identifier(&req.peer_username);
-    let Some(media_id) = parse_hex_16(&req.voice_media_id) else {
-        return proto_err_resp("Некорректный идентификатор голосового медиа");
-    };
-
-    let Some(caller) = state.client_enclaves.get(&caller_norm).map(|r| Arc::clone(&*r)) else {
-        return proto_err_resp("Актор не найден");
-    };
-    if let Err(msg) = ensure_enclave_peer_session(state, &caller, &peer_norm) {
-        return proto_err_resp(msg);
-    }
-    let Some(session_ref) = caller.sessions.get(&peer_norm) else {
-        return proto_err_resp("Сессия чата не найдена");
-    };
-
-    let batch_limit = if req.limit == 0 {
-        16
-    } else {
-        (req.limit as usize).clamp(1, 32)
-    };
-    let start_idx = req.voice_chunk_index;
-
-    let (sealed_batch, has_more) = if let Some(storage) = &state.disk_storage {
-        match storage.fetch_voice_chunks_range(state.tenant_id, media_id, start_idx, batch_limit) {
-            Ok(res) => res,
-            Err(e) => return proto_err_resp(format!("Ошибка чтения аудио-чанков с диска: {e}")),
-        }
-    } else {
-        let mut list = Vec::new();
-        for offset in 0..batch_limit {
-            let idx = start_idx.saturating_add(offset as u32);
-            if let Some(found) = state.ram_voice_chunks.get(&(media_id, idx)) {
-                list.push(found.value().clone());
-            } else {
-                break;
-            }
-        }
-        let next_exists = state
-            .ram_voice_chunks
-            .contains_key(&(media_id, start_idx.saturating_add(list.len() as u32)));
-        (list, next_exists)
-    };
-
-    let mut decrypted_chunks = Vec::with_capacity(sealed_batch.len());
-    for (offset, sealed) in sealed_batch.iter().enumerate() {
-        let idx = start_idx.saturating_add(offset as u32);
-        let Ok(raw_audio) =
-            session_ref.decrypt_media_chunk(&XChaCha20Poly1305Provider, media_id, idx, sealed)
-        else {
-            return proto_err_resp("Отказ проверки целостности Poly1305 при расшифровке аудио-чанка");
-        };
-        decrypted_chunks.push(raw_audio);
-    }
-
-    ClientWireResponseProto {
-        ok: true,
-        voice_media_id: req.voice_media_id.trim().to_ascii_lowercase(),
-        voice_chunks: decrypted_chunks,
-        has_more,
-        ..ClientWireResponseProto::default()
-    }
-}
-
-fn handle_discard_voice_upload_op(
-    state: &LivePrototypeState,
-    req: &ClientWireRequestProto,
-) -> ClientWireResponseProto {
-    let caller_norm = state.resolve_identifier(&req.caller_username);
-    if !state.client_enclaves.contains_key(&caller_norm) {
-        return proto_err_resp("Отправитель не найден");
-    }
-    let Some(media_id) = parse_hex_16(&req.voice_media_id) else {
-        return proto_err_resp("Некорректный идентификатор голосового медиа");
-    };
-    if let Some(storage) = &state.disk_storage {
-        let _ = storage.delete_voice_media(state.tenant_id, media_id);
-    }
-    state
-        .ram_voice_chunks
-        .retain(|(mid, _), _| *mid != media_id);
-
-    ClientWireResponseProto {
-        ok: true,
-        voice_media_id: req.voice_media_id.trim().to_ascii_lowercase(),
-        ..ClientWireResponseProto::default()
-    }
-}
-
 fn validate_strict_password(pwd: &str) -> Result<(), &'static str> {
     if pwd.chars().count() < 8 {
         return Err("Пароль должен содержать минимум 8 символов");
@@ -1636,27 +1433,9 @@ fn handle_client_wire_proto_inner(
                     .unwrap_or(0);
                 session_ref.ensure_outbound_step_above(max_step);
             }
-            let clean_voice_id = req.voice_media_id.trim().to_ascii_lowercase();
-            let effective_text = if !req.plaintext_message.trim().is_empty() {
-                req.plaintext_message.clone()
-            } else if !clean_voice_id.is_empty() {
-                "Голосовое сообщение".to_string()
-            } else {
-                return proto_err_resp("Пустое сообщение");
-            };
-
-            let rich_payload = E2eeRichMessagePayloadProto {
-                text: effective_text,
-                reply_to_message_id_short: req.reply_to_message_id_short.clone(),
-                reply_to_sender: req.reply_to_sender.clone(),
-                reply_to_text: req.reply_to_text.clone(),
-                is_edited: false,
-                voice_media_id: clean_voice_id,
-                voice_duration_ms: req.voice_duration_ms,
-                voice_mime_type: req.voice_mime_type.clone(),
-                voice_total_chunks: req.voice_total_chunks,
-                voice_total_bytes: req.voice_total_bytes,
-                voice_waveform: req.voice_waveform.clone(),
+            let rich_payload = match build_rich_payload_from_request(&req) {
+                Ok(p) => p,
+                Err(msg) => return proto_err_resp(msg),
             };
             let encoded_inner = rich_payload.encode_prefixed();
             let Ok(envelope) = session_ref.encrypt_message(
@@ -1856,21 +1635,11 @@ fn handle_client_wire_proto_inner(
                     message_id_short: mid_short,
                     timestamp_ms: msg_ts_ms,
                     is_read_by_peer,
-                    decrypted_text: parsed_payload.text,
                     wire_bytes_len: env.to_wire_bytes().len() as u32,
                     nonce_hex: bytes_to_hex(&env.nonce),
                     ciphertext_hex: ct_hex,
                     signature_hex_short: sig_hex[..24.min(sig_hex.len())].to_string(),
-                    reply_to_message_id_short: parsed_payload.reply_to_message_id_short,
-                    reply_to_sender: parsed_payload.reply_to_sender,
-                    reply_to_text: parsed_payload.reply_to_text,
-                    is_edited: parsed_payload.is_edited,
-                    voice_media_id: parsed_payload.voice_media_id,
-                    voice_duration_ms: parsed_payload.voice_duration_ms,
-                    voice_mime_type: parsed_payload.voice_mime_type,
-                    voice_total_chunks: parsed_payload.voice_total_chunks,
-                    voice_total_bytes: parsed_payload.voice_total_bytes,
-                    voice_waveform: parsed_payload.voice_waveform,
+                    ..payload_into_message_item(parsed_payload)
                 });
             }
 
@@ -2182,14 +1951,7 @@ fn handle_client_wire_proto_inner(
                     )
                 {
                     let parsed = E2eeRichMessagePayloadProto::decode_or_plain_utf8(&bytes);
-                    if let Some(media_id) = parse_hex_16(&parsed.voice_media_id) {
-                        if let Some(storage) = &state.disk_storage {
-                            let _ = storage.delete_voice_media(state.tenant_id, media_id);
-                        }
-                        state
-                            .ram_voice_chunks
-                            .retain(|(mid, _), _| *mid != media_id);
-                    }
+                    wipe_envelope_media_chunks(state, &parsed);
                 }
 
                 // Удаление у ОБОИХ собеседников (из RAM `messaging-svc` и с диска `redb`)
@@ -2334,6 +2096,10 @@ fn handle_client_wire_proto_inner(
 
                         if !query_lower.is_empty()
                             && !parsed_payload.text.to_lowercase().contains(&query_lower)
+                            && !parsed_payload
+                                .attachment_file_name
+                                .to_lowercase()
+                                .contains(&query_lower)
                         {
                             continue;
                         }
@@ -2365,21 +2131,7 @@ fn handle_client_wire_proto_inner(
                             message_id_short: mid_short,
                             timestamp_ms: msg_ts_ms,
                             is_read_by_peer,
-                            decrypted_text: parsed_payload.text,
-                            wire_bytes_len: 0,
-                            nonce_hex: String::new(),
-                            ciphertext_hex: String::new(),
-                            signature_hex_short: String::new(),
-                            reply_to_message_id_short: parsed_payload.reply_to_message_id_short,
-                            reply_to_sender: parsed_payload.reply_to_sender,
-                            reply_to_text: parsed_payload.reply_to_text,
-                            is_edited: parsed_payload.is_edited,
-                            voice_media_id: parsed_payload.voice_media_id,
-                            voice_duration_ms: parsed_payload.voice_duration_ms,
-                            voice_mime_type: parsed_payload.voice_mime_type,
-                            voice_total_chunks: parsed_payload.voice_total_chunks,
-                            voice_total_bytes: parsed_payload.voice_total_bytes,
-                            voice_waveform: parsed_payload.voice_waveform,
+                            ..payload_into_message_item(parsed_payload)
                         });
                     }
 
@@ -2416,9 +2168,9 @@ fn handle_client_wire_proto_inner(
                 ..ClientWireResponseProto::default()
             }
         }
-        Some(ClientWireOp::UploadVoiceChunk) => handle_upload_voice_chunk_op(state, &req),
-        Some(ClientWireOp::FetchVoiceChunks) => handle_fetch_voice_chunks_op(state, &req),
-        Some(ClientWireOp::DiscardVoiceUpload) => handle_discard_voice_upload_op(state, &req),
+        Some(ClientWireOp::UploadVoiceChunk) => handle_upload_media_chunk_op(state, &req),
+        Some(ClientWireOp::FetchVoiceChunks) => handle_fetch_media_chunks_op(state, &req),
+        Some(ClientWireOp::DiscardVoiceUpload) => handle_discard_media_upload_op(state, &req),
         None | Some(ClientWireOp::Unspecified) => proto_err_resp("Неизвестный код операции Protobuf"),
     }
 }
@@ -3739,3 +3491,4 @@ fn bytes_to_hex(bytes: &[u8]) -> String {
     }
     out
 }
+

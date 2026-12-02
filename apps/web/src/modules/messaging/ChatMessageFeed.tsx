@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Check, CheckCheck, ChevronDown } from "lucide-react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
+import { AttachmentBubbleContent } from "../attachments/AttachmentBubbleContent";
+import { type LightboxState } from "../attachments/ImageLightbox";
 import { VoiceMessageBubblePlayer } from "../voice/VoiceMessageBubblePlayer";
 import {
   formatDateSeparatorLabel,
@@ -17,6 +19,7 @@ import {
 export interface ChatMessageFeedProps {
   isDark: boolean;
   activeUsername: string;
+  selectedPeer: string;
   messages: ClientDecryptedMessageItem[];
   highlightedMessageId: string;
   hasComposeBanner: boolean;
@@ -29,6 +32,7 @@ export interface ChatMessageFeedProps {
   voicePlaybackProgress: number;
   voicePlaybackTimeMs: number;
   listenedVoiceIds: Record<string, boolean>;
+  attachmentUploadProgress: Record<string, number>;
   messagesContainerRef: React.RefObject<HTMLDivElement | null>;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   resolveSenderDisplayName: (uname: string) => string;
@@ -36,27 +40,32 @@ export interface ChatMessageFeedProps {
   onScrollToBottom: () => void;
   onContextMenuMessage: (
     e: React.MouseEvent,
-    msg: ClientDecryptedMessageItem
+    msg: ClientDecryptedMessageItem,
   ) => void;
   onDoubleClickReply: (msg: ClientDecryptedMessageItem) => void;
   onClickQuotedMessage: (targetShortId: string) => void;
   onToggleVoicePlay: (msg: ClientDecryptedMessageItem) => void;
   onSeekVoiceRatio: (msg: ClientDecryptedMessageItem, ratio: number) => void;
+  onOpenLightbox: (state: LightboxState) => void;
 }
 
 function getBubbleSurfaceClasses(isMine: boolean, isDark: boolean): string {
-  if (isMine) {
-    return "bg-[#2b5278] text-white";
-  }
-  if (isDark) {
-    return "border border-zinc-800/80 bg-[#181820]/95 text-zinc-100";
-  }
+  if (isMine) return "bg-[#2b5278] text-white";
+  if (isDark) return "border border-zinc-800/80 bg-[#181820]/95 text-zinc-100";
   return "border border-zinc-200/90 bg-white/95 text-zinc-900";
+}
+
+function getBubblePaddingClasses(msg: ClientDecryptedMessageItem): string {
+  if (msg.attachment_media_id && msg.attachment_kind === "photo") {
+    return "p-1";
+  }
+  return "px-4 py-2";
 }
 
 export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
   isDark,
   activeUsername,
+  selectedPeer,
   messages,
   highlightedMessageId,
   hasComposeBanner,
@@ -69,6 +78,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
   voicePlaybackProgress,
   voicePlaybackTimeMs,
   listenedVoiceIds,
+  attachmentUploadProgress,
   messagesContainerRef,
   messagesEndRef,
   resolveSenderDisplayName,
@@ -79,6 +89,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
   onClickQuotedMessage,
   onToggleVoicePlay,
   onSeekVoiceRatio,
+  onOpenLightbox,
 }) => (
   <>
     <div
@@ -92,31 +103,25 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
       }}
       className={cn(
         "relative z-10 h-full w-full px-4",
-        messages.length === 0 ? "overflow-hidden" : "overflow-y-auto"
+        messages.length === 0 ? "overflow-hidden" : "overflow-y-auto",
       )}
     >
-      {/* Постоянный верхний отступ pt-[84px] гарантирует, что вся лента сообщений НЕ прыгает при появлении/исчезновении верхнего плеера ГС */}
       <div className="mx-auto flex min-h-full w-full max-w-[740px] flex-col justify-end pt-[84px]">
         {messages.map((m, idx) => {
           const isMine = m.sender_username === activeUsername;
           const prevMsg = idx > 0 ? messages[idx - 1] : undefined;
-          const nextMsg =
-            idx + 1 < messages.length ? messages[idx + 1] : undefined;
-
+          const nextMsg = idx + 1 < messages.length ? messages[idx + 1] : undefined;
           const showDateSeparator =
-            !prevMsg ||
-            !isSameCalendarDay(prevMsg.timestamp_ms, m.timestamp_ms);
-          const isFirstInGroup =
-            showDateSeparator || !isGroupedWithAdjacent(prevMsg, m);
+            !prevMsg || !isSameCalendarDay(prevMsg.timestamp_ms, m.timestamp_ms);
+          const isFirstInGroup = showDateSeparator || !isGroupedWithAdjacent(prevMsg, m);
           const isLastInGroup = !isGroupedWithAdjacent(m, nextMsg);
-          const bubbleShape = getBubbleShapeClasses(
-            isMine,
-            isFirstInGroup,
-            isLastInGroup
-          );
+          const bubbleShape = getBubbleShapeClasses(isMine, isFirstInGroup, isLastInGroup);
           const isHighlighted =
             highlightedMessageId === `${m.message_id_short}-${m.ratchet_step}` ||
             highlightedMessageId === m.message_id_short;
+          const isPhotoBubble = Boolean(
+            m.attachment_media_id && m.attachment_kind === "photo",
+          );
 
           return (
             <React.Fragment key={`${m.message_id_short}-${m.ratchet_step}`}>
@@ -127,7 +132,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                       "rounded-full border px-3.5 py-1 text-[13px] font-medium shadow-sm backdrop-blur-md",
                       isDark
                         ? "border-zinc-800/80 bg-[#17171f]/80 text-zinc-300"
-                        : "border-zinc-200/80 bg-white/85 text-zinc-600"
+                        : "border-zinc-200/80 bg-white/85 text-zinc-600",
                     )}
                   >
                     {formatDateSeparatorLabel(m.timestamp_ms)}
@@ -150,46 +155,49 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                 className={cn(
                   "flex flex-col",
                   isMine ? "items-end" : "items-start",
-                  isFirstInGroup ? "mt-2.5" : "mt-[3px]"
+                  isFirstInGroup ? "mt-2.5" : "mt-[3px]",
                 )}
               >
                 <div
                   className={cn(
-                    "relative max-w-[540px] px-4 py-2 shadow-md backdrop-blur-md transition-all duration-300",
+                    "relative max-w-[540px] shadow-md backdrop-blur-md transition-all duration-300",
+                    getBubblePaddingClasses(m),
                     bubbleShape,
                     getBubbleSurfaceClasses(isMine, isDark),
-                    isHighlighted && "ring-2 ring-sky-400 shadow-lg shadow-sky-500/35"
+                    isHighlighted && "ring-2 ring-sky-400 shadow-lg shadow-sky-500/35",
                   )}
                 >
                   {m.reply_to_text && (
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        onClickQuotedMessage(m.reply_to_message_id_short);
-                      }}
-                      className={cn(
-                        "mb-1.5 flex w-full flex-col rounded-r-lg border-l-2 py-1 pr-2.5 pl-2.5 text-left transition-colors cursor-pointer",
-                        getReplyQuoteClasses(isMine, isDark)
-                      )}
-                    >
-                      <span
+                    <div className={cn(isPhotoBubble && "px-2 pt-1.5")}>
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          onClickQuotedMessage(m.reply_to_message_id_short);
+                        }}
                         className={cn(
-                          "truncate text-[13px] font-semibold leading-tight",
-                          isMine ? "text-sky-200" : "text-sky-400"
+                          "mb-1.5 flex w-full flex-col rounded-r-lg border-l-2 py-1 pr-2.5 pl-2.5 text-left transition-colors cursor-pointer",
+                          getReplyQuoteClasses(isMine, isDark),
                         )}
                       >
-                        {resolveSenderDisplayName(m.reply_to_sender)}
-                      </span>
-                      <span
-                        className={cn(
-                          "truncate text-[13.5px] leading-snug",
-                          isMine ? "text-sky-100/85" : "text-zinc-400"
-                        )}
-                      >
-                        {stripVoiceEmojiPrefix(m.reply_to_text)}
-                      </span>
-                    </button>
+                        <span
+                          className={cn(
+                            "truncate text-[13px] font-semibold leading-tight",
+                            isMine ? "text-sky-200" : "text-sky-400",
+                          )}
+                        >
+                          {resolveSenderDisplayName(m.reply_to_sender)}
+                        </span>
+                        <span
+                          className={cn(
+                            "truncate text-[13.5px] leading-snug",
+                            isMine ? "text-sky-100/85" : "text-zinc-400",
+                          )}
+                        >
+                          {stripVoiceEmojiPrefix(m.reply_to_text)}
+                        </span>
+                      </button>
+                    </div>
                   )}
 
                   {isLastInGroup && isMine && (
@@ -215,7 +223,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                       style={{ transform: "scaleX(-1)" }}
                       className={cn(
                         "pointer-events-none absolute -bottom-[2px] -left-[2px]",
-                        isDark ? "text-[#181820]" : "text-white"
+                        isDark ? "text-[#181820]" : "text-white",
                       )}
                     >
                       <path
@@ -225,7 +233,19 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                     </svg>
                   )}
 
-                  {m.voice_media_id ? (
+                  {m.attachment_media_id && (
+                    <AttachmentBubbleContent
+                      message={m}
+                      activeUsername={activeUsername}
+                      peerUsername={selectedPeer}
+                      isMine={isMine}
+                      isDark={isDark}
+                      uploadRatio={attachmentUploadProgress[m.attachment_media_id]}
+                      onOpenLightbox={onOpenLightbox}
+                    />
+                  )}
+
+                  {!m.attachment_media_id && m.voice_media_id && (
                     <div className="flex items-end gap-2.5">
                       <VoiceMessageBubblePlayer
                         durationMs={m.voice_duration_ms ?? 0}
@@ -233,28 +253,19 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                         isMine={isMine}
                         isDark={isDark}
                         isPlaying={
-                          playingVoiceMediaId === m.voice_media_id &&
-                          isVoiceAudioPlaying
+                          playingVoiceMediaId === m.voice_media_id && isVoiceAudioPlaying
                         }
                         isLoadingChunks={loadingVoiceMediaId === m.voice_media_id}
                         downloadProgress={
-                          loadingVoiceMediaId === m.voice_media_id
-                            ? loadingVoiceProgress
-                            : 0
+                          loadingVoiceMediaId === m.voice_media_id ? loadingVoiceProgress : 0
                         }
                         playbackProgress={
-                          playingVoiceMediaId === m.voice_media_id
-                            ? voicePlaybackProgress
-                            : 0
+                          playingVoiceMediaId === m.voice_media_id ? voicePlaybackProgress : 0
                         }
                         currentTimeMs={
-                          playingVoiceMediaId === m.voice_media_id
-                            ? voicePlaybackTimeMs
-                            : 0
+                          playingVoiceMediaId === m.voice_media_id ? voicePlaybackTimeMs : 0
                         }
-                        isUnlistened={
-                          !isMine && !listenedVoiceIds[m.voice_media_id]
-                        }
+                        isUnlistened={!isMine && !listenedVoiceIds[m.voice_media_id]}
                         onTogglePlay={() => onToggleVoicePlay(m)}
                         onSeekRatio={(ratio) => onSeekVoiceRatio(m, ratio)}
                       />
@@ -262,7 +273,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                       <span
                         className={cn(
                           "mb-0.5 inline-flex shrink-0 select-none items-center gap-1 text-[11.5px] leading-none",
-                          isMine ? "text-sky-100/75" : "text-zinc-400"
+                          isMine ? "text-sky-100/75" : "text-zinc-400",
                         )}
                       >
                         <span>{formatShortTime(m.timestamp_ms)}</span>
@@ -278,20 +289,19 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                           ))}
                       </span>
                     </div>
-                  ) : (
+                  )}
+
+                  {!m.attachment_media_id && !m.voice_media_id && (
                     <div className="text-[15.5px] leading-[1.35] whitespace-pre-wrap break-words">
                       <span>{m.decrypted_text}</span>
                       <span
                         className={cn(
-                          "float-right ml-2.5 mt-2 inline-flex translate-y-[2px] select-none items-center gap-1 text-[11.5px] leading-none",
-                          isMine ? "text-sky-100/75" : "text-zinc-400"
+                          "float-right mt-2 ml-2.5 inline-flex translate-y-[2px] select-none items-center gap-1 text-[11.5px] leading-none",
+                          isMine ? "text-sky-100/75" : "text-zinc-400",
                         )}
                       >
-                        {m.is_edited && (
-                          <span className="italic opacity-80">изм.</span>
-                        )}
+                        {m.is_edited && <span className="italic opacity-80">изм.</span>}
                         <span>{formatShortTime(m.timestamp_ms)}</span>
-
                         {isMine &&
                           (m.is_read_by_peer ? (
                             <span title="Прочитано" className="inline-flex">
@@ -315,7 +325,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
           ref={messagesEndRef}
           className={cn(
             "w-full shrink-0 transition-[height] duration-200",
-            hasComposeBanner ? "h-[134px]" : "h-[76px]"
+            hasComposeBanner ? "h-[134px]" : "h-[76px]",
           )}
         />
       </div>
@@ -337,7 +347,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
             "absolute bottom-[78px] left-1/2 z-20 ml-[322px] flex h-11 w-11 items-center justify-center rounded-full border shadow-xl backdrop-blur-xl transition-colors cursor-pointer",
             isDark
               ? "border-zinc-800/90 bg-[#17171f]/90 text-zinc-200 hover:bg-zinc-800/90"
-              : "border-zinc-200/90 bg-white/95 text-zinc-700 hover:bg-zinc-100"
+              : "border-zinc-200/90 bg-white/95 text-zinc-700 hover:bg-zinc-100",
           )}
         >
           <ChevronDown className="h-6 w-6" />

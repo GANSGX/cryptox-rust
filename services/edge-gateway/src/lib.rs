@@ -11,6 +11,7 @@
 
 pub mod cluster_mesh;
 pub mod http_server;
+pub mod media_handlers;
 
 use auth_vault_svc::{
     AuthVaultError, AuthVaultService, AutonomousTokenVerifier, VerifiedSessionClaims,
