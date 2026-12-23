@@ -1,0 +1,28 @@
+[package]
+name = "key-log-svc"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Открытый журнал ключей: запись и доказательства"
+
+[dependencies]
+cryptox-keylog = { path = "../../crates/cryptox-keylog" }
+cryptox-proto = { path = "../../crates/cryptox-proto" }
+cryptox-storage = { path = "../../crates/cryptox-storage" }
+akd = { workspace = true, features = ["serde_serialization"] }
+akd_core.workspace = true
+async-trait = "0.1"
+ed25519-dalek.workspace = true
+pollster.workspace = true
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+protobuf.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+cryptox-e2ee = { path = "../../crates/cryptox-e2ee" }
+tempfile = "3.14"
+
+[lints]
+workspace = true
