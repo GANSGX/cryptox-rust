@@ -142,7 +142,7 @@ async fn anyone_can_audit_the_key_log_but_not_flood_it() {
             .await;
         last = reply.status();
         if last != 200 {
-            assert!(reply.head.contains("retry-after: 60"), "{}", reply.head);
+            assert!(reply.head.contains("retry-after: 10"), "{}", reply.head);
             break;
         }
     }

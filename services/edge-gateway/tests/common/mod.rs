@@ -30,6 +30,8 @@ use tokio::{
 
 pub struct TestServer {
     pub addr: SocketAddr,
+    /// Внутренний адрес.
+    pub admin: SocketAddr,
     pub state: Arc<GatewayState>,
     pub task: JoinHandle<()>,
     cookies: Mutex<HashMap<String, String>>,
@@ -110,12 +112,21 @@ async fn launch(options: StateOptions) -> TestServer {
     let state = GatewayState::new(services::new_gateway(), options).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let admin_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin = admin_listener.local_addr().unwrap();
     let served = Arc::clone(&state);
     let task = tokio::spawn(async move {
-        let _ = serve(listener, served, std::future::pending()).await;
+        let _ = serve(
+            listener,
+            Some(admin_listener),
+            served,
+            std::future::pending(),
+        )
+        .await;
     });
     TestServer {
         addr,
+        admin,
         state,
         task,
         cookies: Mutex::default(),
@@ -130,6 +141,30 @@ pub fn request(op: ClientWireOp, caller: &str) -> ClientWireRequestProto {
         op: op as i32,
         caller_username: caller.to_string(),
         ..ClientWireRequestProto::default()
+    }
+}
+
+async fn exchange(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    extra_headers: &str,
+    content_type: &str,
+    body: &[u8],
+) -> HttpReply {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let pos = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    HttpReply {
+        head: String::from_utf8_lossy(&buf[..pos]).to_string(),
+        body: buf[pos..].to_vec(),
     }
 }
 
@@ -152,20 +187,12 @@ impl TestServer {
         body: &[u8],
     ) -> HttpReply {
         self.sent.lock().unwrap().extend_from_slice(body);
-        let mut s = TcpStream::connect(self.addr).await.unwrap();
-        let head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        s.write_all(head.as_bytes()).await.unwrap();
-        s.write_all(body).await.unwrap();
-        let mut buf = Vec::new();
-        s.read_to_end(&mut buf).await.unwrap();
-        let pos = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
-        HttpReply {
-            head: String::from_utf8_lossy(&buf[..pos]).to_string(),
-            body: buf[pos..].to_vec(),
-        }
+        exchange(self.addr, method, path, extra_headers, content_type, body).await
+    }
+
+    pub async fn admin(&self, method: &str, path: &str, body: &str) -> HttpReply {
+        let kind = "application/json";
+        exchange(self.admin, method, path, "", kind, body.as_bytes()).await
     }
 
     pub async fn proto_with(&self, headers: &str, req: &ClientWireRequestProto) -> HttpReply {

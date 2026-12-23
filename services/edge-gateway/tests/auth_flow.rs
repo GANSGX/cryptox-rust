@@ -228,5 +228,13 @@ async fn sso_without_a_provider_and_diagnostics_are_closed() {
         let body = br#"{"service":"auth","outage":true}"#;
         let reply = srv.raw("POST", path, "", "application/json", body).await;
         assert_eq!(reply.status(), 404, "{path}");
+        assert_eq!(srv.admin("POST", path, "").await.status(), 404, "{path}");
     }
+    for path in ["/status", "/api/status/overview", "/metrics", "/readyz"] {
+        let reply = srv.raw("GET", path, "", "text/plain", b"").await;
+        assert_eq!(reply.status(), 404, "снаружи {path}");
+        assert_eq!(srv.admin("GET", path, "").await.status(), 200, "{path}");
+    }
+    let health = srv.raw("GET", "/healthz", "", "text/plain", b"").await;
+    assert_eq!(health.body, b"ok");
 }

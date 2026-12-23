@@ -26,10 +26,7 @@ async fn chats_work_over_http_while_three_services_are_down() {
     let toggle = async |outage: bool| {
         for service in ["auth", "directory", "presence"] {
             let body = format!(r#"{{"service":"{service}","outage":{outage}}}"#);
-            let path = "/api/chaos/toggle";
-            let reply = srv
-                .raw("POST", path, "", "application/json", body.as_bytes())
-                .await;
+            let reply = srv.admin("POST", "/api/chaos/toggle", &body).await;
             assert_eq!(reply.status(), 200);
         }
     };
@@ -38,21 +35,23 @@ async fn chats_work_over_http_while_three_services_are_down() {
     let history = srv.history("boris", "anna").await;
     assert_eq!(history[1].text, "во время аварии");
     assert!(srv.login("anna", PASSWORD).await.is_err());
+    let overview = srv.admin("GET", "/api/status/overview", "").await;
+    assert!(overview.text().contains("PARTIAL_OUTAGE"));
+    assert_eq!(srv.admin("GET", "/readyz", "").await.status(), 200);
     toggle(false).await;
     srv.login("anna", PASSWORD).await.unwrap();
 
-    let page = srv.raw("GET", "/status", "", "text/plain", b"").await;
+    let page = srv.admin("GET", "/status", "").await;
     assert!(page.text().contains("Статус сервисов"));
-    let overview = srv
-        .raw("GET", "/api/status/overview", "", "text/plain", b"")
-        .await;
+    let overview = srv.admin("GET", "/api/status/overview", "").await;
     assert!(
         overview
             .text()
             .contains(r#""overall_status":"OPERATIONAL""#)
     );
-    let metrics = srv.raw("GET", "/metrics", "", "text/plain", b"").await;
+    let metrics = srv.admin("GET", "/metrics", "").await;
     assert!(metrics.text().contains("cryptox_circuit_breaker_state"));
+    assert!(metrics.text().contains("cryptox_accounts 2"));
 }
 
 #[test]
