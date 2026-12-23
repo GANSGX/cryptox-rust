@@ -4,11 +4,11 @@
 //! работает так же: это второй способ входа со своим сейфом.
 
 use crate::{
-    AccountKeys, E2eeError,
+    AccountKeys, E2eeError, KeyChain,
     vault::{open_master, seal_master},
 };
 use argon2::{Algorithm, Argon2, Params, Version};
-use cryptox_proto::{CredentialKind, EncryptedVaultBlob, PublicKeyBundle};
+use cryptox_proto::{CredentialKind, EncryptedVaultBlob};
 use opaque_ke::{
     CipherSuite, ClientLogin, ClientLoginFinishParameters, ClientRegistration,
     ClientRegistrationFinishParameters, CredentialResponse, RegistrationResponse, Ristretto255,
@@ -177,9 +177,10 @@ impl Login {
 impl UnlockedLogin {
     pub fn open_vault(
         &self,
-        public: &PublicKeyBundle,
+        chain: &KeyChain,
+        previous_masters: &[EncryptedVaultBlob],
         vault: &EncryptedVaultBlob,
     ) -> Result<AccountKeys, E2eeError> {
-        open_master(public, self.kind, &self.export_key, vault)
+        open_master(chain, previous_masters, self.kind, &self.export_key, vault)
     }
 }

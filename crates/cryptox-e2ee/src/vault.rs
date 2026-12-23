@@ -1,7 +1,7 @@
 //! Сейфы главного секрета и личные данные аккаунта.
 
 use crate::{
-    AccountKeys, E2eeError,
+    AccountKeys, E2eeError, KeyChain,
     primitives::{Secret, derive, open, seal},
 };
 use cryptox_proto::{CredentialKind, EncryptedVaultBlob, PublicKeyBundle, push_field};
@@ -54,13 +54,14 @@ pub(crate) fn seal_master(
         &vault_key(export_key),
         kind.label(),
         account.public(),
-        1,
+        account.public().key_version,
         account.master_secret(),
     )
 }
 
 pub(crate) fn open_master(
-    public: &PublicKeyBundle,
+    chain: &KeyChain,
+    previous_masters: &[EncryptedVaultBlob],
     kind: CredentialKind,
     export_key: &[u8],
     vault: &EncryptedVaultBlob,
@@ -68,16 +69,50 @@ pub(crate) fn open_master(
     let master = open(
         &vault_key(export_key),
         &vault.nonce,
-        &aad(kind.label(), vault, &public.username),
+        &aad(kind.label(), vault, &chain.current().username),
         &vault.encrypted_payload,
     )?;
-    AccountKeys::restore(&master, public)
+    AccountKeys::restore(&master, chain, previous_masters)
+}
+
+const PREVIOUS_MASTER: &str = "previous-master";
+
+fn previous_master_key(newer: &Secret) -> Secret {
+    derive("cryptox 2026 previous master v1", newer.as_slice())
+}
+
+/// Запирает прежний главный секрет следующим.
+pub(crate) fn seal_previous_master(
+    newer: &Secret,
+    old: &PublicKeyBundle,
+    old_master: &Secret,
+) -> Result<EncryptedVaultBlob, E2eeError> {
+    seal_blob(
+        &previous_master_key(newer),
+        PREVIOUS_MASTER,
+        old,
+        old.key_version,
+        old_master.as_slice(),
+    )
+}
+
+pub(crate) fn open_previous_master(
+    newer: &Secret,
+    old: &PublicKeyBundle,
+    sealed: &EncryptedVaultBlob,
+) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
+    open(
+        &previous_master_key(newer),
+        &sealed.nonce,
+        &aad(PREVIOUS_MASTER, sealed, &old.username),
+        &sealed.encrypted_payload,
+    )
 }
 
 const PRIVATE_DATA: &str = "private-data";
 
-fn private_data_key(account: &AccountKeys) -> Secret {
-    derive("cryptox 2026 private data v1", account.master_secret())
+fn private_data_key(master: &[u8; 32]) -> Secret {
+    derive("cryptox 2026 private data v1", master)
 }
 
 /// Личные данные, общие для всех устройств аккаунта: например, запомненные ключи собеседников.
@@ -86,18 +121,36 @@ pub fn seal_private_data(
     version: u64,
     plaintext: &[u8],
 ) -> Result<EncryptedVaultBlob, E2eeError> {
-    let key = private_data_key(account);
+    let key = private_data_key(account.master_secret());
     seal_blob(&key, PRIVATE_DATA, account.public(), version, plaintext)
+}
+
+fn open_private_with(
+    master: &[u8; 32],
+    account: &AccountKeys,
+    blob: &EncryptedVaultBlob,
+) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
+    let aad = aad(PRIVATE_DATA, blob, &account.public().username);
+    let key = private_data_key(master);
+    open(&key, &blob.nonce, &aad, &blob.encrypted_payload)
 }
 
 pub fn open_private_data(
     account: &AccountKeys,
     blob: &EncryptedVaultBlob,
 ) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
-    open(
-        &private_data_key(account),
-        &blob.nonce,
-        &aad(PRIVATE_DATA, blob, &account.public().username),
-        &blob.encrypted_payload,
-    )
+    open_private_with(account.master_secret(), account, blob)
+}
+
+/// Открывает данные, запертые до смены ключей. Их мог подменить тот, кто знает прежний секрет,
+/// поэтому верить им можно только в момент самой смены.
+pub fn open_previous_private_data(
+    account: &AccountKeys,
+    blob: &EncryptedVaultBlob,
+) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
+    account
+        .master_secrets()
+        .skip(1)
+        .find_map(|master| open_private_with(master, account, blob).ok())
+        .ok_or(E2eeError::Undecryptable)
 }

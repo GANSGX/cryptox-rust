@@ -1,8 +1,8 @@
 //! Ключи чата: создание, выдача участникам и проверка.
 
 use crate::{
-    AccountKeys, E2eeError,
-    account::verify_signature,
+    AccountKeys, E2eeError, KeyChain,
+    account::verify_signature_with,
     primitives::{Secret, derive, random},
     verify_public_keys,
 };
@@ -19,15 +19,25 @@ pub struct ChatKey {
     pub(crate) message_key: Secret,
     epoch: u32,
     created_at_ms: u64,
+    /// Ключи участников, на которые он выдан. Только их подписи годятся для сообщений.
+    pub(crate) mine: PublicKeyBundle,
+    pub(crate) peer: PublicKeyBundle,
 }
 
 impl ChatKey {
-    fn new(record: &ChatKeyProto, raw: &Secret) -> Self {
+    fn new(
+        record: &ChatKeyProto,
+        raw: &Secret,
+        mine: &PublicKeyBundle,
+        peer: &PublicKeyBundle,
+    ) -> Self {
         Self {
             channel_id: record.channel_id.clone(),
             message_key: derive("cryptox 2026 chat messages v1", raw.as_slice()),
             epoch: record.epoch,
             created_at_ms: record.created_at_ms,
+            mine: mine.clone(),
+            peer: peer.clone(),
         }
     }
 
@@ -39,6 +49,12 @@ impl ChatKey {
     #[must_use]
     pub const fn created_at_ms(&self) -> u64 {
         self.created_at_ms
+    }
+
+    /// Выдан ли он на действующие ключи обоих. Иначе пора создать следующий.
+    #[must_use]
+    pub fn is_current(&self, me: &AccountKeys, peer: &KeyChain) -> bool {
+        self.mine == *me.public() && self.peer == *peer.current()
     }
 }
 
@@ -109,7 +125,7 @@ pub fn create_chat_key(
         member.sealed_key = sealed;
     }
     record.signature = me.sign(&record.canonical_signing_bytes());
-    let key = ChatKey::new(&record, &raw);
+    let key = ChatKey::new(&record, &raw, me.public(), peer);
     Ok((record, key))
 }
 
@@ -135,21 +151,32 @@ pub fn verify_chat_key_record(
     let (true, Some(creator)) = (is_expected, creator) else {
         return Err(E2eeError::UntrustedKeys);
     };
-    verify_signature(
+    verify_signature_with(
         creator,
         &record.canonical_signing_bytes(),
         &record.signature,
     )
 }
 
-/// Проверяет и открывает ключ чата с `peer`.
+/// Проверяет и открывает ключ чата с `peer`. Подходят и прежние ключи участников: ими
+/// запечатана история.
 pub fn open_chat_key(
     me: &AccountKeys,
-    peer: &PublicKeyBundle,
+    peer: &KeyChain,
     record: &ChatKeyProto,
 ) -> Result<ChatKey, E2eeError> {
-    let mine = me.public();
-    verify_chat_key_record(mine, peer, record)?;
+    let named = |chain: &KeyChain| {
+        record
+            .members
+            .iter()
+            .find_map(|member| chain.find(&member.fingerprint).cloned())
+            .ok_or(E2eeError::UntrustedKeys)
+    };
+    let (mine, theirs) = (named(me.chain())?, named(peer)?);
+    verify_chat_key_record(&mine, &theirs, record)?;
+    let private = me
+        .sealing_key(mine.key_version)
+        .ok_or(E2eeError::UntrustedKeys)?;
     let sealed = record
         .members
         .iter()
@@ -160,7 +187,7 @@ pub fn open_chat_key(
     let raw = Zeroizing::new(
         single_shot_open::<ChaCha20Poly1305, HkdfSha256, XWing>(
             &OpModeR::Base,
-            &me.sealing,
+            private,
             &encapsulated,
             &record.canonical_context(),
             &sealed.sealed_key,
@@ -172,5 +199,5 @@ pub fn open_chat_key(
         .as_slice()
         .try_into()
         .map_err(|_| E2eeError::Undecryptable)?;
-    Ok(ChatKey::new(record, &Zeroizing::new(raw)))
+    Ok(ChatKey::new(record, &Zeroizing::new(raw), &mine, &theirs))
 }

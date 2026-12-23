@@ -72,13 +72,13 @@ fn login(
             params(),
         )
         .unwrap();
-    unlocked.open_vault(account.public(), &enrolled.vault)
+    unlocked.open_vault(account.chain(), account.previous_masters(), &enrolled.vault)
 }
 
 #[test]
 fn password_and_recovery_key_open_the_same_account() {
     let setup = Setup::new(&mut OsRng);
-    let account = AccountKeys::generate(TenantId::new_v7(), "anna", 1_790_000_000_000);
+    let account = AccountKeys::generate(TenantId::new_v7(), "anna", 1_790_000_000_000).unwrap();
     let recovery = new_recovery_key();
     let (by_password, password_file) =
         enroll(&setup, &account, CredentialKind::Password, "StrongPass#907");

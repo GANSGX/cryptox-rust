@@ -2,7 +2,7 @@
 
 use crate::{
     AccountKeys, ChatKey, E2eeError,
-    account::verify_signature,
+    account::verify_signature_with,
     primitives::{open, random, seal},
 };
 use cryptox_proto::{EncryptedEnvelope, MessageId, PROTOCOL_VERSION_V1, PublicKeyBundle};
@@ -47,6 +47,9 @@ pub fn seal_message(
     replaces: Option<&EncryptedEnvelope>,
     now_ms: u64,
 ) -> Result<EncryptedEnvelope, E2eeError> {
+    if key.mine != *me.public() {
+        return Err(E2eeError::InvalidInput("ключ чата выдан на прежние ключи"));
+    }
     let (message_id, revision) = match replaces {
         Some(old) => (old.message_id.clone(), old.revision.saturating_add(1)),
         None => (MessageId::from_parts(now_ms, random()).to_vec(), 0),
@@ -82,26 +85,21 @@ pub fn verify_message_signature(
     if envelope.sender_user_id != sender.user_id || envelope.tenant_id != sender.tenant_id {
         return Err(E2eeError::BadSignature);
     }
-    verify_signature(
+    verify_signature_with(
         sender,
         &envelope.canonical_signing_bytes(),
         &envelope.ed25519_signature,
     )
 }
 
-/// Проверяет отправителя и расшифровывает сообщение чата с `peer`.
-pub fn open_message(
-    me: &AccountKeys,
-    peer: &PublicKeyBundle,
-    key: &ChatKey,
-    envelope: &EncryptedEnvelope,
-) -> Result<Vec<u8>, E2eeError> {
+/// Проверяет отправителя и расшифровывает сообщение.
+pub fn open_message(key: &ChatKey, envelope: &EncryptedEnvelope) -> Result<Vec<u8>, E2eeError> {
     envelope.validate_structure()?;
     if envelope.channel_id != key.channel_id || envelope.key_epoch != key.epoch() {
         return Err(E2eeError::Undecryptable);
     }
-    let is_mine = envelope.sender_user_id == me.public().user_id;
-    verify_message_signature(if is_mine { me.public() } else { peer }, envelope)?;
+    let is_mine = envelope.sender_user_id == key.mine.user_id;
+    verify_message_signature(if is_mine { &key.mine } else { &key.peer }, envelope)?;
     unpad(&open(
         &key.message_key,
         &envelope.nonce,
