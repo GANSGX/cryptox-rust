@@ -13,6 +13,7 @@ mod account_table;
 mod aead;
 mod chat_key_table;
 mod group_commit;
+mod key_log_table;
 mod key_ring;
 mod media_table;
 mod message_table;
@@ -39,7 +40,7 @@ use std::{
     },
 };
 use tables::{
-    ACCOUNTS_TABLE, CHAT_KEYS_TABLE, MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE,
+    ACCOUNTS_TABLE, CHAT_KEYS_TABLE, KEY_LOG_TABLE, MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE,
     READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE, SESSIONS_TABLE, VOICE_CHUNKS_TABLE,
 };
 use thiserror::Error;
@@ -127,6 +128,7 @@ impl EncryptedStorageEngine {
         for table in [PRIVATE_DATA_TABLE, SESSIONS_TABLE, SERVER_SECRETS_TABLE] {
             txn.open_table(table).map_err(redb_err)?;
         }
+        txn.open_table(KEY_LOG_TABLE).map_err(redb_err)?;
         txn.commit().map_err(redb_err)?;
         let data_key = key_ring::load_or_create(&db, root_key)?;
 

@@ -29,8 +29,8 @@ struct Chat {
 
 fn chat() -> Chat {
     let tenant = TenantId::new_v7();
-    let alice = AccountKeys::generate(tenant, "alice_top_secret", NOW);
-    let bob = AccountKeys::generate(tenant, "bob", NOW);
+    let alice = AccountKeys::generate(tenant, "alice_top_secret", NOW).unwrap();
+    let bob = AccountKeys::generate(tenant, "bob", NOW).unwrap();
     let (record, key) = create_chat_key(&alice, bob.public(), 1, NOW).unwrap();
     Chat {
         tenant,
@@ -56,7 +56,7 @@ impl Chat {
     }
 
     fn read(&self, envelope: &EncryptedEnvelope) -> String {
-        let raw = open_message(&self.alice, self.bob.public(), &self.key, envelope).unwrap();
+        let raw = open_message(&self.key, envelope).unwrap();
         String::from_utf8(raw).unwrap()
     }
 }
