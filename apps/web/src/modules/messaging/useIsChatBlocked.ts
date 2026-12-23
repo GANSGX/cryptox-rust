@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { KEYS_CHANGED_EVENT } from "../../lib/e2ee/keyLog";
 import { currentSession } from "../../lib/e2ee/secureSession";
 import { KeysChangedError } from "../../lib/errors";
 
@@ -17,9 +18,12 @@ export function useIsChatBlocked(selectedPeer: string): boolean {
         if (!isStale) setBlockedPeer(err instanceof KeysChangedError ? selectedPeer : "");
       }
     };
-    void inspect();
+    const reinspect = () => void inspect();
+    reinspect();
+    window.addEventListener(KEYS_CHANGED_EVENT, reinspect);
     return () => {
       isStale = true;
+      window.removeEventListener(KEYS_CHANGED_EVENT, reinspect);
     };
   }, [selectedPeer]);
 
