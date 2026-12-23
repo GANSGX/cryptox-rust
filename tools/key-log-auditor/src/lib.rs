@@ -1,0 +1,125 @@
+//! Проверяет журнал ключей сервера от первой записи до последней и помнит проверенное.
+//!
+//! Запускать нужно не на самом сервере: смысл контролёра в том, что его не взломают вместе с ним.
+
+use cryptox_keylog::{AuditedLog, KeyLogError};
+use cryptox_proto::{KeyLogAuditProto, KeyLogEntryProto, KeyLogHeadProto};
+use prost::Message;
+use std::{fs, io, path::Path};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum AuditError {
+    /// Сервер не ответил: это еще не нарушение.
+    #[error("сервер не ответил: {0}")]
+    Unavailable(String),
+
+    #[error("файл проверенного журнала: {0}")]
+    State(#[from] io::Error),
+
+    #[error("НАРУШЕНИЕ: {0}")]
+    Violation(#[from] KeyLogError),
+
+    #[error(
+        "журнал начат заново: было поколение {known}, стало {offered}. Так бывает только после \
+         восстановления базы из копии. Если это так, повторите с --accept-generation {offered}"
+    )]
+    NewGeneration { known: u64, offered: u64 },
+}
+
+/// Проверенный журнал, каким он лежит в файле.
+#[derive(Clone, PartialEq, Message)]
+struct SavedLog {
+    #[prost(message, optional, tag = "1")]
+    head: Option<KeyLogHeadProto>,
+    #[prost(message, repeated, tag = "2")]
+    entries: Vec<KeyLogEntryProto>,
+}
+
+fn load(path: &Path) -> Result<SavedLog, AuditError> {
+    match fs::read(path) {
+        Ok(raw) => SavedLog::decode(raw.as_slice())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e).into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(SavedLog::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Файл заменяется целиком: обрыв питания не оставит его наполовину записанным.
+fn save(path: &Path, saved: &SavedLog) -> io::Result<()> {
+    let draft = path.with_extension("new");
+    fs::write(&draft, saved.encode_to_vec())?;
+    fs::File::options().write(true).open(&draft)?.sync_all()?;
+    fs::rename(&draft, path)
+}
+
+fn check_signer(known: &KeyLogHeadProto, offered: &KeyLogHeadProto) -> Result<(), KeyLogError> {
+    let is_same = known.log_public_key == offered.log_public_key
+        && known.vrf_public_key == offered.vrf_public_key;
+    if is_same {
+        Ok(())
+    } else {
+        Err(KeyLogError::WrongSigner)
+    }
+}
+
+/// Проверяет все новое в журнале и возвращает его размер. `fetch` отдает переходы каталога
+/// начиная с указанного состояния.
+pub fn follow(
+    path: &Path,
+    accepted_generation: Option<u64>,
+    mut fetch: impl FnMut(u64) -> Result<KeyLogAuditProto, AuditError>,
+) -> Result<u64, AuditError> {
+    let saved = load(path)?;
+    let mut known = saved.head;
+    let mut log = AuditedLog::resume(saved.entries);
+    loop {
+        // Последнее проверенное состояние запрашивается вместе со следующими
+        let audit = fetch(log.size().saturating_sub(1))?;
+        let head = audit.head.clone().ok_or(KeyLogError::Malformed)?;
+        if let Some(known) = &known {
+            check_signer(known, &head)?;
+            if head.generation < known.generation {
+                return Err(KeyLogError::Rewritten.into());
+            }
+        }
+        let known_generation = known
+            .as_ref()
+            .map_or(head.generation, |head| head.generation);
+        if head.generation > known_generation {
+            if accepted_generation != Some(head.generation) {
+                return Err(AuditError::NewGeneration {
+                    known: known_generation,
+                    offered: head.generation,
+                });
+            }
+            log = AuditedLog::default();
+            known = Some(head);
+            continue;
+        }
+        if head.size < log.size() {
+            return Err(KeyLogError::Rewritten.into());
+        }
+        if head.size > log.size() {
+            let before = log.size();
+            log.extend(&audit)?;
+            if log.size() <= before {
+                return Err(KeyLogError::Malformed.into());
+            }
+        }
+        // Пока журнал пройден не весь, сверять корень рано
+        if log.size() == head.size {
+            log.matches(&head)?;
+            let entries = log.entries().cloned().collect();
+            save(
+                path,
+                &SavedLog {
+                    head: Some(head),
+                    entries,
+                },
+            )?;
+            return Ok(log.size());
+        }
+        known = Some(head);
+    }
+}

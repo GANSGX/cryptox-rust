@@ -1,0 +1,26 @@
+[package]
+name = "key-log-auditor"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Независимый контролёр открытого журнала ключей"
+
+[lib]
+name = "key_log_auditor"
+
+[dependencies]
+cryptox-keylog = { path = "../../crates/cryptox-keylog" }
+cryptox-proto = { path = "../../crates/cryptox-proto" }
+prost.workspace = true
+thiserror.workspace = true
+ureq = "3"
+
+[dev-dependencies]
+cryptox-e2ee = { path = "../../crates/cryptox-e2ee" }
+cryptox-storage = { path = "../../crates/cryptox-storage" }
+key-log-svc = { path = "../../services/key-log-svc" }
+tempfile = "3"
+
+[lints]
+workspace = true
