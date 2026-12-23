@@ -7,15 +7,43 @@
 //! 3. Шторм из 1 000 000 событий «Прочитано» (`Read Receipts Coalescing`) в `presence-receipts-svc`.
 
 use auth_vault_svc::AuthVaultService;
-use cryptox_core::{
-    Argon2Profile, ChatSession, CloudKeyVault, UserIdentity, XChaCha20Poly1305Provider,
-};
+use cryptox_e2ee::{AccountKeys, NewMessage, create_chat_key, password::Enrollment, seal_message};
 use cryptox_proto::{
-    CipherSuiteId, DeviceId, EncryptionPolicy, MessageId, RegisterUserRequest, TenantId, UserId,
+    ChannelId, CredentialKind, DeviceId, MessageId, RegisterUserRequest, SignedSessionToken,
+    TenantId,
 };
 use messaging_svc::MessagingService;
 use presence_receipts_svc::PresenceReceiptsService;
 use std::time::Instant;
+
+/// Запись входа одна на всех: настоящая установка пароля намеренно медленная.
+#[allow(clippy::expect_used)]
+fn shared_record(auth: &AuthVaultService, keys: &AccountKeys) -> Vec<u8> {
+    let kind = CredentialKind::Password;
+    let (enrollment, request) = Enrollment::start(kind, "BenchPass#907").expect("start");
+    let reply = auth
+        .start_enrollment(&keys.public().username, kind, &request)
+        .expect("reply");
+    enrollment.finish(keys, &reply).expect("finish").record
+}
+
+#[allow(clippy::expect_used)]
+fn onboard(
+    auth: &AuthVaultService,
+    keys: &AccountKeys,
+    record: &[u8],
+    now_ms: u64,
+) -> SignedSessionToken {
+    let (tenant, user) = auth
+        .register_user(&RegisterUserRequest {
+            public_key_bundle: Some(keys.public().clone()),
+            password_record: record.to_vec(),
+            recovery_record: record.to_vec(),
+        })
+        .expect("register");
+    auth.mint_session_token(tenant, user, DeviceId::new_v7(), now_ms)
+        .expect("token")
+}
 
 #[allow(clippy::expect_used)]
 fn main() {
@@ -29,73 +57,18 @@ fn main() {
     let presence_svc = PresenceReceiptsService::new(verifier);
 
     let tenant = TenantId::new_v7();
-    let now_ms = 1_700_000_000_000;
-    let fast_profile = Argon2Profile {
-        m_cost_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
+    let now_ms = MessageId::new_v7().timestamp_ms();
+    let alice = AccountKeys::generate(tenant, "alice_bench", now_ms);
+    let bob = AccountKeys::generate(tenant, "bob_bench", now_ms);
+    let record = shared_record(&auth_svc, &alice);
+    let token = onboard(&auth_svc, &alice, &record, now_ms);
+    let (_, key) = create_chat_key(&alice, bob.public(), 1, now_ms).expect("chat key");
+    let message = NewMessage {
+        payload: b"Highload 100k corporate message payload",
+        media_ids: Vec::new(),
     };
-
-    let alice_uid = UserId::new_v7();
-    let alice_dev = DeviceId::new_v7();
-    let alice = UserIdentity::generate(
-        tenant,
-        alice_uid,
-        alice_dev,
-        CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-        1,
-    );
-    let bob = UserIdentity::generate(
-        tenant,
-        UserId::new_v7(),
-        DeviceId::new_v7(),
-        CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-        1,
-    );
-
-    let alice_bundle = alice.export_public_bundle().expect("a bundle");
-    let bob_bundle = bob.export_public_bundle().expect("b bundle");
-    let vault =
-        CloudKeyVault::seal_to_cloud_blob(&alice, &[], b"Pass", 1, fast_profile).expect("vault");
-    let auth_vk =
-        CloudKeyVault::derive_auth_verifying_key(b"Pass", &vault.argon2_salt, fast_profile)
-            .expect("vk");
-
-    auth_svc
-        .register_user(RegisterUserRequest {
-            tenant_id: tenant.to_vec(),
-            user_id: alice_uid.to_vec(),
-            username: "alice_bench".to_string(),
-            auth_verifying_key: auth_vk.to_vec(),
-            public_key_bundle: Some(alice_bundle),
-            initial_vault_blob: Some(vault),
-        })
-        .expect("reg");
-
-    let ch = auth_svc
-        .issue_login_challenge(tenant, "alice_bench", now_ms)
-        .expect("ch");
-    let req = CloudKeyVault::sign_login_challenge(&ch, b"Pass", alice_dev).expect("sign");
-    let (token, _) = auth_svc
-        .verify_login_and_fetch_vault(&req, now_ms + 1)
-        .expect("login");
-
-    let mut chat = ChatSession::establish_direct(
-        &alice,
-        &bob_bundle,
-        EncryptionPolicy::StrictZeroKnowledge,
-        None,
-    )
-    .expect("chat");
-    let channel_id = chat.channel_id();
-
-    let template_env = chat
-        .encrypt_message(
-            &alice,
-            &XChaCha20Poly1305Provider,
-            b"Highload 100k corporate message payload",
-        )
-        .expect("encrypt");
+    let template_env = seal_message(&alice, &key, message, None, now_ms).expect("seal");
+    let channel_id = ChannelId::from_slice(&template_env.channel_id).expect("channel");
 
     // ------------------------------------------------------------------
     // ТЕСТ 1: Маршрутизация и сохранение 100 000 уникальных сообщений в `messaging-svc`
@@ -107,10 +80,9 @@ fn main() {
     }
 
     let start_route = Instant::now();
-    for (i, mid) in msg_ids.iter().enumerate() {
+    for mid in &msg_ids {
         let mut env = template_env.clone();
         env.message_id = mid.to_vec();
-        env.ratchet_step = (i + 1) as u64;
         let ack = msg_svc
             .route_and_persist_envelope(&token, env, now_ms + 10)
             .expect("route");

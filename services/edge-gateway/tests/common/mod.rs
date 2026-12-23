@@ -1,37 +1,42 @@
-//! Общий тестовый клиент: живой сервер, HTTP и WebSocket по TCP, отдельная cookie на пользователя.
+//! Живой сервер, HTTP и WebSocket по TCP, отдельная cookie на пользователя.
 
 #![allow(dead_code, clippy::expect_used, clippy::unwrap_used)]
 
-use auth_vault_svc::AuthVaultService;
-use cryptox_core::Argon2Profile;
+pub mod device;
+pub mod services;
+
+use cryptox_e2ee::AccountKeys;
 use cryptox_proto::{
     ClientWireOp, ClientWireRequestProto, ClientWireResponseProto, ClientWireWsEventProto,
 };
 use edge_gateway::{
-    EdgeGateway,
     router::serve,
     state::{GatewayState, StateOptions, StorageOptions},
 };
-use messaging_svc::MessagingService;
-use presence_receipts_svc::PresenceReceiptsService;
 use prost::Message;
 use std::{
-    collections::HashMap, net::SocketAddr, path::Path, sync::Arc, sync::Mutex, time::Duration,
+    collections::HashMap,
+    net::SocketAddr,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     task::JoinHandle,
 };
-use user_directory_svc::UserDirectoryService;
-
-pub const PASSWORD: &str = "StrongPass#907";
 
 pub struct TestServer {
     pub addr: SocketAddr,
     pub state: Arc<GatewayState>,
     pub task: JoinHandle<()>,
     cookies: Mutex<HashMap<String, String>>,
+    /// Ключи, открытые на устройствах пользователей.
+    pub accounts: Mutex<HashMap<String, Arc<AccountKeys>>>,
+    /// Все, что клиенты отправили серверу.
+    pub sent: Mutex<Vec<u8>>,
+    _dir: Option<tempfile::TempDir>,
 }
 
 pub struct HttpReply {
@@ -58,38 +63,37 @@ impl HttpReply {
 
 pub const STORAGE_KEY: [u8; 32] = [0x5C; 32];
 
-/// Быстрый профиль: боевой `Argon2id` замедлил бы каждый тест на секунды.
-pub fn options(db: Option<&Path>, diagnostics: bool) -> StateOptions {
+pub fn options(db: &Path) -> StateOptions {
     StateOptions {
-        storage: db.map(|path| StorageOptions {
-            path: path.to_path_buf(),
-            root_key: STORAGE_KEY,
-        }),
-        diagnostics,
-        demo_accounts: true,
-        password_profile: Argon2Profile::interactive_fast(),
         auth_attempts_per_minute: 1_000,
-        ..StateOptions::default()
+        ..StateOptions::new(StorageOptions {
+            path: db.to_path_buf(),
+            root_key: STORAGE_KEY,
+        })
     }
 }
 
-pub fn new_gateway() -> Arc<EdgeGateway> {
-    let auth = Arc::new(AuthVaultService::new());
-    let verifier = auth.export_autonomous_verifier();
-    Arc::new(EdgeGateway::new(
-        auth,
-        Arc::new(UserDirectoryService::new(verifier.clone())),
-        Arc::new(PresenceReceiptsService::new(verifier.clone())),
-        Arc::new(MessagingService::new(verifier)),
-    ))
+/// Сервер с временной базой.
+pub async fn start() -> TestServer {
+    start_with(|_| {}).await
 }
 
-pub async fn start(db: Option<&Path>, diagnostics: bool) -> TestServer {
-    start_with(options(db, diagnostics)).await
+pub async fn start_with(change: impl FnOnce(&mut StateOptions)) -> TestServer {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = options(&dir.path().join("test.redb"));
+    change(&mut options);
+    let mut srv = launch(options).await;
+    srv._dir = Some(dir);
+    srv
 }
 
-pub async fn start_with(options: StateOptions) -> TestServer {
-    let state = GatewayState::new(new_gateway(), options).unwrap();
+/// Сервер с базой, которая переживает перезапуск.
+pub async fn start_at(db: &Path) -> TestServer {
+    launch(options(db)).await
+}
+
+async fn launch(options: StateOptions) -> TestServer {
+    let state = GatewayState::new(services::new_gateway(), options).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let served = Arc::clone(&state);
@@ -101,6 +105,9 @@ pub async fn start_with(options: StateOptions) -> TestServer {
         state,
         task,
         cookies: Mutex::default(),
+        accounts: Mutex::default(),
+        sent: Mutex::default(),
+        _dir: None,
     }
 }
 
@@ -130,6 +137,7 @@ impl TestServer {
         content_type: &str,
         body: &[u8],
     ) -> HttpReply {
+        self.sent.lock().unwrap().extend_from_slice(body);
         let mut s = TcpStream::connect(self.addr).await.unwrap();
         let head = format!(
             "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -144,20 +152,6 @@ impl TestServer {
             head: String::from_utf8_lossy(&buf[..pos]).to_string(),
             body: buf[pos..].to_vec(),
         }
-    }
-
-    /// JSON-запрос с cookie пользователя (`user` пустой: без сессии).
-    pub async fn json(&self, user: &str, method: &str, path: &str, body: Option<&str>) -> String {
-        let cookie = format!("Cookie: {}\r\n", self.cookie_of(user));
-        self.raw(
-            method,
-            path,
-            &cookie,
-            "application/json",
-            body.unwrap_or_default().as_bytes(),
-        )
-        .await
-        .text()
     }
 
     pub async fn proto_with(&self, headers: &str, req: &ClientWireRequestProto) -> HttpReply {
@@ -185,50 +179,13 @@ impl TestServer {
         resp
     }
 
-    pub async fn login(&self, user: &str, password: &str) -> ClientWireResponseProto {
-        self.proto(ClientWireRequestProto {
-            password: password.to_string(),
-            ..request(ClientWireOp::Login, user)
-        })
-        .await
-    }
-
-    pub async fn register(&self, user: &str) -> ClientWireResponseProto {
-        let resp = self
-            .proto(ClientWireRequestProto {
-                display_name: user.to_string(),
-                email: format!("{user}@mail.ru"),
-                password: PASSWORD.to_string(),
-                ..request(ClientWireOp::Register, user)
-            })
-            .await;
-        assert!(resp.ok, "регистрация {user}: {}", resp.error_message);
-        resp
-    }
-
-    pub async fn send(&self, from: &str, to: &str, text: &str) -> ClientWireResponseProto {
-        self.proto(ClientWireRequestProto {
-            peer_username: to.to_string(),
-            plaintext_message: text.to_string(),
-            ..request(ClientWireOp::SendChatMessage, from)
-        })
-        .await
-    }
-
-    pub async fn history(&self, user: &str, peer: &str) -> ClientWireResponseProto {
-        self.proto(ClientWireRequestProto {
-            peer_username: peer.to_string(),
-            ..request(ClientWireOp::FetchChatHistory, user)
-        })
-        .await
-    }
-
     /// Останавливает сервер и ждет, пока соединения отпустят файл базы.
     pub async fn stop(self) {
         self.task.abort();
         let _ = self.task.await;
         let state = Arc::downgrade(&self.state);
         drop(self.state);
+        drop(self.accounts);
         for _ in 0..200 {
             if state.strong_count() == 0 {
                 return;
