@@ -12,6 +12,8 @@
 mod client_wire_auth;
 pub mod cluster_mesh;
 pub mod config;
+mod cookies;
+mod device_cookie;
 mod diagnostics;
 mod event_hub;
 mod gateway;
@@ -21,6 +23,7 @@ mod ops;
 mod rate_limit;
 pub mod router;
 mod rpc_api;
+pub mod secrets;
 mod session_auth;
 mod session_registry;
 pub mod state;

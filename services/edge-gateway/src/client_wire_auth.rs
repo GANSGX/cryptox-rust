@@ -4,6 +4,8 @@
 //! подставляется из сессии, поэтому подделать его в теле запроса нельзя.
 
 use crate::{
+    cookies::Cookies,
+    device_cookie::{DEVICE_COOKIE, DEVICE_COOKIE_TTL_MS},
     ops::{error_response, execute, execute_public, run_blocking},
     rate_limit::ClientAddr,
     session_auth::{AuthSession, SESSION_REQUIRED_MESSAGE, is_same_origin, set_session_cookie},
@@ -31,23 +33,31 @@ const fn is_limited(op: ClientWireOp) -> bool {
     )
 }
 
-/// Выполняет операцию входа. Второе значение: токен новой сессии.
+/// Cookie, которые получает браузер после входа.
+struct SignedIn {
+    session: String,
+    device: String,
+}
+
+/// Выполняет операцию входа. `device`: cookie устройства из запроса.
 async fn run_public_op(
     state: &Arc<GatewayState>,
     addr: ClientAddr,
     op: ClientWireOp,
     req: ClientWireRequestProto,
-) -> (ClientWireResponseProto, Option<String>) {
+    device: Option<String>,
+) -> (ClientWireResponseProto, Option<SignedIn>) {
     if is_limited(op) && !addr.may_attempt(state) {
         let busy = error_response("Слишком много попыток. Подождите минуту");
         return (busy, None);
     }
     run_blocking(state, move |state| {
-        let outcome = execute_public(state, req);
-        let token = outcome
-            .signed_in
-            .map(|username| state.sessions.issue(&username, GatewayState::now_ms()));
-        (outcome.response, token)
+        let outcome = execute_public(state, req, device.as_deref());
+        let signed_in = outcome.signed_in.map(|username| SignedIn {
+            session: state.sessions.issue(&username, GatewayState::now_ms()),
+            device: state.device_marks.issue(&username),
+        });
+        (outcome.response, signed_in)
     })
     .await
     .unwrap_or_else(|e| (error_response(e), None))
@@ -94,10 +104,13 @@ pub async fn api_client_wire_protobuf(
     };
 
     if let Some(op) = ClientWireOp::try_from_proto(req.op).filter(|op| op.is_public()) {
-        let (body, token) = run_public_op(&state, addr, op, req).await;
+        let cookies = Cookies::for_request(&state, &headers);
+        let device = cookies.read(&headers, DEVICE_COOKIE);
+        let (body, signed_in) = run_public_op(&state, addr, op, req, device).await;
         let mut resp = proto_response(StatusCode::OK, &body);
-        if let Some(token) = token {
-            set_session_cookie(&mut resp, &headers, Some(&token));
+        if let Some(SignedIn { session, device }) = signed_in {
+            set_session_cookie(cookies, &mut resp, &session);
+            cookies.write(&mut resp, DEVICE_COOKIE, &device, DEVICE_COOKIE_TTL_MS);
         }
         return resp;
     }

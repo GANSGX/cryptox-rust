@@ -1,32 +1,27 @@
 //! Проверка владельца запроса (`AuthSession`) по cookie входа.
 //!
-//! Cookie `HttpOnly; SameSite=Strict` недоступна скриптам и чужим сайтам.
 //! Имя пользователя всегда берется из сессии, а не из тела запроса.
 
 use crate::{
+    cookies::Cookies,
     session_registry::{SESSION_ABSOLUTE_TTL_MS, SessionKey, SessionRegistry},
     state::GatewayState,
 };
 use axum::{
     Json,
     extract::{FromRequestParts, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use std::sync::Arc;
 
-pub const SESSION_COOKIE: &str = "cryptox_session";
+const SESSION_COOKIE: &str = "cryptox_session";
 pub const SESSION_REQUIRED_MESSAGE: &str = "Сессия истекла, войдите снова";
 
-fn session_key_from_headers(headers: &HeaderMap) -> Option<SessionKey> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SESSION_COOKIE)
-        .map(|(_, token)| SessionRegistry::key_for(token))
+fn session_key(state: &GatewayState, headers: &HeaderMap) -> Option<SessionKey> {
+    Cookies::for_request(state, headers)
+        .read(headers, SESSION_COOKIE)
+        .map(|token| SessionRegistry::key_for(&token))
 }
 
 /// Браузерный запрос с чужого сайта отклоняется. Клиенты без `Origin` (не браузеры) проходят.
@@ -44,24 +39,9 @@ pub fn is_same_origin(headers: &HeaderMap) -> bool {
     matches!((authority, host), (Some(a), Some(h)) if a.eq_ignore_ascii_case(h))
 }
 
-/// Добавляет `Set-Cookie`. `None` удаляет cookie в браузере.
-pub fn set_session_cookie(resp: &mut Response, req_headers: &HeaderMap, token: Option<&str>) {
-    let max_age = if token.is_some() {
-        SESSION_ABSOLUTE_TTL_MS / 1000
-    } else {
-        0
-    };
-    let is_https = req_headers
-        .get("x-forwarded-proto")
-        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"https"));
-    let secure = if is_https { "; Secure" } else { "" };
-    let cookie = format!(
-        "{SESSION_COOKIE}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}",
-        token.unwrap_or_default()
-    );
-    if let Ok(value) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().append(header::SET_COOKIE, value);
-    }
+/// Отдает браузеру токен новой сессии.
+pub fn set_session_cookie(cookies: Cookies, resp: &mut Response, token: &str) {
+    cookies.write(resp, SESSION_COOKIE, token, SESSION_ABSOLUTE_TTL_MS);
 }
 
 /// Подтвержденный владелец запроса. Наличие этого аргумента в обработчике закрывает маршрут.
@@ -77,7 +57,7 @@ impl AuthSession {
         if !is_same_origin(headers) {
             return None;
         }
-        let key = session_key_from_headers(headers)?;
+        let key = session_key(state, headers)?;
         let now_ms = GatewayState::now_ms();
         let username = state.sessions.resolve(&key, now_ms)?;
         if !state.accounts.contains_key(&username) {
@@ -118,10 +98,10 @@ pub async fn api_auth_logout(
     if !is_same_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Some(key) = session_key_from_headers(&headers) {
+    if let Some(key) = session_key(&state, &headers) {
         state.sessions.revoke(&key);
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
-    set_session_cookie(&mut resp, &headers, None);
+    Cookies::for_request(&state, &headers).write(&mut resp, SESSION_COOKIE, "", 0);
     resp
 }

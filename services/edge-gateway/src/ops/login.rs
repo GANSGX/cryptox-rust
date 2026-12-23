@@ -5,7 +5,7 @@
 
 use super::{OpResult, PublicOutcome, account_response, ok_response};
 use crate::state::{GatewayState, NewPassword, ResetTicket};
-use auth_vault_svc::AuthVaultError;
+use auth_vault_svc::{AuthVaultError, LoginAttempt};
 use cryptox_proto::{
     AuthRequestProto, AuthResponseProto, ClientWireRequestProto, ClientWireResponseProto,
     CredentialKind,
@@ -37,8 +37,11 @@ fn login_error(kind: CredentialKind, e: AuthVaultError) -> String {
         AuthVaultError::InvalidCredentials | AuthVaultError::UserNotFound => {
             bad_credentials(kind).to_string()
         }
-        AuthVaultError::AccountTemporarilyLocked { .. } => {
-            "Слишком много неудачных попыток. Попробуйте через 5 минут".to_string()
+        AuthVaultError::AccountTemporarilyLocked { locked_until_ms } => {
+            let minutes = locked_until_ms
+                .saturating_sub(GatewayState::now_ms())
+                .div_ceil(60_000);
+            format!("Слишком много неудачных попыток. Попробуйте через {minutes} мин")
         }
         AuthVaultError::LoginNotFound => "Вход занял слишком много времени, повторите".to_string(),
         other => {
@@ -48,7 +51,7 @@ fn login_error(kind: CredentialKind, e: AuthVaultError) -> String {
     }
 }
 
-pub fn start(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
+pub fn start(state: &GatewayState, req: &ClientWireRequestProto, device: Option<&str>) -> OpResult {
     let auth = auth_fields(req)?;
     let kind = auth.credential();
     if req.caller_username.len() > MAX_LOGIN_BYTES {
@@ -59,10 +62,13 @@ pub fn start(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
         .gateway
         .auth_service()
         .start_login(
-            state.tenant_id,
-            &username,
-            kind,
-            &auth.opaque_message,
+            &LoginAttempt {
+                tenant_id: state.tenant_id,
+                username: &username,
+                kind,
+                message: &auth.opaque_message,
+                device: device.and_then(|raw| state.device_marks.verify(&username, raw)),
+            },
             GatewayState::now_ms(),
         )
         .map_err(|e| login_error(kind, e))?;

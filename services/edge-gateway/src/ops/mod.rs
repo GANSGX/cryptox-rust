@@ -65,10 +65,16 @@ fn account_response(account: &Account) -> ClientWireResponseProto {
     }
 }
 
-/// Операции до входа.
-pub fn execute_public(state: &GatewayState, req: ClientWireRequestProto) -> PublicOutcome {
+/// Операции до входа. `device`: cookie устройства, если она есть.
+pub fn execute_public(
+    state: &GatewayState,
+    req: ClientWireRequestProto,
+    device: Option<&str>,
+) -> PublicOutcome {
     let result = match ClientWireOp::try_from_proto(req.op) {
-        Some(ClientWireOp::StartLogin) => login::start(state, &req).map(PublicOutcome::reply),
+        Some(ClientWireOp::StartLogin) => {
+            login::start(state, &req, device).map(PublicOutcome::reply)
+        }
         Some(ClientWireOp::FinishLogin) => login::finish(state, &req),
         Some(ClientWireOp::StartPasswordReset) => {
             login::start_reset(state, &req).map(PublicOutcome::reply)

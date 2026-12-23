@@ -1,14 +1,15 @@
 //! Веб-страницы, встроенные в сервер, и заголовки безопасности.
 
+use crate::{cookies::is_https, state::GatewayState};
 use axum::{
-    extract::Request,
+    extract::{Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
     response::{Html, IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 struct Page {
     html: &'static str,
@@ -108,7 +109,12 @@ pub async fn serve_e2ee_module(headers: HeaderMap) -> Response {
     resp
 }
 
-pub async fn security_headers(req: Request, next: Next) -> Response {
+pub async fn security_headers(
+    State(state): State<Arc<GatewayState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let is_https = is_https(state.trust_proxy, req.headers());
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
     for (name, value) in [
@@ -126,6 +132,13 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),
     );
+    if is_https {
+        // Дальше браузер сам открывает сайт только по HTTPS
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
     // Переписка не должна оставаться в кэше браузера и прокси
     headers
         .entry(header::CACHE_CONTROL)

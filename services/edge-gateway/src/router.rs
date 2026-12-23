@@ -62,7 +62,10 @@ pub fn build_app_router(state: Arc<GatewayState>) -> Router {
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
         ))
-        .layer(middleware::from_fn(web_pages::security_headers))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            web_pages::security_headers,
+        ))
         .with_state(state)
 }
 
