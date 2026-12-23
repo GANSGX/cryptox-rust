@@ -4,9 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CryptoX — Статус сервисов</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #09090b;
@@ -300,7 +297,7 @@
         <div class="brand-title">CryptoX — Статус сервисов</div>
       </div>
       <div style="display:flex; align-items:center; gap:10px;">
-        <button onclick="toggleTheme()" id="themeBtn" style="width:36px; height:36px; border-radius:50%; background:var(--card); border:1px solid var(--border); color:var(--text); cursor:pointer; display:flex; align-items:center; justify-content:center;" title="Сменить тему" aria-label="Сменить тему"></button>
+        <button type="button" id="themeBtn" style="width:36px; height:36px; border-radius:50%; background:var(--card); border:1px solid var(--border); color:var(--text); cursor:pointer; display:flex; align-items:center; justify-content:center;" title="Сменить тему" aria-label="Сменить тему"></button>
         <a href="/auth" class="btn-pill" style="background:var(--card); color:var(--text); border-color:var(--border);">Вход</a>
         <a href="/" class="btn-pill">Открыть мессенджер</a>
       </div>
@@ -472,6 +469,8 @@
     addEvent("Все системы проверены — сервисы работают в штатном режиме");
     loadStatus();
     setInterval(loadStatus, 2000);
+
+    document.getElementById("themeBtn").addEventListener("click", toggleTheme);
   </script>
 </body>
 </html>
