@@ -35,8 +35,13 @@ x25519-dalek = { version = "2.0", features = ["static_secrets", "zeroize"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 dashmap = "6.1"
 redb = "2.4"
-tokio = { version = "1.43", features = ["sync", "rt", "rt-multi-thread", "macros", "net", "time", "io-util"] }
+tokio = { version = "1.43", features = ["sync", "rt", "rt-multi-thread", "macros", "net", "time", "io-util", "signal"] }
 axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "timeout"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sha2 = "0.10"
+base64 = "0.22"
 proptest = "1.6"
 
 [workspace.lints.rust]
