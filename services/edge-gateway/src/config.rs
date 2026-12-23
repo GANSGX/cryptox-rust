@@ -1,16 +1,10 @@
-//! Настройки сервера из переменных окружения и ключ шифрования базы.
+//! Настройки сервера из переменных окружения.
 
 use crate::{
-    hex::to_hex,
+    secrets::{ServerSecrets, is_beside_database},
     state::{StateOptions, StorageOptions},
 };
-use rand_core::{OsRng, RngCore};
-use std::{
-    fs::{self, OpenOptions},
-    io::{ErrorKind, Write},
-    net::SocketAddr,
-    path::{Path, PathBuf},
-};
+use std::{net::SocketAddr, path::PathBuf};
 
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
 const DEFAULT_DB: &str = "cryptox_enterprise.redb";
@@ -20,27 +14,68 @@ pub struct ServerConfig {
     pub options: StateOptions,
 }
 
+/// Где лежат база и секреты.
+pub struct DataPaths {
+    pub db: PathBuf,
+    pub secrets: PathBuf,
+    /// Папку выбрал владелец сервера, а не программа.
+    is_chosen: bool,
+}
+
+fn value(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    lookup(name).filter(|v| !v.trim().is_empty())
+}
+
+impl DataPaths {
+    pub fn load(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let get = |name: &str| value(&lookup, name);
+        let db = PathBuf::from(get("CRYPTOX_DB_PATH").unwrap_or_else(|| DEFAULT_DB.to_string()));
+        // `CREDENTIALS_DIRECTORY` задает systemd
+        let chosen = get("CRYPTOX_SECRETS_DIR").or_else(|| get("CREDENTIALS_DIRECTORY"));
+        Self {
+            is_chosen: chosen.is_some(),
+            secrets: chosen.map_or_else(|| db.with_extension("secrets"), PathBuf::from),
+            db,
+        }
+    }
+
+    /// Доступный извне сервер не запускается, если ключи лежат рядом с базой.
+    fn check_separation(&self, bind: SocketAddr) -> Result<(), String> {
+        if bind.ip().is_loopback() {
+            return Ok(());
+        }
+        if !self.is_chosen {
+            return Err(
+                "CRYPTOX_SECRETS_DIR: укажите папку для ключей сервера отдельно от базы"
+                    .to_string(),
+            );
+        }
+        if is_beside_database(&self.secrets, &self.db) {
+            return Err(format!(
+                "папка ключей {} лежит рядом с базой, их украдут вместе. Перенесите ее",
+                self.secrets.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ServerConfig {
     /// `lookup` отдает значение переменной, поэтому настройки проверяются тестами без окружения.
     pub fn load(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let get = |name: &str| lookup(name).filter(|v| !v.trim().is_empty());
+        let get = |name: &str| value(&lookup, name);
         let flag = |name: &str| get(name).is_some_and(|v| v.trim() == "1");
-        let bind = get("CRYPTOX_BIND").unwrap_or_else(|| DEFAULT_BIND.to_string());
-        let bind = bind
+        let bind: SocketAddr = get("CRYPTOX_BIND")
+            .unwrap_or_else(|| DEFAULT_BIND.to_string())
             .trim()
             .parse()
             .map_err(|_| format!("CRYPTOX_BIND: ожидается адрес вида {DEFAULT_BIND}"))?;
-        let path = PathBuf::from(get("CRYPTOX_DB_PATH").unwrap_or_else(|| DEFAULT_DB.to_string()));
-        let root_key = match get("CRYPTOX_STORAGE_KEY") {
-            Some(raw) => parse_key(&raw)
-                .ok_or("CRYPTOX_STORAGE_KEY: ожидается 64 шестнадцатеричных символа")?,
-            None => {
-                let file = get("CRYPTOX_STORAGE_KEY_FILE")
-                    .map_or_else(|| default_key_path(&path), PathBuf::from);
-                load_or_create_key(&file, &path)?
-            }
-        };
-        let defaults = StateOptions::new(StorageOptions { path, root_key });
+        let paths = DataPaths::load(&lookup);
+        paths.check_separation(bind)?;
+        let defaults = StateOptions::new(StorageOptions {
+            secrets: ServerSecrets::load_or_create(&paths.secrets, &paths.db)?,
+            path: paths.db,
+        });
         let auth_attempts_per_minute = match get("CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE") {
             Some(raw) => raw
                 .trim()
@@ -60,86 +95,29 @@ impl ServerConfig {
     }
 }
 
-fn default_key_path(db: &Path) -> PathBuf {
-    let mut name = db.as_os_str().to_owned();
-    name.push(".key");
-    PathBuf::from(name)
-}
-
-fn parse_key(raw: &str) -> Option<[u8; 32]> {
-    let raw = raw.trim();
-    if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut key = [0u8; 32];
-    for (slot, pair) in key.iter_mut().zip((0..64).step_by(2)) {
-        *slot = u8::from_str_radix(raw.get(pair..pair + 2)?, 16).ok()?;
-    }
-    Some(key)
-}
-
-/// Читает ключ из файла. Новый создается только вместе с новой базой: к существующей он не подойдет.
-fn load_or_create_key(file: &Path, db: &Path) -> Result<[u8; 32], String> {
-    match fs::read_to_string(file) {
-        Ok(raw) => {
-            return parse_key(&raw)
-                .ok_or_else(|| format!("файл ключа {} поврежден", file.display()));
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("файл ключа {} не читается: {e}", file.display())),
-    }
-    if db.exists() {
-        return Err(format!(
-            "база {} есть, а ключа к ней нет. Верните файл {} или задайте CRYPTOX_STORAGE_KEY",
-            db.display(),
-            file.display()
-        ));
-    }
-    let mut key = [0u8; 32];
-    OsRng.fill_bytes(&mut key);
-    let mut open = OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    open.open(file)
-        .and_then(|mut out| {
-            out.write_all(to_hex(&key).as_bytes())?;
-            out.sync_all()
-        })
-        .map_err(|e| format!("не удалось создать файл ключа {}: {e}", file.display()))?;
-    Ok(key)
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
     #[test]
-    fn key_is_created_once_and_never_replaced_for_existing_db() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("a.redb");
-        let load = || {
-            let path = db.to_str().unwrap().to_string();
-            ServerConfig::load(|name| (name == "CRYPTOX_DB_PATH").then(|| path.clone()))
+    fn risky_options_are_off_and_a_public_server_needs_separate_keys() {
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name).to_str().unwrap().to_string();
+        let db = path("data/a.redb");
+        std::fs::create_dir(root.path().join("data")).unwrap();
+        let load = |bind: &str, secrets: Option<String>| {
+            ServerConfig::load(|name| match name {
+                "CRYPTOX_DB_PATH" => Some(db.clone()),
+                "CRYPTOX_BIND" => Some(bind.to_string()),
+                "CRYPTOX_SECRETS_DIR" => secrets.clone(),
+                _ => None,
+            })
         };
-        let first = load().unwrap().options.storage.root_key;
-        assert_ne!(first, [0u8; 32]);
-        assert_eq!(load().unwrap().options.storage.root_key, first);
-
-        fs::write(&db, b"data").unwrap();
-        fs::remove_file(default_key_path(&db)).unwrap();
-        assert!(load().is_err());
-        assert!(!default_key_path(&db).exists());
-    }
-
-    #[test]
-    fn risky_options_are_off_by_default() {
-        let config =
-            ServerConfig::load(|n| (n == "CRYPTOX_STORAGE_KEY").then(|| "ab".repeat(32))).unwrap();
-        assert!(config.bind.ip().is_loopback());
-        assert!(!config.options.diagnostics);
-        assert!(!config.options.trust_proxy);
-        assert!(ServerConfig::load(|n| (n == "CRYPTOX_STORAGE_KEY").then(|| "zz".into())).is_err());
+        let local = load("127.0.0.1:1", None).unwrap();
+        assert!(!local.options.diagnostics && !local.options.trust_proxy);
+        assert!(load("0.0.0.0:1", None).is_err());
+        assert!(load("0.0.0.0:1", Some(path("data/keys"))).is_err());
+        assert!(load("0.0.0.0:1", Some(path("keys"))).is_ok());
     }
 }

@@ -1,7 +1,7 @@
 //! Чтение и запись сообщений.
 
 use super::{Account, GatewayState};
-use crate::hex::parse_hex_16;
+use crate::hex::from_hex;
 use cryptox_proto::{ChannelHistoryPageProto, ChannelId, EncryptedEnvelope, MessageId, UserId};
 use cryptox_storage::HistoryRange;
 
@@ -41,7 +41,7 @@ impl GatewayState {
         id_hex: &str,
     ) -> Result<EncryptedEnvelope, String> {
         let not_found = || "Сообщение не найдено".to_string();
-        let raw = parse_hex_16(id_hex).ok_or_else(not_found)?;
+        let raw = from_hex::<16>(id_hex).ok_or_else(not_found)?;
         let id = MessageId::from_slice(&raw).map_err(|e| e.to_string())?;
         self.storage
             .get_message(self.tenant_id, channel_id, id)

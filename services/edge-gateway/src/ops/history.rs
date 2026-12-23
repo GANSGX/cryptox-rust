@@ -2,7 +2,7 @@
 
 use super::{OpResult, chat::Chat, ok_response};
 use crate::{
-    hex::{parse_hex_16, to_hex},
+    hex::{from_hex, to_hex},
     state::{GatewayState, MAX_HISTORY_PAGE},
 };
 use cryptox_proto::{ClientWireRequestProto, ClientWireResponseProto, MessageId};
@@ -13,7 +13,7 @@ fn parse_cursor(raw: &str) -> Result<Option<MessageId>, String> {
     if raw.trim().is_empty() {
         return Ok(None);
     }
-    parse_hex_16(raw)
+    from_hex::<16>(raw)
         .and_then(|id| MessageId::from_slice(&id).ok())
         .map(Some)
         .ok_or_else(|| "Некорректный курсор истории".to_string())

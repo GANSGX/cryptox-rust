@@ -6,7 +6,7 @@
 
 use super::{OpResult, caller, chat::Chat, ok_response};
 use crate::{
-    hex::parse_hex_16,
+    hex::from_hex,
     state::{GatewayState, PendingUpload, read_failed, save_failed},
 };
 use cryptox_proto::{
@@ -23,7 +23,7 @@ const DEFAULT_FETCH_BATCH: usize = 16;
 const MAX_FETCH_BATCH: usize = 32;
 
 fn requested_media(req: &ClientWireRequestProto) -> Result<[u8; 16], String> {
-    parse_hex_16(&req.media_id)
+    from_hex(&req.media_id)
         .ok_or_else(|| "Некорректный идентификатор файла (ожидается 32 hex)".to_string())
 }
 

@@ -4,17 +4,20 @@ mod account;
 mod account_store;
 mod history_store;
 mod onboarding;
+mod server_secrets;
 
 pub use account::Account;
 pub use history_store::{MAX_HISTORY_PAGE, read_failed, save_failed};
 pub use onboarding::{NewAccount, NewPassword};
 
 use crate::{
-    EdgeGateway, event_hub::EventHub, rate_limit::AttemptLimiter, session_registry::SessionRegistry,
+    EdgeGateway, device_cookie::DeviceMarks, event_hub::EventHub, rate_limit::AttemptLimiter,
+    secrets::ServerSecrets, session_registry::SessionRegistry,
 };
 use cryptox_proto::TenantId;
 use cryptox_storage::{EncryptedStorageEngine, SecretName};
 use dashmap::DashMap;
+use server_secrets::ServerSecretStore;
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
@@ -23,16 +26,17 @@ use std::{
 
 const L1_CACHE_ENTRIES: usize = 100_000;
 const OPAQUE_SECRET: SecretName = *b"opaque-setup-v1 ";
+const DEVICE_SECRET: SecretName = *b"device-cookie-v1";
 
 /// Идентификатор организации этого сервера. Менять нельзя: по нему открываются записи на диске.
 const TENANT_ID: [u8; 16] = [
     0x01, 0x90, 0x00, 0x00, 0x00, 0x00, 0x70, 0x00, 0x80, 0x00, 0x63, 0x72, 0x79, 0x70, 0x74, 0x6f,
 ];
 
-/// Файл базы и ключ ее шифрования.
+/// Файл базы и ключи, которые хранятся отдельно от него.
 pub struct StorageOptions {
     pub path: PathBuf,
-    pub root_key: [u8; 32],
+    pub secrets: ServerSecrets,
 }
 
 pub struct StateOptions {
@@ -68,6 +72,7 @@ pub struct GatewayState {
     pub last_seen_by_username: DashMap<String, u64>,
     pub events: EventHub,
     pub sessions: SessionRegistry,
+    pub device_marks: DeviceMarks,
     /// Загрузки медиа, еще не приложенные к сообщению.
     pub pending_uploads: DashMap<[u8; 16], PendingUpload>,
     /// Разрешения задать новый пароль после входа по ключу восстановления.
@@ -93,13 +98,26 @@ pub struct ResetTicket {
 impl GatewayState {
     pub fn new(gateway: Arc<EdgeGateway>, options: StateOptions) -> Result<Arc<Self>, String> {
         let tenant_id = TenantId::from_slice(&TENANT_ID).map_err(|e| e.to_string())?;
-        let StorageOptions { path, root_key } = options.storage;
-        let storage = EncryptedStorageEngine::open_or_create(path, root_key, L1_CACHE_ENTRIES)
-            .map(Arc::new)
-            .map_err(|e| e.to_string())?;
+        let StorageOptions { path, secrets } = options.storage;
+        let storage =
+            EncryptedStorageEngine::open_or_create(path, &secrets.storage_key, L1_CACHE_ENTRIES)
+                .map(Arc::new)
+                .map_err(|e| e.to_string())?;
         gateway.messaging_service().keep_history_elsewhere();
         let sessions = SessionRegistry::open(tenant_id, Arc::clone(&storage), Self::now_ms())?;
 
+        let secrets = ServerSecretStore {
+            storage: Arc::clone(&storage),
+            tenant_id,
+            service_key: secrets.service_key,
+        };
+        // Секрет входа общий для всех аккаунтов: с новым не подойдет ни один пароль
+        let auth = gateway.auth_service();
+        let setup = secrets.load_or_create(OPAQUE_SECRET, || auth.export_opaque_setup().into())?;
+        auth.restore_opaque_setup(&setup)
+            .map_err(|e| e.to_string())?;
+        // С новым ключом все устройства стали бы незнакомыми
+        let device_marks = DeviceMarks::new(secrets.key(DEVICE_SECRET)?);
         let state = Arc::new(Self {
             tenant_id,
             gateway,
@@ -110,6 +128,7 @@ impl GatewayState {
             last_seen_by_username: DashMap::new(),
             events: EventHub::default(),
             sessions,
+            device_marks,
             pending_uploads: DashMap::new(),
             reset_tickets: DashMap::new(),
             auth_limiter: AttemptLimiter::per_minute(options.auth_attempts_per_minute),
@@ -119,28 +138,8 @@ impl GatewayState {
             directory_down: AtomicBool::new(false),
             presence_down: AtomicBool::new(false),
         });
-        state.load_login_secret()?;
         state.load_accounts()?;
         Ok(state)
-    }
-
-    /// Секрет входа общий для всех аккаунтов: с новым не подойдет ни один пароль.
-    fn load_login_secret(&self) -> Result<(), String> {
-        let auth = self.gateway.auth_service();
-        let failed = |e: &dyn std::fmt::Display| {
-            format!("не удалось прочитать секрет входа, проверьте ключ базы: {e}")
-        };
-        match self
-            .storage
-            .get_server_secret(self.tenant_id, OPAQUE_SECRET)
-            .map_err(|e| failed(&e))?
-        {
-            Some(saved) => auth.restore_opaque_setup(&saved).map_err(|e| failed(&e)),
-            None => self
-                .storage
-                .put_server_secret(self.tenant_id, OPAQUE_SECRET, &auth.export_opaque_setup())
-                .map_err(|e| failed(&e)),
-        }
     }
 
     #[must_use]
