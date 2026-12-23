@@ -4,17 +4,17 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Сквозное шифрование на устройстве пользователя: протокол MLS (RFC 9420) поверх OpenMLS"
-
-[features]
-# Источники случайности и времени для браузера
-browser = ["openmls/js"]
+description = "Сквозное шифрование на устройстве: ключи аккаунта, чатов, сообщений и файлов"
 
 [dependencies]
-openmls = "0.10.0"
-openmls_basic_credential = "0.7.0"
-openmls_rust_crypto = "0.7.0"
-openmls_traits = "0.7.0"
+cryptox-proto = { path = "../cryptox-proto" }
+argon2.workspace = true
+blake3.workspace = true
+chacha20poly1305.workspace = true
+ed25519-dalek.workspace = true
+hpke = { version = "0.15.3", default-features = false, features = ["alloc", "chacha", "getrandom", "hkdfsha2", "mlkem", "x25519"] }
+opaque-ke = { version = "4.0.1", features = ["argon2"] }
+rand_core.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true

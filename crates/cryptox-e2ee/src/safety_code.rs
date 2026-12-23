@@ -1,21 +1,19 @@
 //! Код безопасности чата. Если у собеседников он совпал при личной сверке,
 //! сервер не подменил ничьи ключи.
 
+use cryptox_proto::PublicKeyBundle;
 use sha2::{Digest, Sha512};
 
 const GROUPS: usize = 12;
 
-/// Двенадцать групп по пять цифр. Порядок участников на результат не влияет.
-pub(crate) fn compute(mut members: Vec<(Vec<u8>, Vec<u8>)>) -> String {
-    members.sort();
+/// Двенадцать групп по пять цифр. У обоих собеседников код одинаковый.
+#[must_use]
+pub fn safety_code(first: &PublicKeyBundle, second: &PublicKeyBundle) -> String {
+    let mut fingerprints = [first.fingerprint(), second.fingerprint()];
+    fingerprints.sort_unstable();
     let mut hash = Sha512::new();
-    hash.update(b"cryptox.e2ee.safety-code.v1");
-    for (identity, signature_key) in &members {
-        for part in [identity, signature_key] {
-            hash.update((part.len() as u64).to_be_bytes());
-            hash.update(part);
-        }
-    }
+    hash.update(b"cryptox.safety-code.v1");
+    hash.update(fingerprints.concat());
     let digest = hash.finalize();
     let (chunks, _) = digest.as_chunks::<5>();
     chunks

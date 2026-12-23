@@ -1,17 +1,30 @@
 //! Сквозное шифрование на устройстве пользователя.
 //!
-//! Чат представлен группой MLS (RFC 9420), ее участники: устройства собеседников. Сервер получает
-//! от этого крейта только непрозрачные байты: пакеты ключей, приглашения и сообщения.
+//! - У аккаунта один главный секрет. Из него выводятся ключ подписи (Ed25519) и ключ, на который
+//!   запечатывают ключи чатов (X-Wing: X25519 вместе с ML-KEM-768).
+//! - На сервере главный секрет лежит в двух сейфах: один открывает пароль, другой ключ
+//!   восстановления. Сами они на сервер не уходят (`OPAQUE`).
+//! - Ключ чата случайный, запечатан каждому участнику (HPKE, RFC 9180) и подписан создателем.
+//! - Сообщение шифруется ключом чата (`XChaCha20-Poly1305`) и подписывается отправителем.
 //!
-//! Состояние устройства меняется после каждой операции. Его надо сохранить (`Device::export_state`)
-//! до того, как результат уйдет в сеть: иначе после перезапуска ключ сообщения использовался бы дважды.
+//! Все, что нужно для чтения истории, восстанавливается из данных сервера и главного секрета,
+//! поэтому новое устройство видит переписку сразу после входа. Обратная сторона: кто получил
+//! главный секрет, прочитает и старые сообщения.
 
-mod device;
+mod account;
+mod chat_key;
 mod error;
-mod identity;
+mod media;
+mod message;
+pub mod password;
+mod primitives;
 mod safety_code;
-mod state;
+mod vault;
 
-pub use device::{Device, Incoming, KeyPackageBatch, StartedChat};
+pub use account::{AccountKeys, verify_public_keys};
+pub use chat_key::{ChatKey, create_chat_key, open_chat_key, verify_chat_key_record};
 pub use error::E2eeError;
-pub use identity::{DEVICE_ID_LEN, DeviceIdentity};
+pub use media::{MEDIA_KEY_LEN, new_media_key, open_media_chunk, seal_media_chunk};
+pub use message::{NewMessage, open_message, seal_message, verify_message_signature};
+pub use safety_code::safety_code;
+pub use vault::{open_private_data, seal_private_data};

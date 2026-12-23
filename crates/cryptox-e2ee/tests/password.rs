@@ -1,0 +1,114 @@
+//! Вход по паролю и ключу восстановления: сервер не узнает ни то, ни другое.
+
+#![allow(clippy::unwrap_used)]
+
+use cryptox_e2ee::{
+    AccountKeys, E2eeError,
+    password::{
+        EnrolledCredential, Enrollment, LOGIN_CONTEXT, Login, OpaqueSuite, credential_id,
+        new_recovery_key,
+    },
+};
+use cryptox_proto::{CredentialKind, TenantId};
+use opaque_ke::{
+    CredentialFinalization, CredentialRequest, Identifiers, RegistrationRequest,
+    RegistrationUpload, ServerLogin, ServerLoginParameters, ServerRegistration, ServerSetup,
+};
+use rand_core::OsRng;
+
+type Setup = ServerSetup<OpaqueSuite>;
+
+fn params<'a>() -> ServerLoginParameters<'a, 'a> {
+    ServerLoginParameters {
+        context: Some(LOGIN_CONTEXT),
+        identifiers: Identifiers::default(),
+    }
+}
+
+fn enroll(
+    setup: &Setup,
+    account: &AccountKeys,
+    kind: CredentialKind,
+    secret: &str,
+) -> (EnrolledCredential, Vec<u8>) {
+    let (enrollment, request) = Enrollment::start(kind, secret).unwrap();
+    let reply = ServerRegistration::<OpaqueSuite>::start(
+        setup,
+        RegistrationRequest::deserialize(&request).unwrap(),
+        &credential_id(kind, "anna"),
+    )
+    .unwrap();
+    let done = enrollment
+        .finish(account, &reply.message.serialize())
+        .unwrap();
+    let upload = RegistrationUpload::<OpaqueSuite>::deserialize(&done.record).unwrap();
+    let stored = ServerRegistration::finish(upload).serialize().to_vec();
+    (done, stored)
+}
+
+fn login(
+    setup: &Setup,
+    stored: &[u8],
+    enrolled: &EnrolledCredential,
+    account: &AccountKeys,
+    kind: CredentialKind,
+    secret: &str,
+) -> Result<AccountKeys, E2eeError> {
+    let (login, request) = Login::start(kind, secret)?;
+    let started = ServerLogin::start(
+        &mut OsRng,
+        setup,
+        Some(ServerRegistration::<OpaqueSuite>::deserialize(stored).unwrap()),
+        CredentialRequest::deserialize(&request).unwrap(),
+        &credential_id(kind, "anna"),
+        params(),
+    )
+    .unwrap();
+    let (unlocked, proof) = login.finish(&started.message.serialize())?;
+    started
+        .state
+        .finish(
+            CredentialFinalization::deserialize(&proof).unwrap(),
+            params(),
+        )
+        .unwrap();
+    unlocked.open_vault(account.public(), &enrolled.vault)
+}
+
+#[test]
+fn password_and_recovery_key_open_the_same_account() {
+    let setup = Setup::new(&mut OsRng);
+    let account = AccountKeys::generate(TenantId::new_v7(), "anna", 1_790_000_000_000);
+    let recovery = new_recovery_key();
+    let (by_password, password_file) =
+        enroll(&setup, &account, CredentialKind::Password, "StrongPass#907");
+    let (by_key, key_file) = enroll(&setup, &account, CredentialKind::RecoveryKey, &recovery);
+
+    let enter = |secret: &str| {
+        let kind = CredentialKind::Password;
+        login(&setup, &password_file, &by_password, &account, kind, secret)
+    };
+    let opened = enter("StrongPass#907").unwrap();
+    assert_eq!(opened.master_secret(), account.master_secret());
+    assert_eq!(
+        enter("StrongPass#908").err(),
+        Some(E2eeError::WrongCredential)
+    );
+
+    // Регистр и пробелы в ключе восстановления не важны
+    let typed = format!(" {} ", recovery.to_lowercase());
+    let kind = CredentialKind::RecoveryKey;
+    let opened = login(&setup, &key_file, &by_key, &account, kind, &typed).unwrap();
+    assert_eq!(opened.master_secret(), account.master_secret());
+
+    // Сейф одного способа входа другим не открыть
+    assert!(login(&setup, &key_file, &by_password, &account, kind, &recovery).is_err());
+}
+
+#[test]
+fn recovery_keys_are_readable_and_unique() {
+    let key = new_recovery_key();
+    assert_eq!(key.len(), 22);
+    assert!(key.starts_with("CX-"));
+    assert_ne!(key, new_recovery_key());
+}

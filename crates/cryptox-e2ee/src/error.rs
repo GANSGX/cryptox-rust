@@ -1,27 +1,26 @@
+use cryptox_proto::ProtoError;
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum E2eeError {
-    #[error("сообщение повреждено или предназначено не этому устройству")]
+    #[error("сообщение повреждено или зашифровано другим ключом")]
     Undecryptable,
 
-    #[error("ключи собеседника не прошли проверку")]
-    UntrustedKeyPackage,
+    #[error("ключи не прошли проверку")]
+    UntrustedKeys,
 
-    #[error("чат не найден на этом устройстве")]
-    UnknownChat,
+    #[error("подпись отправителя неверна")]
+    BadSignature,
 
-    #[error("сохраненное состояние повреждено")]
-    CorruptState,
+    #[error("Неверный логин или пароль")]
+    WrongCredential,
 
     #[error("недопустимые данные: {0}")]
     InvalidInput(&'static str),
 
-    #[error("сбой криптографии: {0}")]
-    Crypto(String),
-}
+    #[error("ошибка протокола: {0}")]
+    Proto(#[from] ProtoError),
 
-/// Сбой, который не зависит от чужих данных: подробности нужны для отладки.
-pub(crate) fn crypto(err: impl std::fmt::Display) -> E2eeError {
-    E2eeError::Crypto(err.to_string())
+    #[error("внутренний сбой шифрования")]
+    Internal,
 }
