@@ -4,40 +4,25 @@ import {
   ClientWireOp,
   type ClientDecryptedMessageItem,
 } from "../../lib/protoWire";
-import {
-  isSameCalendarDay,
-  mergeMessagesChronologically,
-  type AppliedDateRange,
-} from "../messaging/chatFormatters";
+import { useSearchCalendar, type CalendarSelection } from "./useSearchCalendar";
+
+const RESULTS_PAGE = 20;
 
 export interface UseChatMessageSearchParams {
   activeUsername: string;
   selectedPeer: string;
   messages: ClientDecryptedMessageItem[];
-  setMessages: React.Dispatch<
-    React.SetStateAction<ClientDecryptedMessageItem[]>
-  >;
-  suppressAutoScrollRef: React.RefObject<boolean>;
-  findMessageBubbleElement: (
-    shortId: string,
-    ratchetStep?: number
-  ) => HTMLElement | null;
-  scrollContainerToElement: (
-    el: HTMLElement,
-    behavior?: ScrollBehavior
-  ) => void;
-  pulseMessageHighlight: (highlightKey: string) => void;
+  /** Догружает историю до сообщения, если его еще нет в ленте. */
+  onLoadUntil: (messageId: string) => Promise<void>;
+  revealMessage: (messageId: string) => boolean;
 }
 
 export function useChatMessageSearch({
   activeUsername,
   selectedPeer,
   messages,
-  setMessages,
-  suppressAutoScrollRef,
-  findMessageBubbleElement,
-  scrollContainerToElement,
-  pulseMessageHighlight,
+  onLoadUntil,
+  revealMessage,
 }: UseChatMessageSearchParams) {
   const [chatSearchOpen, setChatSearchOpen] = useState<boolean>(false);
   const [searchDropdownOpen, setSearchDropdownOpen] = useState<boolean>(true);
@@ -52,18 +37,8 @@ export function useChatMessageSearch({
     useState<boolean>(false);
   const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState<number>(-1);
 
-  const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
-  const [calendarSlideDir, setCalendarSlideDir] = useState<1 | -1>(1);
-  const [calendarViewDate, setCalendarViewDate] = useState<Date>(
-    () => new Date()
-  );
-  const [calendarMode, setCalendarMode] = useState<"day" | "period">("day");
-  const [calStartDate, setCalStartDate] = useState<Date | null>(
-    () => new Date()
-  );
-  const [calEndDate, setCalEndDate] = useState<Date | null>(null);
-  const [appliedDateRange, setAppliedDateRange] =
-    useState<AppliedDateRange | null>(null);
+  const calendar = useSearchCalendar((selection) => void applyDates(selection));
+  const { appliedDateRange, setAppliedDateRange, closeAndClearDates } = calendar;
 
   const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
   const searchSeqRef = useRef<number>(0);
@@ -83,9 +58,8 @@ export function useChatMessageSearch({
     setChatSearchHasMore(false);
     setChatSearchNextCursor("");
     setActiveSearchMatchIdx(-1);
-    setAppliedDateRange(null);
-    setCalendarOpen(false);
-  }, []);
+    closeAndClearDates();
+  }, [closeAndClearDates]);
 
   useEffect(() => {
     resetSearchForNewPeer();
@@ -131,7 +105,7 @@ export function useChatMessageSearch({
           })
           .slice()
           .reverse()
-          .slice(0, 20);
+          .slice(0, RESULTS_PAGE);
         if (instantMatches.length > 0) {
           setChatSearchResults(instantMatches);
           setActiveSearchMatchIdx(0);
@@ -147,7 +121,7 @@ export function useChatMessageSearch({
           date_from_ms: dateRange?.fromMs ?? 0,
           date_to_ms: dateRange?.toMs ?? 0,
           before_message_id_short: cursorShort,
-          limit: 20,
+          limit: RESULTS_PAGE,
         });
         if (seq !== searchSeqRef.current) return;
         if (resp.ok) {
@@ -202,64 +176,27 @@ export function useChatMessageSearch({
     }
   };
 
-  const jumpToSearchResult = useCallback(
-    async (
-      msg: ClientDecryptedMessageItem,
-      idx?: number,
-      collapseDropdown = true
-    ) => {
-      if (typeof idx === "number") {
-        setActiveSearchMatchIdx(idx);
-      }
-      if (collapseDropdown) {
-        setSearchDropdownOpen(false);
-      }
-
-      const highlightKey = `${msg.message_id_short}-${msg.ratchet_step}`;
-      const existingEl = findMessageBubbleElement(
-        msg.message_id_short,
-        msg.ratchet_step
-      );
-      if (existingEl) {
-        scrollContainerToElement(existingEl, "smooth");
-        pulseMessageHighlight(highlightKey);
-        return;
-      }
-
+  const jumpToMessage = useCallback(
+    async (messageId: string) => {
+      if (!messageId || revealMessage(messageId)) return;
       const peer = selectedPeerRef.current;
-      const caller = activeUserRef.current;
-      if (!peer || !caller) return;
-      const hist = await callClientWireProtobuf({
-        op: ClientWireOp.FetchChatHistory,
-        caller_username: caller,
-        peer_username: peer,
-        date_to_ms: msg.timestamp_ms + 60_000,
-        limit: 80,
-      });
-      if (hist.ok && hist.messages.length > 0) {
-        suppressAutoScrollRef.current = true;
-        setMessages((prev) => mergeMessagesChronologically(prev, hist.messages));
-        window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(() => {
-            const el = findMessageBubbleElement(
-              msg.message_id_short,
-              msg.ratchet_step
-            );
-            if (el) {
-              scrollContainerToElement(el, "smooth");
-              pulseMessageHighlight(highlightKey);
-            }
-          });
-        });
-      }
+      await onLoadUntil(messageId);
+      if (selectedPeerRef.current !== peer) return;
+      // Элемент появится после отрисовки догруженных страниц
+      window.requestAnimationFrame(() =>
+        window.requestAnimationFrame(() => revealMessage(messageId)),
+      );
     },
-    [
-      findMessageBubbleElement,
-      pulseMessageHighlight,
-      scrollContainerToElement,
-      setMessages,
-      suppressAutoScrollRef,
-    ]
+    [onLoadUntil, revealMessage],
+  );
+
+  const jumpToSearchResult = useCallback(
+    async (msg: ClientDecryptedMessageItem, idx?: number) => {
+      if (typeof idx === "number") setActiveSearchMatchIdx(idx);
+      setSearchDropdownOpen(false);
+      await jumpToMessage(msg.message_id_short);
+    },
+    [jumpToMessage],
   );
 
   const stepSearchMatch = (direction: "older" | "newer") => {
@@ -278,7 +215,7 @@ export function useChatMessageSearch({
     }
     const target = chatSearchResults[nextIdx];
     if (target) {
-      void jumpToSearchResult(target, nextIdx, true);
+      void jumpToSearchResult(target, nextIdx);
     }
   };
 
@@ -294,116 +231,58 @@ export function useChatMessageSearch({
     resetSearchForNewPeer();
   };
 
-  const handleCalendarDayClick = (day: Date) => {
-    if (calendarMode === "day") {
-      setCalStartDate(day);
-      setCalEndDate(null);
-      return;
-    }
-    if (!calStartDate || (calStartDate && calEndDate)) {
-      setCalStartDate(day);
-      setCalEndDate(null);
-    } else if (day.getTime() < calStartDate.getTime()) {
-      setCalEndDate(calStartDate);
-      setCalStartDate(day);
-    } else {
-      setCalEndDate(day);
-    }
+  const clearSearch = () => {
+    setChatSearchQuery("");
+    setAppliedDateRange(null);
+    setChatSearchResults([]);
+    setSearchDropdownOpen(true);
+    chatSearchInputRef.current?.focus();
   };
 
-  const handleApplyCalendar = async () => {
-    if (!calStartDate) return;
-    const start = new Date(
-      calStartDate.getFullYear(),
-      calStartDate.getMonth(),
-      calStartDate.getDate(),
-      0,
-      0,
-      0,
-      0
-    ).getTime();
-    const endDateObj = calEndDate ?? calStartDate;
-    const end = new Date(
-      endDateObj.getFullYear(),
-      endDateObj.getMonth(),
-      endDateObj.getDate(),
-      23,
-      59,
-      59,
-      999
-    ).getTime();
-
-    const fmt = (d: Date) =>
-      d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
-    const label =
-      calEndDate && !isSameCalendarDay(start, end)
-        ? `${fmt(calStartDate)} – ${fmt(endDateObj)}`
-        : fmt(calStartDate);
-
-    setCalendarOpen(false);
+  /** Выбранный день открывается сразу на его последнем сообщении, период только фильтрует. */
+  const applyDates = async ({ range, isSingleDay }: CalendarSelection) => {
     setChatSearchOpen(true);
-    setAppliedDateRange({ fromMs: start, toMs: end, label });
-
-    if (calendarMode === "day" && !chatSearchQuery.trim()) {
-      setSearchDropdownOpen(false);
-      const peer = selectedPeerRef.current;
-      const caller = activeUserRef.current;
-      if (peer && caller) {
-        const resp = await callClientWireProtobuf({
-          op: ClientWireOp.SearchChatMessages,
-          caller_username: caller,
-          peer_username: peer,
-          date_from_ms: start,
-          date_to_ms: end,
-          limit: 20,
-        });
-        if (resp.ok) {
-          setChatSearchResults(resp.messages);
-          setChatSearchHasMore(resp.has_more);
-          setChatSearchNextCursor(resp.next_before_message_id_short);
-          if (resp.messages.length > 0) {
-            void jumpToSearchResult(resp.messages[0], 0, true);
-          } else {
-            setSearchDropdownOpen(true);
-          }
-        }
-      }
+    const jumpsToDay = isSingleDay && !chatSearchQuery.trim();
+    setSearchDropdownOpen(!jumpsToDay);
+    if (!jumpsToDay) return;
+    const peer = selectedPeerRef.current;
+    const resp = await callClientWireProtobuf({
+      op: ClientWireOp.SearchChatMessages,
+      caller_username: activeUserRef.current,
+      peer_username: peer,
+      date_from_ms: range.fromMs,
+      date_to_ms: range.toMs,
+      limit: RESULTS_PAGE,
+    });
+    if (!resp.ok || selectedPeerRef.current !== peer) return;
+    setChatSearchResults(resp.messages);
+    setChatSearchHasMore(resp.has_more);
+    setChatSearchNextCursor(resp.next_before_message_id_short);
+    if (resp.messages.length > 0) {
+      await jumpToSearchResult(resp.messages[0], 0);
     } else {
       setSearchDropdownOpen(true);
     }
   };
 
   return {
+    calendar,
     chatSearchOpen,
     searchDropdownOpen,
     setSearchDropdownOpen,
     chatSearchQuery,
     setChatSearchQuery,
     chatSearchResults,
-    setChatSearchResults,
     chatSearchLoading,
     chatSearchLoadingMore,
     activeSearchMatchIdx,
-    calendarOpen,
-    setCalendarOpen,
-    calendarSlideDir,
-    setCalendarSlideDir,
-    calendarViewDate,
-    setCalendarViewDate,
-    calendarMode,
-    setCalendarMode,
-    calStartDate,
-    calEndDate,
-    setCalEndDate,
-    appliedDateRange,
-    setAppliedDateRange,
     chatSearchInputRef,
     handleSearchDropdownScroll,
+    jumpToMessage,
     jumpToSearchResult,
     stepSearchMatch,
+    clearSearch,
     handleOpenChatSearch,
     handleCloseChatSearch,
-    handleCalendarDayClick,
-    handleApplyCalendar,
   };
 }
