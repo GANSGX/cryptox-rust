@@ -1,7 +1,10 @@
 //! Журнал сообщений: составной индекс `TenantId || ChannelId || UUIDv7`.
 
 use crate::tables::MESSAGES_TIMELINE_TABLE;
-use crate::{EncryptedStorageEngine, StorageError, redb_err};
+use crate::{
+    EncryptedStorageEngine, MediaId, StorageError, StoredMedia, group_commit::SealedMessage,
+    redb_err,
+};
 use cryptox_proto::{ChannelHistoryPageProto, ChannelId, EncryptedEnvelope, MessageId, TenantId};
 use redb::ReadableTable;
 use std::{ops::Bound, sync::atomic::Ordering};
@@ -31,6 +34,14 @@ fn timeline_key(tenant_id: TenantId, channel_id: ChannelId, message_id: [u8; 16]
     key[16..32].copy_from_slice(channel_id.as_bytes());
     key[32..48].copy_from_slice(&message_id);
     key
+}
+
+fn media_ids(env: &EncryptedEnvelope) -> Result<Vec<MediaId>, StorageError> {
+    env.media_ids
+        .iter()
+        .map(|id| id.as_slice().try_into())
+        .collect::<Result<_, _>>()
+        .map_err(|_| StorageError::InvalidKey("номер файла"))
 }
 
 impl EncryptedStorageEngine {
@@ -70,7 +81,8 @@ impl EncryptedStorageEngine {
 
     /// Записывает новые сообщения одной транзакцией вместе с теми, что пришли параллельно.
     /// Возвращает управление, когда записи уже на диске. Существующее сообщение
-    /// не перезаписывается, в результат входит только число добавленных.
+    /// не перезаписывается, в результат входит только число добавленных. Файлы закрепляются
+    /// за сообщением, сообщение с чужим или занятым файлом не добавляется.
     pub fn commit_messages_batch(
         &self,
         envelopes: &[EncryptedEnvelope],
@@ -80,9 +92,22 @@ impl EncryptedStorageEngine {
         }
         let prepared = envelopes
             .iter()
-            .map(|env| self.seal_message(env).map(|(_, key, sealed)| (key, sealed)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let report = self.message_commits.commit(&self.db, prepared)?;
+            .map(|env| {
+                let (_, key, sealed) = self.seal_message(env)?;
+                Ok(SealedMessage {
+                    key,
+                    sealed,
+                    sender: env.sender_user_id.clone(),
+                    media_ids: media_ids(env)?,
+                })
+            })
+            .collect::<Result<Vec<_>, StorageError>>()?;
+        let report = self
+            .message_commits
+            .commit(&self.db, prepared, &|txn, message| {
+                let tenant_id = TenantId::from_slice(&message.key[..16])?;
+                self.attach_media(txn, tenant_id, &message.sender, &message.media_ids)
+            })?;
         if report.ran_transaction {
             self.group_commits.fetch_add(1, Ordering::Relaxed);
         }
@@ -135,12 +160,14 @@ impl EncryptedStorageEngine {
         Ok(true)
     }
 
-    pub fn delete_message_from_disk(
+    /// Удаляет сообщение вместе с его файлами и отметками. Возвращает карточки удаленных файлов
+    /// или `None`, если сообщения уже нет.
+    pub fn delete_message(
         &self,
         tenant_id: TenantId,
         channel_id: ChannelId,
         message_id: MessageId,
-    ) -> Result<bool, StorageError> {
+    ) -> Result<Option<Vec<StoredMedia>>, StorageError> {
         let key = Self::compute_composite_timeline_key(tenant_id, channel_id, message_id);
         let txn = self.db.begin_write().map_err(redb_err)?;
         let removed = txn
@@ -148,10 +175,23 @@ impl EncryptedStorageEngine {
             .map_err(redb_err)?
             .remove(key)
             .map_err(redb_err)?
-            .is_some();
+            .map(|sealed| self.open_message(tenant_id, &key, sealed.value()))
+            .transpose()?;
+        let Some(message) = removed else {
+            return Ok(None);
+        };
+        let ids = media_ids(&message)?;
+        let mut files = Vec::new();
+        for id in &ids {
+            files.extend(self.remove_media(&txn, tenant_id, *id)?);
+        }
+        self.forget_hidden(&txn, tenant_id, channel_id, message_id)?;
         txn.commit().map_err(redb_err)?;
+        for id in ids {
+            self.forget_cached_media(tenant_id, id);
+        }
         self.group_commits.fetch_add(1, Ordering::Relaxed);
-        Ok(removed)
+        Ok(Some(files))
     }
 
     /// Страница истории чата до курсора, от старых к новым.

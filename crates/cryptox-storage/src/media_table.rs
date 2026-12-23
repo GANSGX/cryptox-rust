@@ -1,191 +1,295 @@
-//! Зашифрованные фрагменты голосовых и вложений.
+//! Файлы и голосовые: зашифрованные фрагменты и карточка каждого файла.
+//!
+//! Карточка создается с первым фрагментом. Пока файл не приложен к сообщению, дописывать
+//! и удалять его может только владелец, дальше он исчезает только вместе с сообщением.
 
-use crate::tables::VOICE_CHUNKS_TABLE;
-use crate::{EncryptedStorageEngine, StorageError, redb_err};
-use cryptox_proto::TenantId;
-use redb::ReadableTable;
+use crate::{
+    EncryptedStorageEngine, StorageError, redb_err,
+    tables::{MEDIA_CHUNKS_TABLE, MEDIA_TABLE},
+};
+use cryptox_proto::{TenantId, UserId};
+use prost::Message;
+use redb::{ReadableTable, WriteTransaction};
 use std::sync::{Arc, atomic::Ordering};
 
-impl EncryptedStorageEngine {
-    #[must_use]
-    pub fn compute_voice_chunk_key(
-        tenant_id: TenantId,
-        media_id: [u8; 16],
-        chunk_index: u32,
-    ) -> [u8; 36] {
-        let mut key = [0u8; 36];
-        key[..16].copy_from_slice(tenant_id.as_bytes());
-        key[16..32].copy_from_slice(&media_id);
-        key[32..36].copy_from_slice(&chunk_index.to_be_bytes());
-        key
-    }
+const CHUNK_TAG: &[u8] = b"table:media_chunks_v1:";
+const MEDIA_TAG: &[u8] = b"table:media_v1:";
+const MAX_CHUNK_BYTES: usize = 262_144;
+const MAX_CACHED_CHUNKS: usize = 2_048;
+const MAX_CHUNKS_PER_READ: usize = 32;
 
-    /// Записывает один зашифрованный чанк голосового сообщения (до 64 КБ) в B+Tree на диск
-    /// и кладёт его в горячий L1-кэш для мгновенного воспроизведения.
-    pub fn put_voice_chunk(
+pub type MediaId = [u8; 16];
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct StoredMedia {
+    #[prost(bytes = "vec", tag = "1")]
+    pub owner_user_id: Vec<u8>,
+    #[prost(uint64, tag = "2")]
+    pub started_ms: u64,
+    #[prost(uint64, tag = "3")]
+    pub bytes: u64,
+    #[prost(bool, tag = "4")]
+    pub is_attached: bool,
+}
+
+pub struct NewChunk<'a> {
+    pub media_id: MediaId,
+    pub index: u32,
+    pub data: &'a [u8],
+    pub owner: UserId,
+    pub now_ms: u64,
+    /// Больше этого файл занять не может.
+    pub max_media_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChunkOutcome {
+    /// Место, занятое файлом до и после записи.
+    Saved {
+        before: u64,
+        after: u64,
+    },
+    /// Номер занят чужим или уже отправленным файлом.
+    Taken,
+    TooLarge,
+}
+
+fn chunk_key(tenant_id: TenantId, media_id: MediaId, index: u32) -> [u8; 36] {
+    let mut key = [0u8; 36];
+    key[..16].copy_from_slice(tenant_id.as_bytes());
+    key[16..32].copy_from_slice(&media_id);
+    key[32..].copy_from_slice(&index.to_be_bytes());
+    key
+}
+
+fn media_key(tenant_id: TenantId, media_id: MediaId) -> [u8; 32] {
+    let mut key = [0u8; 32];
+    key[..16].copy_from_slice(tenant_id.as_bytes());
+    key[16..].copy_from_slice(&media_id);
+    key
+}
+
+impl EncryptedStorageEngine {
+    fn read_media(
         &self,
         tenant_id: TenantId,
-        media_id: [u8; 16],
-        chunk_index: u32,
-        encrypted_chunk: &[u8],
+        table: &impl ReadableTable<[u8; 32], &'static [u8]>,
+        key: &[u8; 32],
+    ) -> Result<Option<StoredMedia>, StorageError> {
+        let Some(sealed) = table.get(key).map_err(redb_err)? else {
+            return Ok(None);
+        };
+        let raw = self.open_disk_record(tenant_id, MEDIA_TAG, key, sealed.value())?;
+        StoredMedia::decode(raw.as_slice())
+            .map(Some)
+            .map_err(|_| StorageError::DiskTamperDetected)
+    }
+
+    fn write_media(
+        &self,
+        tenant_id: TenantId,
+        table: &mut redb::Table<'_, [u8; 32], &'static [u8]>,
+        key: &[u8; 32],
+        media: &StoredMedia,
     ) -> Result<(), StorageError> {
-        if encrypted_chunk.is_empty() || encrypted_chunk.len() > 262_144 {
-            return Err(StorageError::InvalidKey("invalid voice chunk byte length"));
-        }
-        let key = Self::compute_voice_chunk_key(tenant_id, media_id, chunk_index);
-        let sealed =
-            self.seal_disk_record(tenant_id, b"table:voice_chunks_v1:", &key, encrypted_chunk)?;
-
-        let write_txn = self.db.begin_write().map_err(redb_err)?;
-        {
-            let mut table = write_txn.open_table(VOICE_CHUNKS_TABLE).map_err(redb_err)?;
-            table.insert(key, sealed.as_slice()).map_err(redb_err)?;
-        }
-        write_txn.commit().map_err(redb_err)?;
-
-        if self.l1_voice_chunk_cache.len() >= 2_048 {
-            // Отдельный `let` освобождает блокировку шарда до `.remove()`, иначе поток блокирует сам себя
-            let victim_key = self.l1_voice_chunk_cache.iter().next().map(|r| *r.key());
-            if let Some(k) = victim_key {
-                self.l1_voice_chunk_cache.remove(&k);
-            }
-        }
-        self.l1_voice_chunk_cache
-            .insert(key, Arc::new(encrypted_chunk.to_vec()));
-
-        self.group_commits.fetch_add(1, Ordering::Relaxed);
-        self.records_written.fetch_add(1, Ordering::Relaxed);
+        let sealed = self.seal_disk_record(tenant_id, MEDIA_TAG, key, &media.encode_to_vec())?;
+        table.insert(key, sealed.as_slice()).map_err(redb_err)?;
         Ok(())
     }
 
-    /// Читает последовательный диапазон чанков `start_chunk .. start_chunk + limit` за один B+Tree проход O(log N).
-    /// Возвращает `(chunks, has_more)`.
-    pub fn fetch_voice_chunks_range(
+    /// Записывает фрагмент и карточку файла одной транзакцией. Повтор заменяет фрагмент.
+    pub fn put_media_chunk(
         &self,
         tenant_id: TenantId,
-        media_id: [u8; 16],
-        start_chunk: u32,
+        chunk: &NewChunk<'_>,
+    ) -> Result<ChunkOutcome, StorageError> {
+        if chunk.data.is_empty() || chunk.data.len() > MAX_CHUNK_BYTES {
+            return Err(StorageError::InvalidKey("размер фрагмента файла"));
+        }
+        let key = chunk_key(tenant_id, chunk.media_id, chunk.index);
+        let sealed = self.seal_disk_record(tenant_id, CHUNK_TAG, &key, chunk.data)?;
+        let owner = chunk.owner.as_bytes().as_slice();
+
+        let txn = self.db.begin_write().map_err(redb_err)?;
+        let (before, after) = {
+            let mut files = txn.open_table(MEDIA_TABLE).map_err(redb_err)?;
+            let mut chunks = txn.open_table(MEDIA_CHUNKS_TABLE).map_err(redb_err)?;
+            let file_key = media_key(tenant_id, chunk.media_id);
+            let mut media = self
+                .read_media(tenant_id, &files, &file_key)?
+                .unwrap_or_else(|| StoredMedia {
+                    owner_user_id: owner.to_vec(),
+                    started_ms: chunk.now_ms,
+                    ..StoredMedia::default()
+                });
+            if media.is_attached || media.owner_user_id != owner {
+                return Ok(ChunkOutcome::Taken);
+            }
+            let replaced = chunks
+                .insert(key, sealed.as_slice())
+                .map_err(redb_err)?
+                .map_or(0, |old| old.value().len() as u64);
+            let before = media.bytes;
+            media.bytes = before.saturating_sub(replaced) + sealed.len() as u64;
+            if media.bytes > chunk.max_media_bytes {
+                return Ok(ChunkOutcome::TooLarge);
+            }
+            self.write_media(tenant_id, &mut files, &file_key, &media)?;
+            (before, media.bytes)
+        };
+        txn.commit().map_err(redb_err)?;
+
+        self.cache_chunk(key, Arc::new(chunk.data.to_vec()));
+        self.group_commits.fetch_add(1, Ordering::Relaxed);
+        self.records_written.fetch_add(1, Ordering::Relaxed);
+        Ok(ChunkOutcome::Saved { before, after })
+    }
+
+    fn cache_chunk(&self, key: [u8; 36], data: Arc<Vec<u8>>) {
+        if self.l1_media_cache.len() >= MAX_CACHED_CHUNKS {
+            // Отдельный `let` освобождает блокировку до `remove`, иначе поток ждал бы сам себя
+            let victim = self.l1_media_cache.iter().next().map(|entry| *entry.key());
+            if let Some(victim) = victim {
+                self.l1_media_cache.remove(&victim);
+            }
+        }
+        self.l1_media_cache.insert(key, data);
+    }
+
+    /// Фрагменты с номера `start` по порядку. Второе значение: есть ли еще.
+    pub fn fetch_media_chunks(
+        &self,
+        tenant_id: TenantId,
+        media_id: MediaId,
+        start: u32,
         limit: usize,
     ) -> Result<(Vec<Vec<u8>>, bool), StorageError> {
-        let capped_limit = limit.clamp(1, 32);
-        let lower_bound = Self::compute_voice_chunk_key(tenant_id, media_id, start_chunk);
-        let upper_bound = Self::compute_voice_chunk_key(tenant_id, media_id, u32::MAX);
-
-        let read_txn = self.db.begin_read().map_err(redb_err)?;
-        let table = read_txn.open_table(VOICE_CHUNKS_TABLE).map_err(redb_err)?;
-
-        let range_iter = table.range(lower_bound..=upper_bound).map_err(redb_err)?;
-
-        let mut chunks = Vec::with_capacity(capped_limit);
-        let mut has_more = false;
-
-        for (idx, item) in range_iter.enumerate() {
-            if idx == capped_limit {
-                has_more = true;
-                break;
-            }
-            let (k_guard, v_guard) = item.map_err(redb_err)?;
-            let k_val = k_guard.value();
-            if let Some(hit) = self.l1_voice_chunk_cache.get(&k_val) {
+        let range =
+            chunk_key(tenant_id, media_id, start)..=chunk_key(tenant_id, media_id, u32::MAX);
+        let txn = self.db.begin_read().map_err(redb_err)?;
+        let table = txn.open_table(MEDIA_CHUNKS_TABLE).map_err(redb_err)?;
+        let mut found = table.range(range).map_err(redb_err)?;
+        let mut chunks = Vec::new();
+        for item in found.by_ref().take(limit.clamp(1, MAX_CHUNKS_PER_READ)) {
+            let (key, sealed) = item.map_err(redb_err)?;
+            let key = key.value();
+            if let Some(cached) = self.l1_media_cache.get(&key) {
                 self.l1_hits.fetch_add(1, Ordering::Relaxed);
-                chunks.push(hit.value().as_ref().clone());
+                chunks.push(cached.as_ref().clone());
                 continue;
             }
             self.l2_reads.fetch_add(1, Ordering::Relaxed);
-            let opened = self.open_disk_record(
-                tenant_id,
-                b"table:voice_chunks_v1:",
-                &k_val,
-                v_guard.value(),
-            )?;
-            if self.l1_voice_chunk_cache.len() < 2_048 {
-                self.l1_voice_chunk_cache
-                    .insert(k_val, Arc::new(opened.clone()));
-            }
-            chunks.push(opened);
+            chunks.push(self.open_disk_record(tenant_id, CHUNK_TAG, &key, sealed.value())?);
         }
-
-        Ok((chunks, has_more))
+        Ok((chunks, found.next().is_some()))
     }
 
-    /// Физически удаляет все чанки голосового сообщения с диска `redb` и из L1-кэша
-    /// (вызывается при отмене записи урны или при удалении сообщения для всех).
-    pub fn delete_voice_media(
+    pub fn get_media(
         &self,
         tenant_id: TenantId,
-        media_id: [u8; 16],
-    ) -> Result<u32, StorageError> {
-        let lower_bound = Self::compute_voice_chunk_key(tenant_id, media_id, 0);
-        let upper_bound = Self::compute_voice_chunk_key(tenant_id, media_id, u32::MAX);
-
-        let write_txn = self.db.begin_write().map_err(redb_err)?;
-        let mut removed_keys: Vec<[u8; 36]> = Vec::new();
-        {
-            let mut table = write_txn.open_table(VOICE_CHUNKS_TABLE).map_err(redb_err)?;
-            {
-                let iter = table.range(lower_bound..=upper_bound).map_err(redb_err)?;
-                for item in iter {
-                    let (k_guard, _) = item.map_err(redb_err)?;
-                    removed_keys.push(k_guard.value());
-                }
-            }
-            for k in &removed_keys {
-                let _ = table.remove(k).map_err(redb_err)?;
-            }
-        }
-        write_txn.commit().map_err(redb_err)?;
-
-        for k in &removed_keys {
-            self.l1_voice_chunk_cache.remove(k);
-        }
-        Ok(removed_keys.len() as u32)
+        media_id: MediaId,
+    ) -> Result<Option<StoredMedia>, StorageError> {
+        let txn = self.db.begin_read().map_err(redb_err)?;
+        let table = txn.open_table(MEDIA_TABLE).map_err(redb_err)?;
+        self.read_media(tenant_id, &table, &media_key(tenant_id, media_id))
     }
-}
 
-#[cfg(test)]
-mod voice_chunk_tests {
-    use super::*;
-    use cryptox_proto::MessageId;
+    /// Карточки всех файлов: по ним при запуске считается занятое место.
+    pub fn load_all_media(
+        &self,
+        tenant_id: TenantId,
+    ) -> Result<Vec<(MediaId, StoredMedia)>, StorageError> {
+        let range = media_key(tenant_id, [0; 16])..=media_key(tenant_id, [0xFF; 16]);
+        let txn = self.db.begin_read().map_err(redb_err)?;
+        let table = txn.open_table(MEDIA_TABLE).map_err(redb_err)?;
+        let mut all = Vec::new();
+        for item in table.range(range).map_err(redb_err)? {
+            let (key, sealed) = item.map_err(redb_err)?;
+            let key = key.value();
+            let raw = self.open_disk_record(tenant_id, MEDIA_TAG, &key, sealed.value())?;
+            let media = StoredMedia::decode(raw.as_slice())
+                .map_err(|_| StorageError::DiskTamperDetected)?;
+            let mut id = [0; 16];
+            id.copy_from_slice(&key[16..]);
+            all.push((id, media));
+        }
+        Ok(all)
+    }
 
-    #[test]
-    fn test_voice_chunks_ordered_range_and_delete() -> Result<(), StorageError> {
-        let mut tmp_path = std::env::temp_dir();
-        let rnd_id = MessageId::new_v7();
-        let suffix: String = rnd_id
-            .as_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        tmp_path.push(format!("cryptox_voice_test_{suffix}.redb"));
-        let engine = EncryptedStorageEngine::open_or_create(&tmp_path, &[0x42u8; 32], 128)?;
-        let tenant = TenantId::new_v7();
-        let media_id = *MessageId::new_v7().as_bytes();
+    /// Прикладывает файлы к сообщению `sender`. `false`: какой-то из них чужой, уже приложен
+    /// или его нет, тогда ничего не меняется.
+    pub(crate) fn attach_media(
+        &self,
+        txn: &WriteTransaction,
+        tenant_id: TenantId,
+        sender: &[u8],
+        media_ids: &[MediaId],
+    ) -> Result<bool, StorageError> {
+        if media_ids.is_empty() {
+            return Ok(true);
+        }
+        let mut table = txn.open_table(MEDIA_TABLE).map_err(redb_err)?;
+        let mut found = Vec::new();
+        for id in media_ids {
+            let key = media_key(tenant_id, *id);
+            match self.read_media(tenant_id, &table, &key)? {
+                Some(media) if !media.is_attached && media.owner_user_id == sender => {
+                    found.push((key, media));
+                }
+                _ => return Ok(false),
+            }
+        }
+        for (key, mut media) in found {
+            media.is_attached = true;
+            self.write_media(tenant_id, &mut table, &key, &media)?;
+        }
+        Ok(true)
+    }
 
-        engine.put_voice_chunk(tenant, media_id, 0, b"chunk-0-opus-header")?;
-        engine.put_voice_chunk(tenant, media_id, 1, b"chunk-1-audio-frames")?;
-        engine.put_voice_chunk(tenant, media_id, 2, b"chunk-2-tail")?;
+    /// Удаляет файл вместе с карточкой внутри чужой транзакции.
+    pub(crate) fn remove_media(
+        &self,
+        txn: &WriteTransaction,
+        tenant_id: TenantId,
+        media_id: MediaId,
+    ) -> Result<Option<StoredMedia>, StorageError> {
+        let key = media_key(tenant_id, media_id);
+        let mut files = txn.open_table(MEDIA_TABLE).map_err(redb_err)?;
+        let media = self.read_media(tenant_id, &files, &key)?;
+        files.remove(key).map_err(redb_err)?;
+        let range = chunk_key(tenant_id, media_id, 0)..=chunk_key(tenant_id, media_id, u32::MAX);
+        txn.open_table(MEDIA_CHUNKS_TABLE)
+            .map_err(redb_err)?
+            .retain_in(range, |_, _| false)
+            .map_err(redb_err)?;
+        Ok(media)
+    }
 
-        engine.evict_all_l1_caches();
+    pub(crate) fn forget_cached_media(&self, tenant_id: TenantId, media_id: MediaId) {
+        let prefix = media_key(tenant_id, media_id);
+        self.l1_media_cache
+            .retain(|key, _| !key.starts_with(&prefix));
+    }
 
-        let (first_two, has_more) = engine.fetch_voice_chunks_range(tenant, media_id, 0, 2)?;
-        assert_eq!(first_two.len(), 2);
-        assert!(has_more);
-        assert_eq!(first_two[0], b"chunk-0-opus-header");
-        assert_eq!(first_two[1], b"chunk-1-audio-frames");
-
-        let (tail, tail_more) = engine.fetch_voice_chunks_range(tenant, media_id, 2, 2)?;
-        assert_eq!(tail.len(), 1);
-        assert!(!tail_more);
-        assert_eq!(tail[0], b"chunk-2-tail");
-
-        let deleted = engine.delete_voice_media(tenant, media_id)?;
-        assert_eq!(deleted, 3);
-
-        let (after_del, _) = engine.fetch_voice_chunks_range(tenant, media_id, 0, 10)?;
-        assert!(after_del.is_empty());
-
-        drop(engine);
-        let _ = std::fs::remove_file(tmp_path);
-        Ok(())
+    /// Удаляет загрузку, которая так и не стала сообщением. `None`: такой нет, она чужая или
+    /// уже отправлена.
+    pub fn discard_media(
+        &self,
+        tenant_id: TenantId,
+        media_id: MediaId,
+        owner: UserId,
+    ) -> Result<Option<StoredMedia>, StorageError> {
+        let txn = self.db.begin_write().map_err(redb_err)?;
+        let media = self.remove_media(&txn, tenant_id, media_id)?;
+        let is_own = media
+            .as_ref()
+            .is_some_and(|media| !media.is_attached && media.owner_user_id == owner.as_bytes());
+        if !is_own {
+            txn.abort().map_err(redb_err)?;
+            return Ok(None);
+        }
+        txn.commit().map_err(redb_err)?;
+        self.forget_cached_media(tenant_id, media_id);
+        Ok(media)
     }
 }

@@ -1,11 +1,23 @@
 //! Общая фиксация сообщений: параллельные отправки попадают на диск одной транзакцией.
 
-use crate::{StorageError, redb_err, tables::MESSAGES_TIMELINE_TABLE};
-use redb::{Database, ReadableTable};
+use crate::{MediaId, StorageError, redb_err, tables::MESSAGES_TIMELINE_TABLE};
+use redb::{Database, ReadableTable, WriteTransaction};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// Ключ в журнале и уже зашифрованная запись.
-pub(crate) type SealedMessage = ([u8; 48], Vec<u8>);
+/// Уже зашифрованное сообщение.
+pub(crate) struct SealedMessage {
+    /// Ключ в журнале.
+    pub(crate) key: [u8; 48],
+    pub(crate) sealed: Vec<u8>,
+    pub(crate) sender: Vec<u8>,
+    pub(crate) media_ids: Vec<MediaId>,
+}
+
+/// Прикладывает файлы к сообщению в той же транзакции: после сбоя не останется ни сообщения
+/// без файла, ни файла без сообщения. `false`: приложить нельзя, сообщение не записывается.
+pub(crate) type AttachFiles<'a> =
+    &'a dyn Fn(&WriteTransaction, &SealedMessage) -> Result<bool, StorageError>;
+
 type Outcome = Arc<Mutex<Option<Result<usize, String>>>>;
 
 pub(crate) struct CommitReport {
@@ -37,6 +49,7 @@ impl MessageCommitQueue {
         &self,
         db: &Database,
         records: Vec<SealedMessage>,
+        attach: AttachFiles<'_>,
     ) -> Result<CommitReport, StorageError> {
         let outcome = Outcome::default();
         lock(&self.waiting).push(Job {
@@ -53,7 +66,7 @@ impl MessageCommitQueue {
             return done.map(report).map_err(StorageError::Redb);
         }
         let jobs = std::mem::take(&mut *lock(&self.waiting));
-        let result = write_jobs(db, &jobs).map_err(|e| e.to_string());
+        let result = write_jobs(db, &jobs, attach).map_err(|e| e.to_string());
         for (idx, job) in jobs.iter().enumerate() {
             let own = result.as_ref().map_err(String::clone);
             *lock(&job.outcome) = Some(own.map(|counts| counts.get(idx).copied().unwrap_or(0)));
@@ -71,16 +84,23 @@ impl MessageCommitQueue {
 }
 
 /// Возвращает число добавленных записей каждого задания.
-fn write_jobs(db: &Database, jobs: &[Job]) -> Result<Vec<usize>, StorageError> {
+fn write_jobs(
+    db: &Database,
+    jobs: &[Job],
+    attach: AttachFiles<'_>,
+) -> Result<Vec<usize>, StorageError> {
     let txn = db.begin_write().map_err(redb_err)?;
     let mut counts = Vec::with_capacity(jobs.len());
     {
         let mut table = txn.open_table(MESSAGES_TIMELINE_TABLE).map_err(redb_err)?;
         for job in jobs {
             let mut inserted = 0;
-            for (key, sealed) in &job.records {
-                if table.get(key).map_err(redb_err)?.is_none() {
-                    table.insert(*key, sealed.as_slice()).map_err(redb_err)?;
+            for record in &job.records {
+                let is_new = table.get(record.key).map_err(redb_err)?.is_none();
+                if is_new && attach(&txn, record)? {
+                    table
+                        .insert(record.key, record.sealed.as_slice())
+                        .map_err(redb_err)?;
                     inserted += 1;
                 }
             }
@@ -98,6 +118,15 @@ mod tests {
     use redb::ReadableTableMetadata;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    fn message(id: u8, body: u8) -> Vec<SealedMessage> {
+        vec![SealedMessage {
+            key: [id; 48],
+            sealed: vec![body; 8],
+            sender: Vec::new(),
+            media_ids: Vec::new(),
+        }]
+    }
+
     #[test]
     fn parallel_commits_all_reach_the_disk_in_fewer_transactions() {
         let dir = tempfile::tempdir().unwrap();
@@ -112,8 +141,7 @@ mod tests {
                 for id in 0..16u8 {
                     let (queue, db, transactions) = (&queue, &db, &transactions);
                     scope.spawn(move || {
-                        let records = vec![([id; 48], vec![id; 8])];
-                        let report = queue.commit(db, records).unwrap();
+                        let report = queue.commit(db, message(id, id), &|_, _| Ok(true)).unwrap();
                         assert_eq!(report.inserted, 1);
                         if report.ran_transaction {
                             transactions.fetch_add(1, Ordering::Relaxed);
@@ -132,9 +160,13 @@ mod tests {
         {
             let db = Database::open(&path).unwrap();
             let again = MessageCommitQueue::default()
-                .commit(&db, vec![([3; 48], vec![99; 8])])
+                .commit(&db, message(3, 99), &|_, _| Ok(true))
                 .unwrap();
             assert_eq!(again.inserted, 0);
+            let refused = MessageCommitQueue::default()
+                .commit(&db, message(77, 1), &|_, _| Ok(false))
+                .unwrap();
+            assert_eq!(refused.inserted, 0);
         }
 
         let db = Database::open(&path).unwrap();
