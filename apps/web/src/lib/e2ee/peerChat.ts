@@ -1,5 +1,5 @@
 import { sameBytes, toHex } from "../bytes";
-import { ClientError, KeysChangedError } from "../errors";
+import { ClientError, KeysChangedError, KeysOutdatedError } from "../errors";
 import {
   ClientWireOp,
   type ClientDecryptedMessageItem,
@@ -10,6 +10,7 @@ import {
 import { nextMessageTime, serverNow } from "../serverClock";
 import type { Account, Crypto, SecureChat } from "./crypto";
 import { decodePayload, encodePayload, mediaIdsOf, type MessageContent } from "./messagePayload";
+import type { KeyLogGuard } from "./keyLog";
 import type { PeerPins } from "./peerPins";
 
 /** Новый ключ раз в неделю: утечка одного ключа открывает только часть переписки. */
@@ -22,6 +23,7 @@ export interface ChatOwner {
   readonly crypto: Crypto;
   readonly account: Account;
   readonly pins: PeerPins;
+  readonly log: KeyLogGuard;
   call(req: ClientWireRequest): Promise<ClientWireResponse>;
 }
 
@@ -37,25 +39,18 @@ export class PeerChat {
   private readonly opened = new Map<string, ClientDecryptedMessageItem>();
   /** Ключи с номерами до этого загружены все подряд. */
   private loadedThrough = 0;
+  /** Журнал ключей, каким его видел собеседник в последнем открытом сообщении. */
+  private latestLogView = new Uint8Array(0);
   private loadingKeys: Promise<void> | undefined;
   private preparingKey: Promise<void> | undefined;
 
   constructor(
     private readonly owner: ChatOwner,
     readonly peer: string,
-    private readonly publicKeys: Uint8Array,
+    /** Ключи собеседника, уже проверенные `PeerPins`. */
+    private publicKeys: Uint8Array,
   ) {
     this.secure = new owner.crypto.SecureChat(publicKeys);
-    if (this.secure.peer_username() !== peer) {
-      this.close();
-      throw new KeysChangedError(peer);
-    }
-    try {
-      owner.pins.check(peer, this.secure.peer_fingerprint());
-    } catch (err) {
-      this.close();
-      throw err;
-    }
     this.peerUserId = toHex(this.secure.peer_user_id());
   }
 
@@ -79,8 +74,12 @@ export class PeerChat {
     return this.loadingKeys;
   }
 
-  acceptKeys(resp: ClientWireResponse): void {
-    if (!sameBytes(resp.public_keys, this.publicKeys)) throw new KeysChangedError(this.peer);
+  private async acceptKeys(resp: ClientWireResponse): Promise<void> {
+    if (!sameBytes(resp.public_keys, this.publicKeys)) {
+      const keys = await this.owner.pins.trust(this.peer, resp.public_keys);
+      this.secure.update_peer(keys);
+      this.publicKeys = keys;
+    }
     resp.chat_keys.forEach((record) => this.addKey(record));
   }
 
@@ -91,7 +90,7 @@ export class PeerChat {
         peer_username: this.peer,
         after_epoch: this.loadedThrough,
       });
-      this.acceptKeys(resp);
+      await this.acceptKeys(resp);
       this.loadedThrough += resp.chat_keys.length;
       if (!resp.has_more || resp.chat_keys.length === 0) return;
     }
@@ -101,7 +100,9 @@ export class PeerChat {
   async open(stored: StoredMessage[]): Promise<ClientDecryptedMessageItem[]> {
     if (stored.some((message) => this.needsKeys(message.envelope))) await this.loadKeys();
     if (this.opened.size > MAX_REMEMBERED_MESSAGES) this.opened.clear();
-    return stored.map((message) => this.openOne(message)).filter((item) => item !== null);
+    const items = stored.map((message) => this.openOne(message)).filter((item) => item !== null);
+    this.owner.log.comparePeer(this.peer, this.latestLogView);
+    return items;
   }
 
   private needsKeys(envelope: Uint8Array): boolean {
@@ -147,8 +148,9 @@ export class PeerChat {
       envelope: stored.envelope,
     };
     try {
-      const payload = this.secure.open(this.owner.account, stored.envelope);
-      const item = { ...base, ...decodePayload(payload) };
+      const { content, logView } = decodePayload(this.secure.open(stored.envelope));
+      if (info.sender === this.peerUserId) this.latestLogView = logView;
+      const item = { ...base, ...content };
       this.opened.set(info.id, item);
       return item;
     } catch {
@@ -158,7 +160,7 @@ export class PeerChat {
 
   /** Шифрует сообщение. `replaces`: прежний конверт, если это правка. */
   async seal(content: MessageContent, replaces?: Uint8Array): Promise<Uint8Array> {
-    const payload = encodePayload(content);
+    const payload = encodePayload(content, this.owner.log.view());
     await this.prepareKey();
     return this.secure.seal(
       this.owner.account,
@@ -169,9 +171,13 @@ export class PeerChat {
     );
   }
 
+  private keyAge(): number {
+    return this.secure.key_age_ms(this.owner.account, serverNow());
+  }
+
   /** Гарантирует действующий ключ. Одновременные отправки ждут один и тот же ключ. */
   private prepareKey(): Promise<void> {
-    if (this.secure.key_age_ms(serverNow()) < KEY_LIFETIME_MS) return Promise.resolve();
+    if (this.keyAge() < KEY_LIFETIME_MS) return Promise.resolve();
     this.preparingKey ??= this.rotateKey().finally(() => {
       this.preparingKey = undefined;
     });
@@ -180,7 +186,18 @@ export class PeerChat {
 
   private async rotateKey(): Promise<void> {
     await this.loadKeys();
-    if (this.secure.key_age_ms(serverNow()) < KEY_LIFETIME_MS) return;
+    if (this.keyAge() < KEY_LIFETIME_MS) return;
+    try {
+      await this.publishKey();
+    } catch (err) {
+      if (err instanceof KeysChangedError || !Number.isFinite(this.keyAge())) throw err;
+    }
+    if (!Number.isFinite(this.keyAge())) {
+      throw new ClientError("Не удалось создать ключ чата. Повторите отправку");
+    }
+  }
+
+  private async publishKey(isRetry = false): Promise<void> {
     try {
       const resp = await this.owner.call({
         op: ClientWireOp.PublishChatKey,
@@ -188,13 +205,11 @@ export class PeerChat {
         chat_key: this.secure.next_key(this.owner.account, serverNow()),
       });
       // Собеседник мог успеть раньше: действует тот ключ, который вернул сервер
-      this.acceptKeys(resp);
+      await this.acceptKeys(resp);
     } catch (err) {
-      const hasUsableKey = Number.isFinite(this.secure.key_age_ms(serverNow()));
-      if (err instanceof KeysChangedError || !hasUsableKey) throw err;
-    }
-    if (!Number.isFinite(this.secure.key_age_ms(serverNow()))) {
-      throw new ClientError("Не удалось создать ключ чата. Повторите отправку");
+      if (isRetry || !(err instanceof KeysOutdatedError)) throw err;
+      await this.loadKeys();
+      await this.publishKey(true);
     }
   }
 }

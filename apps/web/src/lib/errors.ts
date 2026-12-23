@@ -16,6 +16,9 @@ export class KeysChangedError extends ClientError {
   }
 }
 
+/** Сообщение зашифровано на прежние ключи: их надо обновить и повторить. */
+export class KeysOutdatedError extends ClientError {}
+
 /** Модуль шифрования бросает строки, приложение `ClientError`, остальное человеку непонятно. */
 export function errorText(err: unknown, fallback: string): string {
   if (typeof err === "string" && err) return err;

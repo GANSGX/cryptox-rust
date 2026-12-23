@@ -1,4 +1,4 @@
-import { ClientError } from "./errors";
+import { ClientError, KeysOutdatedError } from "./errors";
 import {
   decodeClientWireResponse,
   encodeClientWireRequest,
@@ -50,6 +50,7 @@ export async function callClientWireProtobuf(
 /** Вызов сервера, который бросает `ClientError`, если операция не выполнена. */
 export async function callServer(req: ClientWireRequest): Promise<ClientWireResponse> {
   const resp = await callClientWireProtobuf(req);
+  if (resp.keys_outdated) throw new KeysOutdatedError(resp.error_message);
   if (!resp.ok) {
     throw new ClientError(resp.error_message || "Сервер отклонил запрос", resp.is_offline);
   }

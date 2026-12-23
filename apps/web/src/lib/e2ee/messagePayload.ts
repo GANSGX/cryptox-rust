@@ -58,8 +58,18 @@ function attachmentFields(file: AttachmentPayload): MessageContent {
   };
 }
 
-export function decodePayload(bytes: Uint8Array): MessageContent {
+export interface OpenedPayload {
+  content: MessageContent;
+  /** Каким журнал ключей видел отправитель. */
+  logView: Uint8Array;
+}
+
+export function decodePayload(bytes: Uint8Array): OpenedPayload {
   const payload = decodeMessage<MessagePayload>(PAYLOAD_SCHEMA, bytes);
+  return { content: contentOf(payload), logView: payload.key_log };
+}
+
+function contentOf(payload: MessagePayload): MessageContent {
   const { voice, attachment } = payload;
   return {
     decrypted_text: payload.text,
@@ -73,7 +83,7 @@ export function decodePayload(bytes: Uint8Array): MessageContent {
   };
 }
 
-export function encodePayload(content: MessageContent): Uint8Array {
+export function encodePayload(content: MessageContent, logView: Uint8Array): Uint8Array {
   const bytes = encodeMessage(PAYLOAD_SCHEMA, {
     text: content.decrypted_text,
     reply_to_message_id: content.reply_to_message_id,
@@ -101,6 +111,7 @@ export function encodePayload(content: MessageContent): Uint8Array {
       duration_ms: content.attachment_duration_ms,
       thumb_jpeg: content.attachment_thumb_jpeg,
     },
+    key_log: logView,
   });
   if (bytes.length > MAX_PAYLOAD_BYTES) {
     throw new ClientError("Сообщение слишком длинное, отправьте его частями или файлом");

@@ -2,7 +2,7 @@ import { ClientError } from "../errors";
 import init, * as wasm from "./pkg/cryptox_e2ee_wasm";
 
 export type Crypto = typeof wasm;
-export type { Account, SecureChat } from "./pkg/cryptox_e2ee_wasm";
+export type { Account, KeyLog, LogVerdict, SecureChat } from "./pkg/cryptox_e2ee_wasm";
 
 let loading: Promise<Crypto> | undefined;
 

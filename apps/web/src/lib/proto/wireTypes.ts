@@ -22,6 +22,8 @@ export const ClientWireOp = {
   DiscardMediaUpload: 31,
   FetchPrivateData: 32,
   StorePrivateData: 33,
+  FetchKeyLog: 34,
+  AuditKeyLog: 35,
 } as const;
 
 export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
@@ -41,6 +43,7 @@ export interface AuthRequest {
   public_keys?: Uint8Array;
   password_vault?: Uint8Array;
   recovery_vault?: Uint8Array;
+  previous_master?: Uint8Array;
 }
 
 export interface AuthResponse {
@@ -49,6 +52,7 @@ export interface AuthResponse {
   opaque_recovery_message: Uint8Array;
   tenant_id: Uint8Array;
   vault: Uint8Array;
+  previous_masters: Uint8Array;
 }
 
 export interface ClientWireRequest {
@@ -71,6 +75,9 @@ export interface ClientWireRequest {
   private_data?: Uint8Array;
   include_keys?: boolean;
   after_epoch?: number;
+  known_log_size?: number;
+  peer_log_size?: number;
+  log_epoch?: number;
 }
 
 /** Зашифрованное сообщение, каким его хранит сервер. */
@@ -153,6 +160,10 @@ export interface ClientWireResponse {
   media_chunks: Uint8Array[];
   private_data: Uint8Array;
   public_keys: Uint8Array;
+  key_log: Uint8Array;
+  key_log_audit: Uint8Array;
+  /** У кого-то из участников чата сменились ключи: их надо получить и повторить запрос. */
+  keys_outdated: boolean;
 }
 
 export interface ClientWireWsEvent {

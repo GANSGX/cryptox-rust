@@ -2,8 +2,6 @@ import { loadCrypto, type Account } from "./e2ee/crypto";
 import { loadDeviceState, wipeDeviceState } from "./e2ee/keyStore";
 import { currentSession, SecureSession, setCurrentSession } from "./e2ee/secureSession";
 import { ClientError } from "./errors";
-import { decodeMessage } from "./proto/protoTable";
-import { PUBLIC_KEYS_SCHEMA } from "./proto/wireSchema";
 import {
   callClientWireProtobuf,
   callServer,
@@ -137,11 +135,12 @@ async function prove(identifier: string, secret: string, isRecovery: boolean): P
       login_id: started.auth.login_id,
       opaque_message: proof,
     });
-    const owner = decodeMessage<{ username: string }>(PUBLIC_KEYS_SCHEMA, done.public_keys);
-    if (owner.username !== done.username) throw new ClientError("Сервер прислал чужие ключи");
+    const { vault, previous_masters: previousMasters } = done.auth;
+    const account = flow.open_account(done.public_keys, previousMasters, vault);
+    if (account.username() !== done.username) throw new ClientError("Сервер прислал чужие ключи");
     return {
       username: done.username,
-      account: flow.open_account(done.public_keys, done.auth.vault),
+      account,
       resetTicket: done.auth.login_id,
     };
   } finally {
@@ -156,27 +155,50 @@ export async function login(identifier: string, password: string): Promise<strin
   return proven.username;
 }
 
-/** Вход по ключу восстановления и новый пароль. Старые сеансы при этом закрываются. */
+/**
+ * Вход по ключу восстановления и новый пароль. Старые сеансы закрываются, а ключи аккаунта
+ * меняются: если пароль украли, прежние ключи знает и вор.
+ */
 export async function recover(
   identifier: string,
   recoveryKey: string,
   newPassword: string,
 ): Promise<string> {
   const crypto = await loadCrypto();
-  const { username, account, resetTicket } = await prove(identifier.trim(), recoveryKey, true);
-  const setup = new crypto.CredentialSetup(samePassword(newPassword), false);
+  const { username, account: old, resetTicket } = await prove(identifier.trim(), recoveryKey, true);
+  const account = old.rotate();
+  old.free();
+  const password = new crypto.CredentialSetup(samePassword(newPassword), false);
+  const recovery = new crypto.CredentialSetup(recoveryKey, true);
   const started = await authStep(ClientWireOp.StartPasswordReset, username, {
     login_id: resetTicket,
-    opaque_message: setup.message,
+    opaque_message: password.message,
+    opaque_recovery_message: recovery.message,
   });
   await afterPaint();
-  const done = setup.finish(account, started.auth.opaque_message);
-  await callServer({
-    op: ClientWireOp.FinishPasswordReset,
-    caller_username: username,
-    auth: { login_id: resetTicket, opaque_message: done.record, password_vault: done.vault },
-  });
-  await openSession(await SecureSession.start(username, account, NO_DATA));
+  const passwordDone = password.finish(account, started.auth.opaque_message);
+  await afterPaint();
+  const recoveryDone = recovery.finish(account, started.auth.opaque_recovery_message);
+  try {
+    await callServer({
+      op: ClientWireOp.FinishPasswordReset,
+      caller_username: username,
+      auth: {
+        login_id: resetTicket,
+        opaque_message: passwordDone.record,
+        opaque_recovery_message: recoveryDone.record,
+        public_keys: account.public_keys(),
+        password_vault: passwordDone.vault,
+        recovery_vault: recoveryDone.vault,
+        previous_master: account.last_previous_master(),
+      },
+    });
+  } catch (err) {
+    if (!(err instanceof ClientError) || !err.isOffline) throw err;
+    // Ответ мог потеряться уже после смены: тогда новый пароль подойдет
+    return login(username, newPassword);
+  }
+  await openSession(await SecureSession.start(username, account, NO_DATA, true));
   return username;
 }
 
@@ -193,7 +215,11 @@ export async function restoreSession(): Promise<RestoreResult> {
   }
   try {
     const crypto = await loadCrypto();
-    const account = crypto.Account.restore(saved.master_secret, saved.public_keys);
+    const account = crypto.Account.restore(
+      saved.master_secret,
+      saved.public_keys,
+      saved.previous_masters,
+    );
     setCurrentSession(await SecureSession.start(resp.username, account, saved.private_data));
     return { status: "signed-in", username: resp.username };
   } catch (err) {

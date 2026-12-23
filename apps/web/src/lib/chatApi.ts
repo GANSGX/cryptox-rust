@@ -1,10 +1,11 @@
 import type { MessageContent } from "./e2ee/messagePayload";
 import { currentSession } from "./e2ee/secureSession";
-import { ClientError } from "./errors";
+import { ClientError, KeysOutdatedError } from "./errors";
 import {
   ClientWireOp,
   type ClientDecryptedMessageItem,
   type ClientDirectoryPeer,
+  type ClientWireOpCode,
   type WireDirectoryPeer,
 } from "./protoWire";
 
@@ -42,15 +43,32 @@ export async function fetchHistory(peer: string, query: HistoryQuery): Promise<H
   };
 }
 
-/** Шифрует и отправляет сообщение. При обрыве связи повторяет: сервер узнает тот же номер. */
-export async function sendMessage(peer: string, content: MessageContent): Promise<void> {
+/** Шифрует и отправляет. Если у собеседника сменились ключи, шифрует заново на новые. */
+async function deliver(
+  op: ClientWireOpCode,
+  peer: string,
+  content: MessageContent,
+  replaces?: Uint8Array,
+): Promise<void> {
   const session = currentSession();
   const chat = await session.chat(peer);
-  await session.callReliably({
-    op: ClientWireOp.SendChatMessage,
-    peer_username: peer,
-    envelope: await chat.seal(content),
-  });
+  const attempt = async () => {
+    const envelope = await chat.seal(content, replaces);
+    const req = { op, peer_username: peer, envelope };
+    // Повтор отправки безопасен: сервер узнает тот же номер. Правку он принимает один раз
+    await (replaces ? session.call(req) : session.callReliably(req));
+  };
+  try {
+    await attempt();
+  } catch (err) {
+    if (!(err instanceof KeysOutdatedError)) throw err;
+    await chat.loadKeys();
+    await attempt();
+  }
+}
+
+export async function sendMessage(peer: string, content: MessageContent): Promise<void> {
+  await deliver(ClientWireOp.SendChatMessage, peer, content);
 }
 
 /** Заменяет текст. Ответ, голосовое и файл внутри сообщения сохраняются. */
@@ -60,13 +78,8 @@ export async function editMessage(
   text: string,
 ): Promise<void> {
   if (!message.envelope) throw new ClientError("Сообщение еще отправляется");
-  const session = currentSession();
-  const chat = await session.chat(peer);
-  await session.call({
-    op: ClientWireOp.EditChatMessage,
-    peer_username: peer,
-    envelope: await chat.seal({ ...message, decrypted_text: text }, message.envelope),
-  });
+  const content = { ...message, decrypted_text: text };
+  await deliver(ClientWireOp.EditChatMessage, peer, content, message.envelope);
 }
 
 export async function deleteMessage(

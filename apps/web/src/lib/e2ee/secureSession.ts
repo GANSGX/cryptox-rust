@@ -8,6 +8,7 @@ import {
   type WireDirectoryPeer,
 } from "../protoWire";
 import { loadCrypto, type Account, type Crypto } from "./crypto";
+import { KeyLogGuard } from "./keyLog";
 import { saveDeviceState, wipeDeviceState } from "./keyStore";
 import { PeerChat } from "./peerChat";
 import { PeerPins } from "./peerPins";
@@ -15,6 +16,7 @@ import { PeerPins } from "./peerPins";
 /** Открытый аккаунт: ключи в памяти, чаты и запросы к серверу от его имени. */
 export class SecureSession {
   readonly pins: PeerPins;
+  readonly log: KeyLogGuard;
   private readonly chats = new Map<string, Promise<PeerChat>>();
   private isClosed = false;
 
@@ -24,22 +26,30 @@ export class SecureSession {
     readonly account: Account,
   ) {
     this.pins = new PeerPins(this);
+    this.log = new KeyLogGuard(this, () => this.pins.scheduleSave());
   }
 
-  /** `localData`: копия личных данных с этого устройства. */
+  /**
+   * `localData`: копия личных данных с этого устройства.
+   * `hasNewKeys`: ключи аккаунта сменились только что.
+   */
   static async start(
     username: string,
     account: Account,
     localData: Uint8Array,
+    hasNewKeys = false,
   ): Promise<SecureSession> {
-    const session = await SecureSession.startNew(username, account);
-    await session.pins.load(localData);
+    const session = new SecureSession(username, await loadCrypto(), account);
+    await session.pins.load(localData, hasNewKeys);
+    session.log.watch();
     return session;
   }
 
   /** У только что созданного аккаунта личных данных на сервере еще нет. */
   static async startNew(username: string, account: Account): Promise<SecureSession> {
-    return new SecureSession(username, await loadCrypto(), account);
+    const session = new SecureSession(username, await loadCrypto(), account);
+    session.log.watch();
+    return session;
   }
 
   /** Имя отправителя сверяет сервер: вкладка другого аккаунта не сможет писать от его лица. */
@@ -55,7 +65,8 @@ export class SecureSession {
     if (this.isClosed) return;
     await saveDeviceState(this.username, {
       master_secret: this.account.master_secret(),
-      public_keys: this.account.public_keys(),
+      public_keys: this.account.key_chain(),
+      previous_masters: this.account.previous_masters(),
       private_data: privateData,
     });
     // Выход мог случиться, пока ключи записывались
@@ -65,7 +76,7 @@ export class SecureSession {
   chat(peer: string): Promise<PeerChat> {
     return this.remember(peer, async () => {
       const resp = await this.call({ op: ClientWireOp.FetchChatKeys, peer_username: peer });
-      const chat = new PeerChat(this, peer, resp.public_keys);
+      const chat = new PeerChat(this, peer, await this.pins.trust(peer, resp.public_keys));
       if (resp.chat_keys.length > 0) await chat.loadKeys();
       return chat;
     });
@@ -75,13 +86,15 @@ export class SecureSession {
   chatFromCard(card: WireDirectoryPeer): Promise<PeerChat> {
     if (card.public_keys.length === 0) return this.chat(card.username);
     return this.remember(card.username, async () => {
-      const chat = new PeerChat(this, card.username, card.public_keys);
+      const keys = await this.pins.trust(card.username, card.public_keys);
+      const chat = new PeerChat(this, card.username, keys);
       if (card.last_message_key.length > 0) chat.addKey(card.last_message_key);
       return chat;
     });
   }
 
-  private remember(peer: string, open: () => Promise<PeerChat>): Promise<PeerChat> {
+  private async remember(peer: string, open: () => Promise<PeerChat>): Promise<PeerChat> {
+    this.log.assertUsable(peer);
     const known = this.chats.get(peer);
     if (known) return known;
     const opening = open();
@@ -93,6 +106,7 @@ export class SecureSession {
   close(): void {
     this.isClosed = true;
     this.pins.close();
+    this.log.close();
     for (const chat of this.chats.values()) {
       chat.then((opened) => opened.close()).catch(() => undefined);
     }

@@ -13,6 +13,7 @@ const AUTH_REQUEST_SCHEMA: MessageSchema = {
   public_keys: { tag: 7, type: "bytes" },
   password_vault: { tag: 8, type: "bytes" },
   recovery_vault: { tag: 9, type: "bytes" },
+  previous_master: { tag: 10, type: "bytes" },
 };
 
 const AUTH_RESPONSE_SCHEMA: MessageSchema = {
@@ -21,6 +22,7 @@ const AUTH_RESPONSE_SCHEMA: MessageSchema = {
   opaque_recovery_message: { tag: 3, type: "bytes" },
   tenant_id: { tag: 4, type: "bytes" },
   vault: { tag: 5, type: "bytes" },
+  previous_masters: { tag: 6, type: "bytes" },
 };
 
 const STORED_MESSAGE_SCHEMA: MessageSchema = {
@@ -59,6 +61,9 @@ export const REQUEST_SCHEMA: MessageSchema = {
   private_data: { tag: 17, type: "bytes" },
   include_keys: { tag: 18, type: "bool" },
   after_epoch: { tag: 19, type: "uint" },
+  known_log_size: { tag: 20, type: "uint" },
+  peer_log_size: { tag: 21, type: "uint" },
+  log_epoch: { tag: 22, type: "uint" },
 };
 
 export const RESPONSE_SCHEMA: MessageSchema = {
@@ -76,6 +81,9 @@ export const RESPONSE_SCHEMA: MessageSchema = {
   media_chunks: { tag: 12, type: "bytes", repeated: true },
   private_data: { tag: 13, type: "bytes" },
   public_keys: { tag: 14, type: "bytes" },
+  key_log: { tag: 15, type: "bytes" },
+  key_log_audit: { tag: 16, type: "bytes" },
+  keys_outdated: { tag: 17, type: "bool" },
 };
 
 export const WS_EVENT_SCHEMA: MessageSchema = {
@@ -84,9 +92,4 @@ export const WS_EVENT_SCHEMA: MessageSchema = {
   recipient: { tag: 3, type: "string" },
   wire_bytes_len: { tag: 4, type: "uint" },
   timestamp_ms: { tag: 5, type: "uint" },
-};
-
-/** Открытые ключи человека. Здесь нужно только имя владельца. */
-export const PUBLIC_KEYS_SCHEMA: MessageSchema = {
-  username: { tag: 3, type: "string" },
 };

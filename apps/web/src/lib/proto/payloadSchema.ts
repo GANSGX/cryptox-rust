@@ -34,6 +34,7 @@ export const PAYLOAD_SCHEMA: MessageSchema = {
   reply_to_text: { tag: 4, type: "string" },
   voice: { tag: 5, type: VOICE_SCHEMA },
   attachment: { tag: 6, type: ATTACHMENT_SCHEMA },
+  key_log: { tag: 7, type: "bytes" },
 };
 
 export interface VoicePayload {
@@ -67,19 +68,31 @@ export interface MessagePayload {
   reply_to_text: string;
   voice?: VoicePayload;
   attachment?: AttachmentPayload;
+  /** Каким журнал ключей видит отправитель. */
+  key_log: Uint8Array;
 }
 
 const PIN_SCHEMA: MessageSchema = {
   username: { tag: 1, type: "string" },
   fingerprint: { tag: 2, type: "bytes" },
+  version: { tag: 3, type: "uint" },
 };
 
 /** Личные данные аккаунта: лежат на сервере зашифрованными. */
 export const PRIVATE_DATA_SCHEMA: MessageSchema = {
   pins: { tag: 1, type: PIN_SCHEMA, repeated: true },
+  key_log: { tag: 2, type: "bytes" },
 };
 
 export interface KeyPin {
   username: string;
   fingerprint: Uint8Array;
+  /** Номер версии ключей: из двух записей верна более поздняя. */
+  version: number;
+}
+
+export interface PrivateData {
+  pins: KeyPin[];
+  /** Что аккаунт помнит о журнале ключей. */
+  key_log: Uint8Array;
 }

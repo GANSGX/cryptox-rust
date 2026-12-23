@@ -13,11 +13,14 @@ const DEVICE_STATE_SCHEMA: MessageSchema = {
   master_secret: { tag: 1, type: "bytes" },
   public_keys: { tag: 2, type: "bytes" },
   private_data: { tag: 3, type: "bytes" },
+  previous_masters: { tag: 4, type: "bytes" },
 };
 
 export interface DeviceState {
   master_secret: Uint8Array;
+  /** Ключи всех версий. */
   public_keys: Uint8Array;
+  previous_masters: Uint8Array;
   /** Копия личных данных: сервер не сможет незаметно вернуть старую версию. */
   private_data: Uint8Array;
 }
