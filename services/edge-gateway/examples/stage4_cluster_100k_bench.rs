@@ -58,8 +58,8 @@ fn main() {
 
     let tenant = TenantId::new_v7();
     let now_ms = MessageId::new_v7().timestamp_ms();
-    let alice = AccountKeys::generate(tenant, "alice_bench", now_ms);
-    let bob = AccountKeys::generate(tenant, "bob_bench", now_ms);
+    let alice = AccountKeys::generate(tenant, "alice_bench", now_ms).expect("ключи");
+    let bob = AccountKeys::generate(tenant, "bob_bench", now_ms).expect("ключи");
     let record = shared_record(&auth_svc, &alice);
     let token = onboard(&auth_svc, &alice, &record, now_ms);
     let (_, key) = create_chat_key(&alice, bob.public(), 1, now_ms).expect("chat key");

@@ -1,7 +1,7 @@
 //! Создание аккаунта и смена пароля. Паролей и закрытых ключей сервер не получает.
 
 use super::{Account, GatewayState};
-use auth_vault_svc::{AuthVaultError, AuthVaultService};
+use auth_vault_svc::AuthVaultError;
 use cryptox_proto::{
     EncryptedVaultBlob, NONCE_LEN, PersistedUserAccountProto, PublicKeyBundle, RegisterUserRequest,
 };
@@ -25,7 +25,10 @@ pub struct NewAccount {
     pub recovery: NewPassword,
 }
 
-fn check_vault(vault: &EncryptedVaultBlob, keys: &PublicKeyBundle) -> Result<(), String> {
+pub(super) fn check_vault(
+    vault: &EncryptedVaultBlob,
+    keys: &PublicKeyBundle,
+) -> Result<(), String> {
     let is_valid = vault.tenant_id == keys.tenant_id
         && vault.user_id == keys.user_id
         && vault.nonce.len() == NONCE_LEN
@@ -53,7 +56,8 @@ fn register_error(e: AuthVaultError) -> String {
 impl GatewayState {
     /// Создает аккаунт по данным, которые подготовило устройство.
     pub fn create_account(&self, new: NewAccount) -> Result<Arc<Account>, String> {
-        if new.keys.tenant_id != self.tenant_id.to_vec() {
+        let is_first_version = new.keys.key_version == 1 && new.keys.handover_signature.is_empty();
+        if new.keys.tenant_id != self.tenant_id.to_vec() || !is_first_version {
             return Err("Некорректные данные аккаунта".to_string());
         }
         check_vault(&new.password.vault, &new.keys)?;
@@ -112,29 +116,12 @@ impl GatewayState {
             return Err("Не удалось сохранить аккаунт".to_string());
         }
         let account = self.activate_account(record)?;
+        // Не записалось сейчас: журнал дополнится, когда ключи впервые спросят
+        let _ = self.log_keys(&account);
         // Без каталога человека временно не найти поиском, при следующем входе запись появится
         if let Err(e) = self.publish_to_directory(&account) {
             tracing::warn!(error = %e, "новый аккаунт не добавлен в поиск");
         }
         Ok(account)
-    }
-
-    /// Меняет пароль. Главный секрет аккаунта остается прежним, поэтому история не теряется.
-    pub fn set_password(&self, account: &Account, new: NewPassword) -> Result<(), String> {
-        check_vault(&new.vault, &account.keys)?;
-        AuthVaultService::validate_record(&new.record)
-            .map_err(|_| "Некорректные данные нового пароля".to_string())?;
-        // Сначала диск: если запись не удалась, действует прежний пароль
-        self.update_account(account, |record| {
-            record.password_record.clone_from(&new.record);
-            record.password_vault = Some(new.vault);
-        })?;
-        self.gateway
-            .auth_service()
-            .replace_password(self.tenant_id, &account.username, &new.record)
-            .map_err(|e| {
-                tracing::error!(error = %e, "новый пароль сохранен, но пока не действует");
-                "Вход временно недоступен, попробуйте позже".to_string()
-            })
     }
 }

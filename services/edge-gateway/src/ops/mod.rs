@@ -7,6 +7,7 @@ mod chat;
 mod chat_keys;
 mod directory;
 mod history;
+mod key_log;
 mod login;
 mod media;
 mod message_changes;
@@ -55,12 +56,20 @@ fn ok_response() -> ClientWireResponseProto {
     }
 }
 
+/// У кого-то из участников сменились ключи: приложение получит их и повторит запрос.
+fn keys_outdated() -> ClientWireResponseProto {
+    ClientWireResponseProto {
+        keys_outdated: true,
+        ..error_response("Ключи чата обновились, повторите отправку")
+    }
+}
+
 /// Сведения о самом аккаунте вызывающего.
 fn account_response(account: &Account) -> ClientWireResponseProto {
     ClientWireResponseProto {
         username: account.username.clone(),
         display_name: account.display_name.clone(),
-        public_keys: Some(account.keys.clone()),
+        public_keys: Some(account.keys().to_proto()),
         ..ok_response()
     }
 }
@@ -111,6 +120,8 @@ pub fn execute(state: &GatewayState, req: &ClientWireRequestProto) -> ClientWire
         Some(ClientWireOp::DiscardMediaUpload) => media::discard_upload(state, req),
         Some(ClientWireOp::FetchPrivateData) => private_data::fetch(state, req),
         Some(ClientWireOp::StorePrivateData) => private_data::store(state, req),
+        Some(ClientWireOp::FetchKeyLog) => key_log::fetch(state, req),
+        Some(ClientWireOp::AuditKeyLog) => key_log::audit(state, req),
         _ => Err("Неизвестный код операции".to_string()),
     };
     result.unwrap_or_else(error_response)

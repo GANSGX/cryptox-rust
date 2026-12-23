@@ -26,8 +26,8 @@ pub fn store(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
         .private_data
         .as_ref()
         .filter(|blob| {
-            blob.tenant_id == me.keys.tenant_id
-                && blob.user_id == me.keys.user_id
+            blob.tenant_id == state.tenant_id.as_bytes()
+                && blob.user_id == me.user_id.as_bytes()
                 && blob.nonce.len() == NONCE_LEN
                 && blob.encrypted_payload.len() <= MAX_PRIVATE_DATA_BYTES
         })

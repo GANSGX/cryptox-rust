@@ -17,7 +17,15 @@ impl GatewayState {
             self.restore_account(record)
                 .map_err(|e| format!("аккаунт @{username} не восстановлен: {e}"))?;
         }
-        Ok(())
+        // Сервер мог остановиться между созданием аккаунта и записью в журнал
+        let keys: Vec<_> = self
+            .accounts
+            .iter()
+            .map(|account| account.keys().current().clone())
+            .collect();
+        self.key_log
+            .publish(&keys, Self::now_ms())
+            .map_err(|e| format!("журнал ключей не дополнен: {e}"))
     }
 
     fn restore_account(&self, record: PersistedUserAccountProto) -> Result<(), String> {
@@ -60,10 +68,11 @@ impl GatewayState {
         let directory = self.gateway.directory_service();
         let token = account.active_token();
         let now_ms = Self::now_ms();
-        if directory
+        let keys = account.keys();
+        let is_published = directory
             .get_by_user_id(&token, account.user_id, now_ms)
-            .is_ok()
-        {
+            .is_ok_and(|entry| entry.public_key_bundle.as_ref() == Some(keys.current()));
+        if is_published {
             return Ok(());
         }
         directory
@@ -71,7 +80,7 @@ impl GatewayState {
                 &token,
                 &account.username,
                 &account.display_name,
-                account.keys.clone(),
+                keys.current().clone(),
                 now_ms,
             )
             .map(|_| ())

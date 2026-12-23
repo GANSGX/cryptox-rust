@@ -1,10 +1,9 @@
 //! Аккаунт в памяти сервера. Закрытых ключей здесь нет, они есть только у владельца.
 
-use super::GatewayState;
-use cryptox_proto::{
-    DeviceId, PersistedUserAccountProto, PublicKeyBundle, SignedSessionToken, UserId,
-};
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
+use super::{GatewayState, account_keys::saved_chain};
+use cryptox_e2ee::KeyChain;
+use cryptox_proto::{DeviceId, PersistedUserAccountProto, SignedSessionToken, UserId};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 /// Внутренний токен сервисов продлевается, когда до его истечения остается меньше часа.
 const SERVICE_TOKEN_REFRESH_MARGIN_MS: u64 = 60 * 60 * 1000;
@@ -13,7 +12,8 @@ pub struct Account {
     pub username: String,
     pub display_name: String,
     pub user_id: UserId,
-    pub keys: PublicKeyBundle,
+    /// Открытые ключи всех версий. Читать через `keys()`.
+    keys: RwLock<Arc<KeyChain>>,
     /// Внутренний 24-часовой токен. Читать через `active_token()`.
     service_token: RwLock<SignedSessionToken>,
     /// То же, что лежит на диске. Меняется через `GatewayState::update_account`.
@@ -29,10 +29,19 @@ impl Account {
             username: record.username.clone(),
             display_name: record.display_name.clone(),
             user_id: UserId::from_slice(&record.user_id).map_err(|e| e.to_string())?,
-            keys: record.public_key_bundle.clone().ok_or("запись неполная")?,
+            keys: RwLock::new(saved_chain(&record)?),
             service_token: RwLock::new(token),
             record: Mutex::new(record),
         })
+    }
+
+    #[must_use]
+    pub fn keys(&self) -> Arc<KeyChain> {
+        Arc::clone(&self.keys.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub(super) fn set_keys(&self, keys: Arc<KeyChain>) {
+        *self.keys.write().unwrap_or_else(PoisonError::into_inner) = keys;
     }
 
     pub(super) fn lock_record(&self) -> MutexGuard<'_, PersistedUserAccountProto> {

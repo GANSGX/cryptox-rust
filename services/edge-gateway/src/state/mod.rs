@@ -1,12 +1,14 @@
 //! Состояние шлюза: аккаунты, сессии, присутствие и доступ к хранилищу.
 
 mod account;
+mod account_keys;
 mod account_store;
 mod history_store;
 mod onboarding;
 mod server_secrets;
 
 pub use account::Account;
+pub use account_keys::AccountRecovery;
 pub use history_store::{MAX_HISTORY_PAGE, read_failed, save_failed};
 pub use onboarding::{NewAccount, NewPassword};
 
@@ -17,6 +19,7 @@ use crate::{
 use cryptox_proto::TenantId;
 use cryptox_storage::{EncryptedStorageEngine, SecretName};
 use dashmap::DashMap;
+use key_log_svc::{KeyLog, KeyLogKeys};
 use server_secrets::ServerSecretStore;
 use std::{
     path::PathBuf,
@@ -27,6 +30,8 @@ use std::{
 const L1_CACHE_ENTRIES: usize = 100_000;
 const OPAQUE_SECRET: SecretName = *b"opaque-setup-v1 ";
 const DEVICE_SECRET: SecretName = *b"device-cookie-v1";
+const LOG_SIGNING_SECRET: SecretName = *b"keylog-sign-v1  ";
+const LOG_VRF_SECRET: SecretName = *b"keylog-vrf-v1   ";
 
 /// Идентификатор организации этого сервера. Менять нельзя: по нему открываются записи на диске.
 const TENANT_ID: [u8; 16] = [
@@ -65,6 +70,8 @@ pub struct GatewayState {
     pub tenant_id: TenantId,
     pub gateway: Arc<EdgeGateway>,
     pub storage: Arc<EncryptedStorageEngine>,
+    /// Открытый журнал ключей: по нему приложения проверяют честность сервера.
+    pub key_log: KeyLog,
     pub accounts: DashMap<String, Arc<Account>>,
     pub email_to_username: DashMap<String, String>,
     /// Открытые WebSocket-соединения по пользователям.
@@ -118,10 +125,17 @@ impl GatewayState {
             .map_err(|e| e.to_string())?;
         // С новым ключом все устройства стали бы незнакомыми
         let device_marks = DeviceMarks::new(secrets.key(DEVICE_SECRET)?);
+        let log_keys = KeyLogKeys {
+            signing: secrets.key(LOG_SIGNING_SECRET)?,
+            vrf: secrets.key(LOG_VRF_SECRET)?,
+        };
+        let key_log = KeyLog::open(Arc::clone(&storage), tenant_id, log_keys, Self::now_ms())
+            .map_err(|e| format!("журнал ключей не открыт: {e}"))?;
         let state = Arc::new(Self {
             tenant_id,
             gateway,
             storage,
+            key_log,
             accounts: DashMap::new(),
             email_to_username: DashMap::new(),
             active_ws_connections: DashMap::new(),

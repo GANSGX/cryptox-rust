@@ -1,6 +1,8 @@
 //! Правка и удаление сообщений.
 
-use super::{OpResult, chat::Chat, media::wipe_media, ok_response, send::authored_envelope};
+use super::{
+    OpResult, chat::Chat, keys_outdated, media::wipe_media, ok_response, send::authored_envelope,
+};
 use crate::{
     hex::to_hex,
     state::{GatewayState, save_failed},
@@ -10,7 +12,9 @@ use cryptox_proto::{ClientWireRequestProto, MessageId};
 /// Заменяет сообщение следующей правкой. Автор, номер и вложения остаются прежними.
 pub fn edit(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let chat = Chat::open(state, req)?;
-    let edited = authored_envelope(state, &chat, req)?;
+    let Some(edited) = authored_envelope(state, &chat, req)? else {
+        return Ok(keys_outdated());
+    };
     let is_replaced = state
         .storage
         .replace_message(edited)

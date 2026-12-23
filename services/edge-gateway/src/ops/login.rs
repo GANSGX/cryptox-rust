@@ -4,11 +4,11 @@
 //! сервер выдает не сессию, а разрешение задать новый пароль.
 
 use super::{OpResult, PublicOutcome, account_response, ok_response};
-use crate::state::{GatewayState, NewPassword, ResetTicket};
+use crate::state::{AccountRecovery, GatewayState, NewPassword, ResetTicket};
 use auth_vault_svc::{AuthVaultError, LoginAttempt};
 use cryptox_proto::{
     AuthRequestProto, AuthResponseProto, ClientWireRequestProto, ClientWireResponseProto,
-    CredentialKind,
+    CredentialKind, PreviousMastersProto,
 };
 use rand_core::{OsRng, RngCore};
 
@@ -114,6 +114,9 @@ pub fn finish(state: &GatewayState, req: &ClientWireRequestProto) -> Result<Publ
             auth: Some(AuthResponseProto {
                 login_id,
                 vault,
+                previous_masters: Some(PreviousMastersProto {
+                    vaults: account.read(|record| record.previous_masters.clone()),
+                }),
                 ..AuthResponseProto::default()
             }),
             ..account_response(&account)
@@ -154,27 +157,41 @@ pub fn start_reset(state: &GatewayState, req: &ClientWireRequestProto) -> OpResu
         .filter(|ticket| GatewayState::now_ms() < ticket.expires_at_ms)
         .map(|ticket| ticket.username.clone())
         .ok_or_else(expired_ticket)?;
-    let kind = CredentialKind::Password;
-    let opaque_message = state
-        .gateway
-        .auth_service()
-        .start_enrollment(&username, kind, &auth.opaque_message)
-        .map_err(|e| login_error(kind, e))?;
+    let enroll = |kind, message: &[u8]| {
+        state
+            .gateway
+            .auth_service()
+            .start_enrollment(&username, kind, message)
+            .map_err(|e| login_error(kind, e))
+    };
     Ok(ClientWireResponseProto {
         auth: Some(AuthResponseProto {
-            opaque_message,
+            opaque_message: enroll(CredentialKind::Password, &auth.opaque_message)?,
+            opaque_recovery_message: enroll(
+                CredentialKind::RecoveryKey,
+                &auth.opaque_recovery_message,
+            )?,
             ..AuthResponseProto::default()
         }),
         ..ok_response()
     })
 }
 
+/// Задает новый пароль и сразу меняет ключи аккаунта: сброс нужен, когда пароль потерян или
+/// украден, а с украденным паролем уходят и ключи. Ключ восстановления остается прежним.
 pub fn finish_reset(
     state: &GatewayState,
     req: ClientWireRequestProto,
 ) -> Result<PublicOutcome, String> {
     let auth = req.auth.ok_or("Некорректный запрос входа")?;
-    let vault = auth.password_vault.clone().ok_or("Нет нового сейфа")?;
+    let (Some(keys), Some(password_vault), Some(recovery_vault), Some(previous_master)) = (
+        auth.public_keys.clone(),
+        auth.password_vault.clone(),
+        auth.recovery_vault.clone(),
+        auth.previous_master.clone(),
+    ) else {
+        return Err("Некорректный запрос смены пароля".to_string());
+    };
     // Разрешение одноразовое
     let (_, ticket) = state
         .reset_tickets
@@ -182,11 +199,19 @@ pub fn finish_reset(
         .filter(|(_, ticket)| GatewayState::now_ms() < ticket.expires_at_ms)
         .ok_or_else(expired_ticket)?;
     let account = state.account(&ticket.username).ok_or_else(expired_ticket)?;
-    let password = NewPassword {
-        record: auth.opaque_message,
-        vault,
+    let recovery = AccountRecovery {
+        keys,
+        previous_master,
+        password: NewPassword {
+            record: auth.opaque_message,
+            vault: password_vault,
+        },
+        recovery: NewPassword {
+            record: auth.opaque_recovery_message,
+            vault: recovery_vault,
+        },
     };
-    state.set_password(&account, password)?;
+    state.replace_keys(&account, recovery)?;
     // Тот, кто знал старый пароль, теряет доступ на всех устройствах
     state.sessions.revoke_user(&account.username);
     Ok(PublicOutcome {

@@ -59,7 +59,7 @@ fn chat_card(
         unread_count: u32::try_from(unread).unwrap_or(u32::MAX),
         last_message: last.map(|env| view.item(env)),
         last_message_key,
-        public_keys: include_keys.then(|| chat.peer.keys.clone()),
+        public_keys: include_keys.then(|| chat.peer.keys().to_proto()),
         ..peer_card(state, &chat.peer)
     })
 }

@@ -1,0 +1,94 @@
+//! Ключи аккаунтов: запись в открытый журнал и замена после взлома.
+
+use super::{Account, GatewayState, NewPassword, onboarding::check_vault};
+use auth_vault_svc::AuthVaultService;
+use cryptox_e2ee::KeyChain;
+use cryptox_proto::{EncryptedVaultBlob, PublicKeyBundle};
+use std::sync::Arc;
+
+/// Все, что устройство подготовило при сбросе пароля.
+pub struct AccountRecovery {
+    pub keys: PublicKeyBundle,
+    /// Прежний главный секрет, запертый новым.
+    pub previous_master: EncryptedVaultBlob,
+    pub password: NewPassword,
+    pub recovery: NewPassword,
+}
+
+impl GatewayState {
+    /// Записывает действующие ключи в журнал. Уже записанные пропускаются.
+    pub fn log_keys(&self, account: &Account) -> Result<(), String> {
+        let keys = account.keys().current().clone();
+        self.key_log.publish(&[keys], Self::now_ms()).map_err(|e| {
+            tracing::error!(error = %e, "ключи не записаны в журнал");
+            "Не удалось записать ключи, попробуйте позже".to_string()
+        })
+    }
+
+    /// Меняет ключи аккаунта, пароль и сейфы одной записью. Прежние ключи знает тот, кто
+    /// взломал аккаунт: новых сообщений они больше не откроют.
+    pub fn replace_keys(&self, account: &Account, new: AccountRecovery) -> Result<(), String> {
+        let bad = || "Некорректные данные аккаунта".to_string();
+        // Журнал обязан знать прежние ключи раньше новых, иначе в нем пропадет версия
+        self.log_keys(account)?;
+        for credential in [&new.password, &new.recovery] {
+            check_vault(&credential.vault, &new.keys)?;
+            AuthVaultService::validate_record(&credential.record).map_err(|_| bad())?;
+        }
+        check_vault(&new.previous_master, &new.keys)?;
+
+        {
+            let mut record = account.lock_record();
+            let chain = account.keys().extended(new.keys).map_err(|_| bad())?;
+            let mut updated = record.clone();
+            updated
+                .previous_keys
+                .extend(updated.public_key_bundle.take());
+            updated.public_key_bundle = Some(chain.current().clone());
+            updated.previous_masters.push(new.previous_master);
+            updated.password_record.clone_from(&new.password.record);
+            updated.password_vault = Some(new.password.vault);
+            updated.recovery_record.clone_from(&new.recovery.record);
+            updated.recovery_vault = Some(new.recovery.vault);
+            // Сначала диск: если запись не удалась, действует все прежнее
+            self.storage.put_user_account(&updated).map_err(|e| {
+                tracing::error!(error = %e, "новые ключи не сохранены");
+                "Не удалось сохранить изменения, попробуйте еще раз".to_string()
+            })?;
+            *record = updated;
+            account.set_keys(Arc::new(chain));
+        }
+        // Ошибка здесь не страшна: журнал дополнится, когда ключи впервые спросят
+        let _ = self.log_keys(account);
+        if let Err(e) = self.publish_to_directory(account) {
+            tracing::warn!(error = %e, "новые ключи не попали в поиск");
+        }
+        self.gateway
+            .auth_service()
+            .replace_credentials(
+                self.tenant_id,
+                &account.username,
+                &new.password.record,
+                &new.recovery.record,
+            )
+            .map_err(|e| {
+                tracing::error!(error = %e, "новый пароль сохранен, но пока не действует");
+                "Вход временно недоступен, попробуйте позже".to_string()
+            })
+    }
+}
+
+/// Собирает цепочку ключей из записи на диске.
+pub fn saved_chain(
+    record: &cryptox_proto::PersistedUserAccountProto,
+) -> Result<Arc<KeyChain>, String> {
+    let versions = record
+        .previous_keys
+        .iter()
+        .chain(&record.public_key_bundle)
+        .cloned()
+        .collect();
+    KeyChain::verify(&cryptox_proto::PublicKeyChainProto { versions })
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}

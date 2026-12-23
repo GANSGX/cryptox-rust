@@ -1,6 +1,6 @@
 //! Ключи чатов. Сервер проверяет, кому они выданы, но открыть их не может.
 
-use super::{OpResult, chat::Chat, ok_response};
+use super::{OpResult, chat::Chat, keys_outdated, ok_response};
 use crate::state::{GatewayState, read_failed, save_failed};
 use cryptox_e2ee::verify_chat_key_record;
 use cryptox_proto::{ChatKeyProto, ClientWireRequestProto, ClientWireResponseProto};
@@ -14,7 +14,7 @@ fn chat_response(chat: &Chat, chat_keys: Vec<ChatKeyProto>) -> ClientWireRespons
     ClientWireResponseProto {
         username: chat.peer.username.clone(),
         display_name: chat.peer.display_name.clone(),
-        public_keys: Some(chat.peer.keys.clone()),
+        public_keys: Some(chat.peer.keys().to_proto()),
         chat_keys,
         ..ok_response()
     }
@@ -45,9 +45,17 @@ pub fn publish(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let chat = Chat::open(state, req)?;
     let record = req.chat_key.as_ref().ok_or_else(bad)?;
     let now_ms = GatewayState::now_ms();
+    if !chat.is_current_key(record) {
+        return Ok(keys_outdated());
+    }
     if record.creator_user_id != chat.caller.user_id.as_bytes()
         || record.created_at_ms.abs_diff(now_ms) > MAX_CLOCK_SKEW_MS
-        || verify_chat_key_record(&chat.caller.keys, &chat.peer.keys, record).is_err()
+        || verify_chat_key_record(
+            chat.caller.keys().current(),
+            chat.peer.keys().current(),
+            record,
+        )
+        .is_err()
     {
         return Err(bad());
     }
@@ -60,7 +68,8 @@ pub fn publish(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
         )
         .map_err(|e| read_failed(&e))?;
     let is_too_soon = previous.is_some_and(|last| {
-        last.creator_user_id == record.creator_user_id
+        chat.is_current_key(&last)
+            && last.creator_user_id == record.creator_user_id
             && now_ms.saturating_sub(last.created_at_ms) < MIN_ROTATION_INTERVAL_MS
     });
     if is_too_soon {

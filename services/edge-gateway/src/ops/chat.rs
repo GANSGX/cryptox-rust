@@ -5,7 +5,9 @@ use crate::{
     hex::to_hex,
     state::{Account, GatewayState},
 };
-use cryptox_proto::{ChannelId, ClientWireRequestProto, EncryptedEnvelope, StoredMessageProto};
+use cryptox_proto::{
+    ChannelId, ChatKeyProto, ClientWireRequestProto, EncryptedEnvelope, StoredMessageProto,
+};
 use std::{collections::HashSet, sync::Arc};
 
 pub struct Chat {
@@ -36,6 +38,17 @@ impl Chat {
             caller,
             peer,
             channel_id,
+        })
+    }
+
+    /// Выдан ли ключ чата на действующие ключи обоих участников.
+    pub fn is_current_key(&self, record: &ChatKeyProto) -> bool {
+        [&self.caller, &self.peer].into_iter().all(|account| {
+            let fingerprint = account.keys().current().fingerprint();
+            record
+                .members
+                .iter()
+                .any(|member| member.fingerprint == fingerprint)
         })
     }
 
