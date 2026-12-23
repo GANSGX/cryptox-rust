@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
+import { SESSION_EXPIRED_EVENT } from "./lib/protoWire";
+import { endSession, fetchSessionUsername } from "./lib/session";
 import { AuthScreen } from "./modules/auth/AuthScreen";
 import { MessengerWorkspace } from "./modules/messaging/MessengerWorkspace";
 
@@ -9,17 +11,41 @@ export const App: React.FC = () => {
     return saved === "light" ? "light" : "dark";
   });
 
-  const [activeUser, setActiveUser] = useState<string | null>(() => {
-    if (window.location.pathname.startsWith("/auth")) {
-      return null;
+  const [activeUser, setActiveUser] = useState<string | null>(null);
+  const [isCheckingSession, setIsCheckingSession] = useState<boolean>(
+    () => !window.location.pathname.startsWith("/auth"),
+  );
+
+  const showAuthScreen = useCallback(() => {
+    if (window.location.pathname !== "/auth") {
+      window.history.replaceState({}, "", "/auth");
     }
-    const params = new URLSearchParams(window.location.search);
-    const fromQuery = params.get("user");
-    if (fromQuery && /^[a-zA-Z0-9_.-]{1,32}$/.test(fromQuery.trim())) {
-      return fromQuery.trim().toLowerCase();
-    }
-    return null;
-  });
+    setActiveUser(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isCheckingSession) return;
+    let cancelled = false;
+    void fetchSessionUsername().then((username) => {
+      if (cancelled) return;
+      if (username) {
+        window.history.replaceState({}, "", "/");
+        setActiveUser(username);
+      } else {
+        showAuthScreen();
+      }
+      setIsCheckingSession(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCheckingSession, showAuthScreen]);
+
+  useEffect(() => {
+    window.addEventListener(SESSION_EXPIRED_EVENT, showAuthScreen);
+    return () =>
+      window.removeEventListener(SESSION_EXPIRED_EVENT, showAuthScreen);
+  }, [showAuthScreen]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -112,24 +138,37 @@ export const App: React.FC = () => {
 
   const finishAuth = (username: string) => {
     const clean = username.trim().replace(/^@/, "").toLowerCase();
-    window.history.pushState({}, "", "/?user=" + encodeURIComponent(clean));
+    window.history.pushState({}, "", "/");
     setActiveUser(clean);
   };
 
-  const handleLogout = () => {
-    window.history.pushState({}, "", "/auth");
-    setActiveUser(null);
-  };
+  const handleLogout = useCallback(async () => {
+    try {
+      await endSession();
+      showAuthScreen();
+    } catch {
+      window.alert("Не удалось выйти: сервер недоступен. Попробуйте ещё раз.");
+    }
+  }, [showAuthScreen]);
+
+  if (isCheckingSession) {
+    return (
+      <div
+        role="status"
+        aria-label="Проверка сессии"
+        className={
+          theme === "dark" ? "min-h-screen bg-[#09090b]" : "min-h-screen bg-[#f3f3f6]"
+        }
+      />
+    );
+  }
 
   if (activeUser) {
     return (
       <MessengerWorkspace
+        key={activeUser}
         activeUsername={activeUser}
         theme={theme}
-        wallpaper="unified"
-        onChangeWallpaper={() => {}}
-        onToggleTheme={handleLiquidThemeToggle}
-        onSwitchAccount={finishAuth}
         onLogout={handleLogout}
       />
     );

@@ -15,6 +15,7 @@ import {
   isSameCalendarDay,
   stripVoiceEmojiPrefix,
 } from "./chatFormatters";
+import { isPendingId } from "./messageList";
 
 export interface ChatMessageFeedProps {
   isDark: boolean;
@@ -47,6 +48,15 @@ export interface ChatMessageFeedProps {
   onToggleVoicePlay: (msg: ClientDecryptedMessageItem) => void;
   onSeekVoiceRatio: (msg: ClientDecryptedMessageItem, ratio: number) => void;
   onOpenLightbox: (state: LightboxState) => void;
+}
+
+/**
+ * Анимируется только новое сообщение: на длинной истории анимация всех строк тормозит.
+ * Свое появляется еще до ответа сервера, поэтому подтвержденная копия уже не анимируется.
+ */
+function isFresh(msg: ClientDecryptedMessageItem, isMine: boolean): boolean {
+  if (isMine) return isPendingId(msg.message_id_short);
+  return Date.now() - msg.timestamp_ms < 5_000;
 }
 
 function getBubbleSurfaceClasses(isMine: boolean, isDark: boolean): string {
@@ -96,6 +106,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
       ref={messagesContainerRef}
       onScroll={onScroll}
       style={{
+        overflowAnchor: "none",
         maskImage:
           "linear-gradient(to bottom, rgba(0,0,0,0.12) 0px, rgba(0,0,0,0.48) 12px, black 24px, black calc(100% - 24px), rgba(0,0,0,0.48) calc(100% - 12px), rgba(0,0,0,0.12) 100%)",
         WebkitMaskImage:
@@ -116,15 +127,13 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
           const isFirstInGroup = showDateSeparator || !isGroupedWithAdjacent(prevMsg, m);
           const isLastInGroup = !isGroupedWithAdjacent(m, nextMsg);
           const bubbleShape = getBubbleShapeClasses(isMine, isFirstInGroup, isLastInGroup);
-          const isHighlighted =
-            highlightedMessageId === `${m.message_id_short}-${m.ratchet_step}` ||
-            highlightedMessageId === m.message_id_short;
+          const isHighlighted = highlightedMessageId === m.message_id_short;
           const isPhotoBubble = Boolean(
             m.attachment_media_id && m.attachment_kind === "photo",
           );
 
           return (
-            <React.Fragment key={`${m.message_id_short}-${m.ratchet_step}`}>
+            <React.Fragment key={m.message_id_short}>
               {showDateSeparator && (
                 <div className="my-3.5 flex items-center justify-center select-none">
                   <span
@@ -141,9 +150,8 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
               )}
 
               <motion.div
-                id={`msg-bubble-${m.message_id_short}-${m.ratchet_step}`}
                 data-msg-short={m.message_id_short}
-                initial={{ opacity: 0, y: 6, scale: 0.985 }}
+                initial={isFresh(m, isMine) ? { opacity: 0, y: 6, scale: 0.985 } : false}
                 animate={
                   isHighlighted
                     ? { opacity: 1, y: 0, scale: [1, 1.022, 1] }

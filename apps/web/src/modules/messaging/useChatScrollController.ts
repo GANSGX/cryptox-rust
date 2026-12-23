@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 
 export interface UseChatScrollControllerParams {
@@ -6,13 +6,20 @@ export interface UseChatScrollControllerParams {
   selectedPeer: string;
   messages: ClientDecryptedMessageItem[];
   hasComposeBanner: boolean;
+  hasOlder: boolean;
+  onLoadOlder: () => void;
 }
+
+/** Старые сообщения начинают грузиться заранее, до упора в верхний край. */
+const LOAD_OLDER_THRESHOLD_PX = 600;
 
 export function useChatScrollController({
   activeUsername,
   selectedPeer,
   messages,
   hasComposeBanner,
+  hasOlder,
+  onLoadOlder,
 }: UseChatScrollControllerParams) {
   const [highlightedMessageId, setHighlightedMessageId] = useState<string>("");
   const [showScrollToBottom, setShowScrollToBottom] = useState<boolean>(false);
@@ -20,10 +27,10 @@ export function useChatScrollController({
 
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const suppressAutoScrollRef = useRef<boolean>(false);
   const isNearBottomRef = useRef<boolean>(true);
   const prevMessagesLenRef = useRef<number>(0);
   const prevLastMsgKeyRef = useRef<string>("");
+  const feedEdgeRef = useRef({ firstId: "", lastId: "", height: 0 });
   const highlightTimerRef = useRef<number | undefined>(undefined);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
@@ -62,22 +69,12 @@ export function useChatScrollController({
   );
 
   const findMessageBubbleElement = useCallback(
-    (shortId: string, ratchetStep?: number): HTMLElement | null => {
+    (shortId: string): HTMLElement | null => {
       if (!shortId) return null;
-      if (typeof ratchetStep === "number" && ratchetStep > 0) {
-        const exact = document.getElementById(
-          `msg-bubble-${shortId}-${ratchetStep}`,
-        );
-        if (exact) return exact;
-      }
       const container = messagesContainerRef.current;
       if (!container) return null;
-      const escaped =
-        typeof CSS !== "undefined" && typeof CSS.escape === "function"
-          ? CSS.escape(shortId)
-          : shortId.replaceAll('"', "");
       return container.querySelector<HTMLElement>(
-        `[data-msg-short="${escaped}"]`,
+        `[data-msg-short="${CSS.escape(shortId)}"]`,
       );
     },
     [],
@@ -95,14 +92,14 @@ export function useChatScrollController({
     }, 1850);
   }, []);
 
-  const scrollToQuotedMessage = useCallback(
-    (targetShortId: string) => {
-      if (!targetShortId) return;
-      const el = findMessageBubbleElement(targetShortId);
-      if (el) {
-        scrollContainerToElement(el, "smooth");
-        pulseMessageHighlight(targetShortId);
-      }
+  /** Прокручивает к сообщению. `false`: в ленте его пока нет. */
+  const revealMessage = useCallback(
+    (id: string): boolean => {
+      const el = findMessageBubbleElement(id);
+      if (!el) return false;
+      scrollContainerToElement(el, "smooth");
+      pulseMessageHighlight(id);
+      return true;
     },
     [findMessageBubbleElement, scrollContainerToElement, pulseMessageHighlight],
   );
@@ -117,11 +114,26 @@ export function useChatScrollController({
     if (nearBottom) {
       setUnseenBelowCount(0);
     }
-  }, []);
+    if (hasOlder && el.scrollTop < LOAD_OLDER_THRESHOLD_PX) onLoadOlder();
+  }, [hasOlder, onLoadOlder]);
+
+  // Сообщения, добавленные сверху, не должны сдвигать то, что человек сейчас читает
+  useLayoutEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const firstId = messages[0]?.message_id_short ?? "";
+    const lastId = messages.at(-1)?.message_id_short ?? "";
+    const before = feedEdgeRef.current;
+    if (before.firstId && firstId !== before.firstId && lastId === before.lastId) {
+      el.scrollTop += el.scrollHeight - before.height;
+    }
+    feedEdgeRef.current = { firstId, lastId, height: el.scrollHeight };
+    // Короткая страница не заполнила экран, прокрутить ее нельзя
+    if (hasOlder && el.scrollHeight <= el.clientHeight) onLoadOlder();
+  }, [messages, hasOlder, onLoadOlder]);
 
   const resetPeerScrollState = useCallback(() => {
     isNearBottomRef.current = true;
-    suppressAutoScrollRef.current = false;
     prevMessagesLenRef.current = 0;
     prevLastMsgKeyRef.current = "";
     setShowScrollToBottom(false);
@@ -139,7 +151,7 @@ export function useChatScrollController({
     const currLen = messages.length;
     const lastMsg = currLen > 0 ? messages[currLen - 1] : undefined;
     const currLastKey = lastMsg
-      ? `${lastMsg.message_id_short}-${lastMsg.ratchet_step}`
+      ? lastMsg.message_id_short
       : "";
     const prevLastKey = prevLastMsgKeyRef.current;
 
@@ -147,10 +159,6 @@ export function useChatScrollController({
     prevLastMsgKeyRef.current = currLastKey;
 
     if (currLen === 0) return;
-    if (suppressAutoScrollRef.current) {
-      suppressAutoScrollRef.current = false;
-      return;
-    }
 
     const isNewTailMessage = currLen > prevLen && currLastKey !== prevLastKey;
     const sentByMeNow =
@@ -170,15 +178,11 @@ export function useChatScrollController({
   return {
     messagesContainerRef,
     messagesEndRef,
-    suppressAutoScrollRef,
     highlightedMessageId,
     showScrollToBottom,
     unseenBelowCount,
     scrollToBottom,
-    scrollContainerToElement,
-    findMessageBubbleElement,
-    pulseMessageHighlight,
-    scrollToQuotedMessage,
+    revealMessage,
     handleMessagesScroll,
     resetPeerScrollState,
   };

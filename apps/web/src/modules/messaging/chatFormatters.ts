@@ -258,22 +258,3 @@ export function getSearchRowHoverClasses(
   }
   return "hover:bg-zinc-100/90";
 }
-
-export function mergeMessagesChronologically(
-  existing: ClientDecryptedMessageItem[],
-  incoming: ClientDecryptedMessageItem[]
-): ClientDecryptedMessageItem[] {
-  const byKey = new Map<string, ClientDecryptedMessageItem>();
-  for (const m of existing) {
-    byKey.set(`${m.message_id_short}-${m.ratchet_step}`, m);
-  }
-  for (const m of incoming) {
-    byKey.set(`${m.message_id_short}-${m.ratchet_step}`, m);
-  }
-  return Array.from(byKey.values()).sort((a, b) => {
-    if (a.timestamp_ms !== b.timestamp_ms) {
-      return a.timestamp_ms - b.timestamp_ms;
-    }
-    return a.ratchet_step - b.ratchet_step;
-  });
-}

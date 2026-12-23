@@ -4,26 +4,17 @@ import {
   ClientWireOp,
   type ClientDecryptedMessageItem,
 } from "../../lib/protoWire";
-import {
-  formatMessageSummaryLabel,
-  type MessageContextMenuState,
-  type PeerChatSummary,
-} from "./chatFormatters";
+import { type MessageContextMenuState } from "./chatFormatters";
+import { createPendingMessage, isPendingId, replyFields } from "./messageList";
+import type { ChatSync } from "./useRealtimeChatSync";
 
 export interface UseChatMessageActionsParams {
   activeUsername: string;
   selectedPeer: string;
   playingVoiceMediaId: string;
   onCloseVoicePlayer: () => void;
-  setActiveChatPeers: React.Dispatch<React.SetStateAction<string[]>>;
-  setMessages: React.Dispatch<
-    React.SetStateAction<ClientDecryptedMessageItem[]>
-  >;
-  setChatSummaries: React.Dispatch<
-    React.SetStateAction<Record<string, PeerChatSummary>>
-  >;
-  loadChatHistory: (peer: string, resetScroll?: boolean) => Promise<void>;
-  sendWsTypingSignal: (peer: string, inputLen: number) => void;
+  sync: ChatSync;
+  onError: (message: string) => void;
 }
 
 export function useChatMessageActions({
@@ -31,11 +22,8 @@ export function useChatMessageActions({
   selectedPeer,
   playingVoiceMediaId,
   onCloseVoicePlayer,
-  setActiveChatPeers,
-  setMessages,
-  setChatSummaries,
-  loadChatHistory,
-  sendWsTypingSignal,
+  sync,
+  onError,
 }: UseChatMessageActionsParams) {
   const [messageInput, setMessageInput] = useState<string>("");
   const [contextMenu, setContextMenu] =
@@ -49,7 +37,15 @@ export function useChatMessageActions({
     useState<ClientDecryptedMessageItem | null>(null);
   const [copiedToastVisible, setCopiedToastVisible] = useState<boolean>(false);
 
+  const selectedPeerRef = useRef(selectedPeer);
+  selectedPeerRef.current = selectedPeer;
+  const draftsRef = useRef<Record<string, string>>({});
   const messageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const cancelEditing = () => {
+    setEditingMessage(null);
+    setMessageInput(draftsRef.current[selectedPeer] ?? "");
+  };
 
   const handleMessageContextMenu = (
     e: React.MouseEvent,
@@ -99,6 +95,7 @@ export function useChatMessageActions({
   const handleStartEdit = (msg: ClientDecryptedMessageItem) => {
     setContextMenu(null);
     if (msg.sender_username !== activeUsername || msg.voice_media_id) return;
+    if (isPendingId(msg.message_id_short)) return;
     setReplyingToMessage(null);
     setEditingMessage(msg);
     setMessageInput(msg.decrypted_text);
@@ -116,137 +113,99 @@ export function useChatMessageActions({
       setReplyingToMessage(null);
     }
     if (editingMessage?.message_id_short === msg.message_id_short) {
-      setEditingMessage(null);
-      setMessageInput("");
+      cancelEditing();
     }
     if (msg.voice_media_id && msg.voice_media_id === playingVoiceMediaId) {
       onCloseVoicePlayer();
     }
 
-    setMessages((prev) => {
-      const filtered = prev.filter(
-        (item) => item.message_id_short !== msg.message_id_short,
-      );
-      const last = filtered[filtered.length - 1];
-      setChatSummaries((prevSum) => ({
-        ...prevSum,
-        [peer]: {
-          lastText: last ? formatMessageSummaryLabel(last) : "",
-          timestampMs: last ? last.timestamp_ms : 0,
-          isMine: last ? last.sender_username === activeUsername : false,
-          isReadByPeer: last ? last.is_read_by_peer : false,
-        },
-      }));
-      return filtered;
+    sync.history.removeMessage(peer, msg.message_id_short);
+    if (isPendingId(msg.message_id_short)) return;
+    const resp = await callClientWireProtobuf({
+      op: ClientWireOp.DeleteChatMessage,
+      caller_username: activeUsername,
+      peer_username: peer,
+      target_message_id_short: msg.message_id_short,
+      delete_for_everyone: forEveryone,
     });
-
-    if (!msg.message_id_short.startsWith("opt-")) {
-      const resp = await callClientWireProtobuf({
-        op: ClientWireOp.DeleteChatMessage,
-        caller_username: activeUsername,
-        peer_username: peer,
-        target_message_id_short: msg.message_id_short,
-        delete_for_everyone: forEveryone,
-      });
-      if (resp.ok) {
-        void loadChatHistory(peer, false);
-      }
+    if (!resp.ok) {
+      onError(resp.error_message);
+      // Сообщение осталось на сервере: возвращаем его в ленту
+      void sync.history.loadLatest(peer, true);
     }
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = messageInput.trim();
-    const peer = selectedPeer;
-    if (!text || !peer) return;
-
-    if (editingMessage) {
-      const targetMsg = editingMessage;
-      setEditingMessage(null);
-      setMessageInput("");
-      setMessages((prev) =>
-        prev.map((item) =>
-          item.message_id_short === targetMsg.message_id_short
-            ? { ...item, decrypted_text: text, is_edited: true }
-            : item,
-        ),
-      );
-      if (!targetMsg.message_id_short.startsWith("opt-")) {
-        const editResp = await callClientWireProtobuf({
-          op: ClientWireOp.EditChatMessage,
-          caller_username: activeUsername,
-          peer_username: peer,
-          target_message_id_short: targetMsg.message_id_short,
-          plaintext_message: text,
-        });
-        if (editResp.ok) {
-          void loadChatHistory(peer, false);
-        }
-      }
-      return;
+  /** Возвращает текст в поле ввода, если пользователь не успел начать новый. */
+  const restoreInput = (peer: string, text: string) => {
+    draftsRef.current[peer] = draftsRef.current[peer] || text;
+    if (selectedPeerRef.current === peer) {
+      setMessageInput((current) => current || text);
     }
+  };
 
-    const nowMs = Date.now();
-    const currentReply = replyingToMessage;
+  const submitEdit = async (peer: string, target: ClientDecryptedMessageItem, text: string) => {
+    cancelEditing();
+    if (text === target.decrypted_text) return;
+    sync.history.replaceText(peer, target.message_id_short, text);
+    const resp = await callClientWireProtobuf({
+      op: ClientWireOp.EditChatMessage,
+      caller_username: activeUsername,
+      peer_username: peer,
+      target_message_id_short: target.message_id_short,
+      plaintext_message: text,
+    });
+    if (resp.ok) return;
+    onError(resp.error_message);
+    if (selectedPeerRef.current === peer) {
+      setEditingMessage(target);
+      setMessageInput(text);
+    }
+    void sync.history.loadLatest(peer, true);
+  };
+
+  const submitNew = async (peer: string, text: string) => {
+    const reply = replyingToMessage;
+    const pending = createPendingMessage(activeUsername, reply, { decrypted_text: text });
     setMessageInput("");
+    delete draftsRef.current[peer];
     setReplyingToMessage(null);
-    setActiveChatPeers((prev) =>
-      prev.includes(peer) ? prev : [peer, ...prev],
-    );
-
-    const replyIdShort = currentReply?.message_id_short ?? "";
-    const replySender = currentReply?.sender_username ?? "";
-    const replyText = currentReply
-      ? formatMessageSummaryLabel(currentReply)
-      : "";
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        sender_username: activeUsername,
-        ratchet_step: prev.length + 1,
-        message_id_short: `opt-${nowMs}`,
-        timestamp_ms: nowMs,
-        is_read_by_peer: false,
-        decrypted_text: text,
-        wire_bytes_len: text.length,
-        nonce_hex: "",
-        ciphertext_hex: "",
-        signature_hex_short: "",
-        reply_to_message_id_short: replyIdShort,
-        reply_to_sender: replySender,
-        reply_to_text: replyText,
-        is_edited: false,
-      },
-    ]);
-    setChatSummaries((prev) => ({
-      ...prev,
-      [peer]: {
-        lastText: text,
-        timestampMs: nowMs,
-        isMine: true,
-        isReadByPeer: false,
-      },
-    }));
-
+    sync.sending.beginSending(peer, pending);
     const resp = await callClientWireProtobuf({
       op: ClientWireOp.SendChatMessage,
       caller_username: activeUsername,
       peer_username: peer,
       plaintext_message: text,
-      reply_to_message_id_short: replyIdShort,
-      reply_to_sender: replySender,
-      reply_to_text: replyText,
+      ...replyFields(reply),
     });
     if (resp.ok) {
-      void loadChatHistory(peer, false);
+      sync.sending.finishSending(peer, pending.message_id_short);
+      return;
     }
+    sync.sending.failSending(peer, pending.message_id_short, resp.error_message);
+    restoreInput(peer, text);
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = messageInput.trim();
+    if (!text || !selectedPeer) return;
+    if (editingMessage) await submitEdit(selectedPeer, editingMessage, text);
+    else await submitNew(selectedPeer, text);
+  };
+
+  /** При смене чата в поле ввода остается черновик именно этого собеседника. */
+  const resetCompose = () => {
+    setContextMenu(null);
+    setReplyingToMessage(null);
+    setEditingMessage(null);
+    setMessageInput(draftsRef.current[selectedPeer] ?? "");
   };
 
   const handleInputTyping = (val: string) => {
     setMessageInput(val);
+    if (!editingMessage) draftsRef.current[selectedPeer] = val;
     if (selectedPeer) {
-      sendWsTypingSignal(selectedPeer, val.length);
+      sync.sendTypingSignal(selectedPeer);
     }
   };
 
@@ -272,5 +231,7 @@ export function useChatMessageActions({
     handleConfirmDeleteMessage,
     handleSendMessage,
     handleInputTyping,
+    cancelEditing,
+    resetCompose,
   };
 }

@@ -1,9 +1,9 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { Check, CheckCheck, Search, X } from "lucide-react";
+import { Check, CheckCheck, LogOut, Search, X } from "lucide-react";
 import { type ClientDirectoryPeer } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
-import emptyChatsMascotUrl from "../../assets/empty-chats-mascot.jpg";
+import emptyChatsMascotUrl from "../../assets/empty-chats-mascot.webp";
 import {
   avatarGradientFor,
   formatShortTime,
@@ -13,16 +13,17 @@ import {
 
 export interface ChatSidebarIslandProps {
   isDark: boolean;
+  activeUsername: string;
   searchQuery: string;
   selectedPeer: string;
   visibleChats: ClientDirectoryPeer[];
   isInitialChatsLoaded: boolean;
   chatSummaries: Record<string, PeerChatSummary>;
-  unreadByPeer: Record<string, number>;
   peerTyping: Record<string, number>;
   peerRecordingVoice: Record<string, number>;
   onChangeSearchQuery: (q: string) => void;
   onSelectChat: (peerUsername: string) => void;
+  onLogout: () => void;
 }
 
 function getChatRowToneClasses(isSelected: boolean, isDark: boolean): string {
@@ -44,16 +45,17 @@ function getOnlineDotBorderClass(isSelected: boolean, isDark: boolean): string {
 
 export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
   isDark,
+  activeUsername,
   searchQuery,
   selectedPeer,
   visibleChats,
   isInitialChatsLoaded,
   chatSummaries,
-  unreadByPeer,
   peerTyping,
   peerRecordingVoice,
   onChangeSearchQuery,
   onSelectChat,
+  onLogout,
 }) => {
   const isSearching = searchQuery.trim().length > 0;
 
@@ -66,8 +68,8 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
           : "border-zinc-200/90 bg-white/95"
       )}
     >
-      <div className="shrink-0 px-3 pt-3 pb-2.5">
-        <div className="relative">
+      <div className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2.5">
+        <div className="relative flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-4 h-[18px] w-[18px] -translate-y-1/2 text-zinc-400" />
           <input
             type="text"
@@ -86,12 +88,27 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
             <button
               type="button"
               onClick={() => onChangeSearchQuery("")}
+              aria-label="Очистить поиск"
               className="absolute top-1/2 right-3.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          title={`Выйти из @${activeUsername}`}
+          aria-label="Выйти из аккаунта"
+          className={cn(
+            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer",
+            isDark
+              ? "border-zinc-800/90 bg-[#202028] text-zinc-400 hover:text-zinc-100"
+              : "border-zinc-200/80 bg-zinc-100 text-zinc-500 hover:text-zinc-900"
+          )}
+        >
+          <LogOut className="h-[18px] w-[18px]" />
+        </button>
       </div>
 
       <div
@@ -140,7 +157,7 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
           <div className="space-y-0.5 pt-0.5">
             {visibleChats.map((peer) => {
               const isSelected = peer.username === selectedPeer;
-              const unread = unreadByPeer[peer.username] ?? 0;
+              const unread = isSelected ? 0 : peer.unread_count;
               const isTyping = Boolean(peerTyping[peer.username]);
               const isRecVoice = Boolean(peerRecordingVoice[peer.username]);
               const summary = chatSummaries[peer.username];
@@ -250,7 +267,7 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
                               : "bg-sky-500 text-white"
                           )}
                         >
-                          {unread}
+                          {unread > 99 ? "99+" : unread}
                         </span>
                       )}
                     </div>

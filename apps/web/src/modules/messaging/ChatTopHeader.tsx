@@ -1,19 +1,12 @@
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  Calendar,
-  ChevronDown,
-  ChevronUp,
-  MoreVertical,
-  Phone,
-  Search,
-  X,
-} from "lucide-react";
+import { Search } from "lucide-react";
 import {
   type ClientDecryptedMessageItem,
   type ClientDirectoryPeer,
 } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
+import { ChatSearchBar } from "../search/ChatSearchBar";
 import { ChatSearchDropdown } from "../search/ChatSearchDropdown";
 import { TopVoiceMediaPlayerBar } from "../voice/TopVoiceMediaPlayerBar";
 import {
@@ -68,17 +61,21 @@ export interface ChatTopHeaderProps {
   onCloseVoicePlayer: () => void;
 }
 
-function getCalendarBtnClasses(
-  isActive: boolean,
-  isDark: boolean
-): string {
-  if (isActive) {
-    return "bg-sky-500/20 text-sky-400";
+function renderPeerStatus(
+  peer: ClientDirectoryPeer,
+  isTyping: boolean,
+  isRecordingVoice: boolean,
+): React.ReactNode {
+  if (isRecordingVoice) {
+    return <span className="font-medium text-sky-400">записывает голосовое...</span>;
   }
-  if (isDark) {
-    return "text-zinc-300 hover:bg-white/[0.06] hover:text-white";
+  if (isTyping) {
+    return <span className="font-medium text-sky-400">печатает...</span>;
   }
-  return "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900";
+  if (peer.is_online) {
+    return <span className="font-medium text-emerald-400">в сети</span>;
+  }
+  return "был(а) недавно";
 }
 
 export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
@@ -214,164 +211,22 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
         <div className="relative flex min-w-0 flex-1 items-center">
           <AnimatePresence mode="popLayout" initial={false}>
             {chatSearchOpen ? (
-              <motion.div
+              <ChatSearchBar
                 key="header-search-mode"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-                className="flex min-w-0 flex-1 items-center gap-2.5"
-              >
-                <motion.div
-                  style={{ originX: 1 }}
-                  initial={{ opacity: 0, scaleX: 0.42, filter: "blur(5px)" }}
-                  animate={{ opacity: 1, scaleX: 1, filter: "blur(0px)" }}
-                  exit={{ opacity: 0, scaleX: 0.52, filter: "blur(4px)" }}
-                  transition={{
-                    type: "spring",
-                    stiffness: 420,
-                    damping: 30,
-                    mass: 0.62,
-                  }}
-                  className={cn(
-                    "flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border px-3.5 transition-colors",
-                    isDark
-                      ? "border-zinc-800/80 bg-[#23232d] focus-within:border-zinc-700"
-                      : "border-zinc-200 bg-zinc-100 focus-within:border-zinc-300 focus-within:bg-white"
-                  )}
-                >
-                  <Search className="h-[18px] w-[18px] shrink-0 text-zinc-400" />
-
-                  <AnimatePresence initial={false}>
-                    {appliedDateRange && (
-                      <motion.span
-                        key="applied-date-chip"
-                        initial={{ opacity: 0, scale: 0.72, x: -6 }}
-                        animate={{ opacity: 1, scale: 1, x: 0 }}
-                        exit={{ opacity: 0, scale: 0.72, x: -6 }}
-                        transition={{
-                          type: "spring",
-                          stiffness: 460,
-                          damping: 28,
-                        }}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[12px] font-medium text-sky-400"
-                      >
-                        {appliedDateRange.label}
-                        <button
-                          type="button"
-                          onClick={onClearAppliedDateRange}
-                          className="hover:text-sky-200 cursor-pointer"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-
-                  <input
-                    ref={chatSearchInputRef}
-                    type="text"
-                    value={chatSearchQuery}
-                    onFocus={onFocusSearchInput}
-                    onChange={(e) => onChangeSearchQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && chatSearchResults.length > 0) {
-                        e.preventDefault();
-                        onStepSearchMatch(e.shiftKey ? "newer" : "older");
-                      }
-                    }}
-                    placeholder="Поиск"
-                    aria-label="Поиск по сообщениям"
-                    className={cn(
-                      "h-full min-w-0 flex-1 bg-transparent text-[14.5px] outline-none",
-                      isDark
-                        ? "text-zinc-100 placeholder:text-zinc-500"
-                        : "text-zinc-900 placeholder:text-zinc-400"
-                    )}
-                  />
-
-                  <AnimatePresence initial={false}>
-                    {(chatSearchQuery || appliedDateRange) && (
-                      <motion.div
-                        key="search-match-nav"
-                        initial={{ opacity: 0, scale: 0.82, x: 6 }}
-                        animate={{ opacity: 1, scale: 1, x: 0 }}
-                        exit={{ opacity: 0, scale: 0.82, x: 6 }}
-                        transition={{
-                          type: "spring",
-                          stiffness: 440,
-                          damping: 28,
-                        }}
-                        className="flex shrink-0 items-center gap-0.5"
-                      >
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.86 }}
-                          onClick={() => onStepSearchMatch("older")}
-                          disabled={chatSearchResults.length === 0}
-                          aria-label="Предыдущее совпадение"
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-35 cursor-pointer"
-                        >
-                          <ChevronUp className="h-4 w-4" />
-                        </motion.button>
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.86 }}
-                          onClick={() => onStepSearchMatch("newer")}
-                          disabled={chatSearchResults.length === 0}
-                          aria-label="Следующее совпадение"
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-35 cursor-pointer"
-                        >
-                          <ChevronDown className="h-4 w-4" />
-                        </motion.button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.08 }}
-                    whileTap={{ scale: 0.88 }}
-                    onClick={() => {
-                      if (chatSearchQuery || appliedDateRange) {
-                        onClearSearchInputs();
-                      } else {
-                        onCloseChatSearch();
-                      }
-                    }}
-                    aria-label="Очистить или закрыть поиск"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </motion.button>
-                </motion.div>
-
-                <motion.button
-                  type="button"
-                  initial={{ opacity: 0, scale: 0.5, rotate: -16 }}
-                  animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                  exit={{ opacity: 0, scale: 0.5, rotate: 14 }}
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.9 }}
-                  transition={{
-                    type: "spring",
-                    stiffness: 450,
-                    damping: 26,
-                    mass: 0.55,
-                  }}
-                  onClick={onToggleCalendar}
-                  aria-label="Поиск по дате или периоду"
-                  className={cn(
-                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer",
-                    getCalendarBtnClasses(
-                      calendarOpen || Boolean(appliedDateRange),
-                      isDark
-                    )
-                  )}
-                >
-                  <Calendar className="h-5 w-5" />
-                </motion.button>
-              </motion.div>
+                isDark={isDark}
+                chatSearchQuery={chatSearchQuery}
+                appliedDateRange={appliedDateRange}
+                hasResults={chatSearchResults.length > 0}
+                calendarOpen={calendarOpen}
+                chatSearchInputRef={chatSearchInputRef}
+                onCloseChatSearch={onCloseChatSearch}
+                onChangeSearchQuery={onChangeSearchQuery}
+                onFocusSearchInput={onFocusSearchInput}
+                onClearAppliedDateRange={onClearAppliedDateRange}
+                onClearSearchInputs={onClearSearchInputs}
+                onStepSearchMatch={onStepSearchMatch}
+                onToggleCalendar={onToggleCalendar}
+              />
             ) : (
               <motion.div
                 key="header-normal-mode"
@@ -391,43 +246,11 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
                     {activePeerObj.display_name}
                   </span>
                   <span className="truncate text-[13px] text-zinc-400">
-                    {isPeerRecordingVoice && (
-                      <span className="font-medium text-sky-400">
-                        записывает голосовое...
-                      </span>
-                    )}
-                    {!isPeerRecordingVoice && isPeerTyping && (
-                      <span className="font-medium text-sky-400">
-                        печатает...
-                      </span>
-                    )}
-                    {!isPeerRecordingVoice &&
-                      !isPeerTyping &&
-                      activePeerObj.is_online && (
-                        <span className="font-medium text-emerald-400">
-                          в сети
-                        </span>
-                      )}
-                    {!isPeerRecordingVoice &&
-                      !isPeerTyping &&
-                      !activePeerObj.is_online &&
-                      "был(а) недавно"}
+                    {renderPeerStatus(activePeerObj, isPeerTyping, isPeerRecordingVoice)}
                   </span>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1 pr-1">
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.08 }}
-                    whileTap={{ scale: 0.9 }}
-                    aria-label="Позвонить"
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
-                      headerIconTone
-                    )}
-                  >
-                    <Phone className="h-5 w-5" />
-                  </motion.button>
                   <motion.button
                     type="button"
                     whileHover={{ scale: 1.08 }}
@@ -440,18 +263,6 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
                     )}
                   >
                     <Search className="h-5 w-5" />
-                  </motion.button>
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.08 }}
-                    whileTap={{ scale: 0.9 }}
-                    aria-label="Меню чата"
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
-                      headerIconTone
-                    )}
-                  >
-                    <MoreVertical className="h-5 w-5" />
                   </motion.button>
                 </div>
               </motion.div>
