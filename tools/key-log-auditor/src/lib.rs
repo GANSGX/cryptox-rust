@@ -46,7 +46,9 @@ fn load(path: &Path) -> Result<SavedLog, AuditError> {
 }
 
 /// Файл заменяется целиком: обрыв питания не оставит его наполовину записанным.
-fn save(path: &Path, saved: &SavedLog) -> io::Result<()> {
+fn save(path: &Path, head: Option<KeyLogHeadProto>, log: &AuditedLog) -> io::Result<()> {
+    let entries = log.entries().cloned().collect();
+    let saved = SavedLog { head, entries };
     let draft = path.with_extension("new");
     fs::write(&draft, saved.encode_to_vec())?;
     fs::File::options().write(true).open(&draft)?.sync_all()?;
@@ -73,9 +75,20 @@ pub fn follow(
     let saved = load(path)?;
     let mut known = saved.head;
     let mut log = AuditedLog::resume(saved.entries);
+    let saved_size = log.size();
     loop {
         // Последнее проверенное состояние запрашивается вместе со следующими
-        let audit = fetch(log.size().saturating_sub(1))?;
+        let audit = match fetch(log.size().saturating_sub(1)) {
+            Ok(audit) => audit,
+            Err(e) => {
+                // Длинный журнал после обрыва связи не проверяется с начала. Корень сверится,
+                // когда журнал будет пройден до конца
+                if log.size() > saved_size {
+                    save(path, known, &log)?;
+                }
+                return Err(e);
+            }
+        };
         let head = audit.head.clone().ok_or(KeyLogError::Malformed)?;
         if let Some(known) = &known {
             check_signer(known, &head)?;
@@ -110,14 +123,7 @@ pub fn follow(
         // Пока журнал пройден не весь, сверять корень рано
         if log.size() == head.size {
             log.matches(&head)?;
-            let entries = log.entries().cloned().collect();
-            save(
-                path,
-                &SavedLog {
-                    head: Some(head),
-                    entries,
-                },
-            )?;
+            save(path, Some(head), &log)?;
             return Ok(log.size());
         }
         known = Some(head);

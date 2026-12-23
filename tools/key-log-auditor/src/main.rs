@@ -8,6 +8,10 @@ use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 const USAGE: &str = "key-log-auditor <https://адрес-сервера> <файл> [--accept-generation N]";
 const TIMEOUT: Duration = Duration::from_secs(30);
+const TOO_MANY_REQUESTS: u16 = 429;
+/// Сервер ограничивает число запросов в минуту.
+const BUSY_PAUSE: Duration = Duration::from_secs(20);
+const MAX_WAITS: u32 = 6;
 const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024;
 
 struct Args {
@@ -33,11 +37,21 @@ fn parse(args: &[String]) -> Option<Args> {
     })
 }
 
+fn unavailable(e: ureq::Error) -> AuditError {
+    AuditError::Unavailable(e.to_string())
+}
+
 fn fetch(agent: &ureq::Agent, server: &str, epoch: u64) -> Result<KeyLogAuditProto, AuditError> {
-    let unavailable = |e: ureq::Error| AuditError::Unavailable(e.to_string());
-    let raw = agent
-        .get(format!("{server}/key-log/audit/{epoch}"))
-        .call()
+    let url = format!("{server}/key-log/audit/{epoch}");
+    let mut reply = agent.get(&url).call();
+    for _ in 0..MAX_WAITS {
+        if !matches!(reply, Err(ureq::Error::StatusCode(TOO_MANY_REQUESTS))) {
+            break;
+        }
+        std::thread::sleep(BUSY_PAUSE);
+        reply = agent.get(&url).call();
+    }
+    let raw = reply
         .map_err(unavailable)?
         .body_mut()
         .with_config()

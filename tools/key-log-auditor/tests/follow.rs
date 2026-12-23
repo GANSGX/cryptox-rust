@@ -51,7 +51,25 @@ fn every_entry_is_followed_and_a_rewritten_log_is_exposed() {
     assert_eq!(run(&log, &state, None).unwrap(), 21);
     assert_eq!(run(&log, &state, None).unwrap(), 21, "ничего нового");
     add(&log, 30);
-    assert_eq!(run(&log, &state, None).unwrap(), log.size());
+    // Связь оборвалась посередине: проверенное не теряется
+    let mut replies = 0;
+    let broken = follow(&state, None, |epoch| {
+        replies += 1;
+        if replies > 2 {
+            return Err(AuditError::Unavailable("обрыв".to_string()));
+        }
+        log.audit(epoch, 8)
+            .map_err(|e| AuditError::Unavailable(e.to_string()))
+    });
+    assert!(matches!(broken, Err(AuditError::Unavailable(_))));
+    let mut first_asked = None;
+    let size = follow(&state, None, |epoch| {
+        first_asked.get_or_insert(epoch);
+        log.audit(epoch, 8)
+            .map_err(|e| AuditError::Unavailable(e.to_string()))
+    });
+    assert_eq!(size.unwrap(), log.size());
+    assert_eq!(first_asked, Some(20 + 2 * 8));
 
     let forged = open(&dir.path().join("forged.redb"), None);
     add(&forged, 60);
