@@ -1,7 +1,5 @@
 //! Клиентский бинарный протокол Protobuf (`ClientWireOp`, конверты с медиа-вложениями и сессионные DTO).
 
-use crate::PublicKeyBundle;
-use crate::EncryptedVaultBlob;
 use prost::Message;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -239,6 +237,11 @@ pub struct ClientDirectoryPeerProto {
     pub is_online: bool,
     #[prost(uint64, tag = "10")]
     pub last_seen_ms: u64,
+    /// Последнее сообщение чата. Заполняется в списке чатов.
+    #[prost(message, optional, tag = "11")]
+    pub last_message: Option<ClientDecryptedMessageItemProto>,
+    #[prost(uint32, tag = "12")]
+    pub unread_count: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -365,31 +368,4 @@ pub struct ClientWireWsEventProto {
     pub wire_bytes_len: u32,
     #[prost(uint64, tag = "5")]
     pub timestamp_ms: u64,
-}
-
-/// Запись зарегистрированного аккаунта для постоянного зашифрованного хранения в `cryptox-storage` (`redb`).
-#[derive(Clone, PartialEq, Eq, Message)]
-pub struct PersistedUserAccountProto {
-    #[prost(bytes = "vec", tag = "1")]
-    pub tenant_id: Vec<u8>,
-    #[prost(bytes = "vec", tag = "2")]
-    pub user_id: Vec<u8>,
-    #[prost(string, tag = "3")]
-    pub username: String,
-    #[prost(string, tag = "4")]
-    pub display_name: String,
-    #[prost(string, tag = "5")]
-    pub email: String,
-    #[prost(bytes = "vec", tag = "6")]
-    pub auth_verifying_key: Vec<u8>,
-    #[prost(message, optional, tag = "7")]
-    pub public_key_bundle: Option<PublicKeyBundle>,
-    #[prost(message, optional, tag = "8")]
-    pub password_vault_blob: Option<EncryptedVaultBlob>,
-    #[prost(string, tag = "9")]
-    pub recovery_key: String,
-    #[prost(message, optional, tag = "10")]
-    pub recovery_vault_blob: Option<EncryptedVaultBlob>,
-    #[prost(string, repeated, tag = "11")]
-    pub deleted_for_me_message_ids: Vec<String>,
 }
