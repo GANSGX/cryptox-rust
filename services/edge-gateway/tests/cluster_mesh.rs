@@ -53,7 +53,7 @@ async fn messages_travel_between_nodes_and_intruders_are_blocked() {
         .fetch_history_over_tcp(&boris.token.to_wire_bytes(), channel, None, 20, NOW)
         .await
         .unwrap();
-    let read = open_message(&boris.keys, anna.keys.public(), &key, &page.envelopes[0]);
+    let read = open_message(&key, &page.envelopes[0]);
     assert_eq!(read.unwrap(), "через сеть".as_bytes());
 
     // Узел с чужим ключом

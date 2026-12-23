@@ -2,22 +2,19 @@
 
 use super::{HttpReply, TestServer, request};
 use cryptox_e2ee::{
-    AccountKeys, ChatKey, NewMessage, create_chat_key, new_media_key, open_chat_key, open_message,
+    AccountKeys, ChatKeyRing, KeyChain, NewMessage, create_chat_key, new_media_key, open_message,
     password::{Enrollment, Login, UnlockedLogin, new_recovery_key},
     seal_media_chunk, seal_message,
 };
 use cryptox_proto::{
     AuthRequestProto, AuthResponseProto, ClientWireOp, ClientWireRequestProto,
-    ClientWireResponseProto, CredentialKind, EncryptedEnvelope, PublicKeyBundle, TenantId,
+    ClientWireResponseProto, CredentialKind, EncryptedEnvelope, PublicKeyChainProto, TenantId,
 };
 use edge_gateway::{hex::to_hex, state::GatewayState};
 use prost::Message;
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 pub const PASSWORD: &str = "StrongPass#907";
@@ -36,8 +33,8 @@ pub fn clock() -> u64 {
 
 pub struct Chat {
     pub me: Arc<AccountKeys>,
-    pub peer: PublicKeyBundle,
-    pub keys: BTreeMap<u32, ChatKey>,
+    pub peer: KeyChain,
+    pub keys: ChatKeyRing,
 }
 
 impl Chat {
@@ -52,13 +49,13 @@ impl Chat {
             payload: text.as_bytes(),
             media_ids,
         };
-        let key = self.keys.last_key_value().unwrap().1;
+        let key = self.keys.get(self.keys.latest_epoch()).unwrap();
         seal_message(&self.me, key, message, replaces, now_ms).unwrap()
     }
 
     pub fn open(&self, envelope: &EncryptedEnvelope) -> String {
-        let key = &self.keys[&envelope.key_epoch];
-        String::from_utf8(open_message(&self.me, &self.peer, key, envelope).unwrap()).unwrap()
+        let key = self.keys.get(envelope.key_epoch).unwrap();
+        String::from_utf8(open_message(key, envelope).unwrap()).unwrap()
     }
 }
 
@@ -126,7 +123,7 @@ impl TestServer {
         let reply = step(reply)?;
 
         let tenant = TenantId::from_slice(&reply.tenant_id).unwrap();
-        let keys = AccountKeys::generate(tenant, user, clock());
+        let keys = AccountKeys::generate(tenant, user, clock()).unwrap();
         let password = password.finish(&keys, &reply.opaque_message).unwrap();
         let recovery = recovery
             .finish(&keys, &reply.opaque_recovery_message)
@@ -202,7 +199,7 @@ impl TestServer {
             .await
     }
 
-    /// Вход по ключу восстановления и новый пароль.
+    /// Вход по ключу восстановления, новый пароль и новые ключи аккаунта.
     pub async fn recover(&self, user: &str, key: &str, password: &str) -> Result<(), String> {
         let kind = CredentialKind::RecoveryKey;
         let (unlocked, finish) = self.prove(user, kind, key).await?;
@@ -212,24 +209,10 @@ impl TestServer {
         if !done.ok {
             return Err(done.error_message);
         }
-        let keys = open_vault(&unlocked, &done);
-        let ticket = done.auth.unwrap().login_id;
-
-        let (enrollment, message) = Enrollment::start(CredentialKind::Password, password).unwrap();
-        let started = AuthRequestProto {
-            login_id: ticket.clone(),
-            opaque_message: message,
-            ..AuthRequestProto::default()
-        };
-        let op = ClientWireOp::StartPasswordReset;
-        let reply = step(self.proto(with_auth(op, user, started)).await)?;
-        let password = enrollment.finish(&keys, &reply.opaque_message).unwrap();
-        let finished = AuthRequestProto {
-            login_id: ticket,
-            opaque_message: password.record,
-            password_vault: Some(password.vault),
-            ..AuthRequestProto::default()
-        };
+        let keys = open_vault(&unlocked, &done).rotate().unwrap();
+        let finished = self
+            .prepare_reset(user, &keys, key, password, done.auth.unwrap().login_id)
+            .await?;
         let op = ClientWireOp::FinishPasswordReset;
         let done = self.proto(with_auth(op, user, finished)).await;
         if !done.ok {
@@ -239,28 +222,64 @@ impl TestServer {
         Ok(())
     }
 
+    /// Все для последнего шага смены пароля.
+    pub async fn prepare_reset(
+        &self,
+        user: &str,
+        keys: &AccountKeys,
+        recovery_key: &str,
+        password: &str,
+        ticket: Vec<u8>,
+    ) -> Result<AuthRequestProto, String> {
+        let (password, first) = Enrollment::start(CredentialKind::Password, password).unwrap();
+        let (recovery, second) =
+            Enrollment::start(CredentialKind::RecoveryKey, recovery_key).unwrap();
+        let started = AuthRequestProto {
+            login_id: ticket.clone(),
+            opaque_message: first,
+            opaque_recovery_message: second,
+            ..AuthRequestProto::default()
+        };
+        let op = ClientWireOp::StartPasswordReset;
+        let reply = step(self.proto(with_auth(op, user, started)).await)?;
+        let password = password.finish(keys, &reply.opaque_message).unwrap();
+        let recovery = recovery
+            .finish(keys, &reply.opaque_recovery_message)
+            .unwrap();
+        Ok(AuthRequestProto {
+            login_id: ticket,
+            opaque_message: password.record,
+            opaque_recovery_message: recovery.record,
+            public_keys: Some(keys.public().clone()),
+            password_vault: Some(password.vault),
+            recovery_vault: Some(recovery.vault),
+            previous_master: keys.previous_masters().last().cloned(),
+            ..AuthRequestProto::default()
+        })
+    }
+
     /// Загружает и открывает ключи чата.
     pub async fn chat(&self, user: &str, peer: &str) -> Chat {
         let op = ClientWireOp::FetchChatKeys;
         let resp = self.proto(to_peer(op, user, peer)).await;
         assert!(resp.ok, "{}", resp.error_message);
         let me = self.keys_of(user);
-        let peer = resp.public_keys.unwrap();
-        let keys = resp
-            .chat_keys
-            .iter()
-            .map(|record| (record.epoch, open_chat_key(&me, &peer, record).unwrap()))
-            .collect();
+        let peer = KeyChain::verify(&resp.public_keys.unwrap()).unwrap();
+        let mut keys = ChatKeyRing::default();
+        for record in &resp.chat_keys {
+            keys.add(&me, &peer, record).unwrap();
+        }
         Chat { me, peer, keys }
     }
 
-    /// Чат, в котором уже есть ключ.
+    /// Чат, в котором есть действующий ключ.
     pub async fn ready_chat(&self, user: &str, peer: &str) -> Chat {
         let chat = self.chat(user, peer).await;
-        if !chat.keys.is_empty() {
+        if chat.keys.active(&chat.me, &chat.peer).is_some() {
             return chat;
         }
-        let (record, _) = create_chat_key(&chat.me, &chat.peer, 1, clock()).unwrap();
+        let epoch = chat.keys.latest_epoch() + 1;
+        let (record, _) = create_chat_key(&chat.me, chat.peer.current(), epoch, clock()).unwrap();
         let resp = self
             .proto(ClientWireRequestProto {
                 chat_key: Some(record),
@@ -363,10 +382,16 @@ impl TestServer {
     }
 }
 
-fn open_vault(unlocked: &UnlockedLogin, done: &ClientWireResponseProto) -> AccountKeys {
-    let public = done.public_keys.as_ref().unwrap();
-    let vault = done.auth.as_ref().unwrap().vault.as_ref().unwrap();
+pub fn open_vault(unlocked: &UnlockedLogin, done: &ClientWireResponseProto) -> AccountKeys {
+    let auth = done.auth.as_ref().unwrap();
     // Те же байты прошли бы через сеть и в браузере
-    let public = PublicKeyBundle::decode(public.encode_to_vec().as_slice()).unwrap();
-    unlocked.open_vault(&public, vault).unwrap()
+    let public = done.public_keys.as_ref().unwrap().encode_to_vec();
+    let public = PublicKeyChainProto::decode(public.as_slice()).unwrap();
+    unlocked
+        .open_vault(
+            &KeyChain::verify(&public).unwrap(),
+            &auth.previous_masters.as_ref().unwrap().vaults,
+            auth.vault.as_ref().unwrap(),
+        )
+        .unwrap()
 }

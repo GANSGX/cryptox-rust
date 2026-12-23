@@ -9,7 +9,7 @@ use common::{
     device::{PASSWORD, clock, to_peer},
     request, start, start_at,
 };
-use cryptox_e2ee::{open_chat_key, open_message};
+use cryptox_e2ee::{KeyChain, open_chat_key, open_message};
 use cryptox_proto::{ClientDirectoryPeerProto, ClientWireOp, ClientWireRequestProto};
 
 async fn chats(srv: &TestServer, user: &str, query: &str) -> Vec<ClientDirectoryPeerProto> {
@@ -85,10 +85,10 @@ async fn chat_list_shows_last_message_and_unread_count() {
     assert_eq!(boris[0].unread_count, 3);
     // Превью открывается без дополнительных запросов
     let me = srv.keys_of("boris");
-    let peer = boris[0].public_keys.as_ref().unwrap();
-    let key = open_chat_key(&me, peer, boris[0].last_message_key.as_ref().unwrap()).unwrap();
+    let peer = KeyChain::verify(boris[0].public_keys.as_ref().unwrap()).unwrap();
+    let key = open_chat_key(&me, &peer, boris[0].last_message_key.as_ref().unwrap()).unwrap();
     let last = boris[0].last_message.as_ref().unwrap();
-    let text = open_message(&me, peer, &key, last.envelope.as_ref().unwrap()).unwrap();
+    let text = open_message(&key, last.envelope.as_ref().unwrap()).unwrap();
     assert_eq!(text, "три".as_bytes());
     assert_eq!(chats(&srv, "anna", "").await[0].unread_count, 0);
     assert!(chats(&srv, "vera", "").await.is_empty());

@@ -5,6 +5,7 @@
 mod common;
 
 use common::services::{chat_key, new_gateway, onboard, seal};
+use cryptox_e2ee::ChatKey;
 use cryptox_proto::{ChannelId, MessageId, ProtoError, TenantId};
 use edge_gateway::GatewayError;
 use messaging_svc::MessagingError;
@@ -51,20 +52,21 @@ fn spam_of_one_user_does_not_affect_others() {
     let tenant = TenantId::new_v7();
     let anna = onboard(&gw, tenant, "anna", NOW);
     let boris = onboard(&gw, tenant, "boris", NOW);
-    let key = chat_key(&anna, &boris, NOW);
+    let from_anna = chat_key(&anna, &boris, NOW);
+    let from_boris = chat_key(&boris, &anna, NOW);
     gw.configure_rate_limit(5, 1_000);
-    let send = |from: &common::services::Member, text: &str| {
-        let envelope = seal(from, &key, text, NOW);
+    let send = |from: &common::services::Member, key: &ChatKey, text: &str| {
+        let envelope = seal(from, key, text, NOW);
         let token = from.token.to_wire_bytes();
         gw.handle_send_message_wire(&token, &envelope.to_wire_bytes(), NOW)
     };
     for n in 1..=8 {
-        let result = send(&anna, &format!("спам {n}"));
+        let result = send(&anna, &from_anna, &format!("спам {n}"));
         if n <= 5 {
             assert!(result.is_ok(), "запрос {n} в пределах квоты");
         } else {
             assert_eq!(result.err(), Some(GatewayError::RateLimitExceeded));
         }
     }
-    assert!(send(&boris, "мне это не мешает").is_ok());
+    assert!(send(&boris, &from_boris, "мне это не мешает").is_ok());
 }

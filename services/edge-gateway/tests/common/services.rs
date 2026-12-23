@@ -40,14 +40,14 @@ fn shared_record() -> Vec<u8> {
             let reply = AuthVaultService::new()
                 .start_enrollment("shared", kind, &request)
                 .unwrap();
-            let keys = AccountKeys::generate(TenantId::new_v7(), "shared", 1);
+            let keys = AccountKeys::generate(TenantId::new_v7(), "shared", 1).unwrap();
             enrollment.finish(&keys, &reply).unwrap().record
         })
         .clone()
 }
 
 pub fn onboard(gw: &EdgeGateway, tenant: TenantId, username: &str, now_ms: u64) -> Member {
-    let keys = AccountKeys::generate(tenant, username, now_ms);
+    let keys = AccountKeys::generate(tenant, username, now_ms).unwrap();
     gw.auth_service()
         .register_user(&RegisterUserRequest {
             public_key_bundle: Some(keys.public().clone()),

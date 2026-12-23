@@ -139,7 +139,11 @@ async fn chat_keys_are_accepted_only_from_members_and_in_order() {
             ..to_peer(ClientWireOp::PublishChatKey, user, peer)
         })
     };
-    let new_key = |epoch, now| create_chat_key(&chat.me, &chat.peer, epoch, now).unwrap().0;
+    let new_key = |epoch, now| {
+        create_chat_key(&chat.me, chat.peer.current(), epoch, now)
+            .unwrap()
+            .0
+    };
 
     assert!(
         !publish("anna", "boris", new_key(2, clock())).await.ok,
@@ -159,7 +163,7 @@ async fn chat_keys_are_accepted_only_from_members_and_in_order() {
 
     // Собеседник опоздал с тем же номером и получает действующий ключ
     let theirs = srv.chat("boris", "anna").await;
-    let late = create_chat_key(&theirs.me, &theirs.peer, 1, clock())
+    let late = create_chat_key(&theirs.me, theirs.peer.current(), 1, clock())
         .unwrap()
         .0;
     let resp = publish("boris", "anna", late).await;
@@ -167,11 +171,11 @@ async fn chat_keys_are_accepted_only_from_members_and_in_order() {
 
     // Менять ключ раз за разом один человек не может, собеседник может ответить своим
     assert!(!publish("anna", "boris", new_key(2, clock())).await.ok);
-    let second = create_chat_key(&theirs.me, &theirs.peer, 2, clock())
+    let second = create_chat_key(&theirs.me, theirs.peer.current(), 2, clock())
         .unwrap()
         .0;
     assert!(publish("boris", "anna", second).await.ok);
-    assert_eq!(srv.chat("anna", "boris").await.keys.len(), 2);
+    assert_eq!(srv.chat("anna", "boris").await.keys.latest_epoch(), 2);
 }
 
 #[tokio::test]

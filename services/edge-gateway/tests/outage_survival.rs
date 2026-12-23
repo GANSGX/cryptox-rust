@@ -82,7 +82,7 @@ fn realtime_and_history_survive_three_failed_services() {
         let ack = SendMessageAckProto::decode(ack.as_slice()).unwrap();
         assert!(!ack.was_deduplicated);
         let pushed = realtime.try_recv().unwrap();
-        let read = open_message(&boris.keys, anna.keys.public(), &key, &pushed).unwrap();
+        let read = open_message(&key, &pushed).unwrap();
         assert_eq!(read, text.as_bytes());
     }
     assert_eq!(gw.absorbed_sidecar_failures(), 10);
