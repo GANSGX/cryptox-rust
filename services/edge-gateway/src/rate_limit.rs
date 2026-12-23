@@ -70,6 +70,11 @@ impl ClientAddr {
         self.0
             .is_none_or(|addr| state.auth_limiter.allow(addr, GatewayState::now_ms()))
     }
+
+    pub fn may_read_log(self, state: &GatewayState) -> bool {
+        self.0
+            .is_none_or(|addr| state.log_limiter.allow(addr, GatewayState::now_ms()))
+    }
 }
 
 /// За доверенным прокси берется последний адрес `X-Forwarded-For`: его дописал сам прокси,

@@ -1,9 +1,9 @@
 //! Маршруты HTTP и запуск сервера.
 
 use crate::{
-    client_wire_auth::api_client_wire_protobuf, diagnostics, ops::purge_stale_uploads,
-    rpc_api::api_protobuf_rpc, session_auth::api_auth_logout, state::GatewayState, status_api,
-    web_pages, ws_gateway::ws_upgrade_handler,
+    client_wire_auth::api_client_wire_protobuf, diagnostics, key_log_api::api_key_log_audit,
+    ops::purge_stale_uploads, rpc_api::api_protobuf_rpc, session_auth::api_auth_logout,
+    state::GatewayState, status_api, web_pages, ws_gateway::ws_upgrade_handler,
 };
 use axum::{
     Router,
@@ -44,7 +44,8 @@ pub fn build_app_router(state: Arc<GatewayState>) -> Router {
         .route("/metrics", get(status_api::api_prometheus_metrics))
         .route("/rpc/v1/client-wire", post(api_client_wire_protobuf))
         .route("/api/status/overview", get(status_api::api_status_overview))
-        .route("/api/auth/logout", post(api_auth_logout));
+        .route("/api/auth/logout", post(api_auth_logout))
+        .route("/key-log/audit/{epoch}", get(api_key_log_audit));
 
     if state.diagnostics {
         router = router
@@ -79,8 +80,9 @@ async fn run_maintenance(state: Weak<GatewayState>) {
             return;
         };
         let done = crate::ops::run_blocking(&state, |state| {
-            state.purge_expired(GatewayState::now_ms());
-            purge_stale_uploads(state);
+            let now_ms = GatewayState::now_ms();
+            state.purge_expired(now_ms);
+            purge_stale_uploads(state, now_ms);
         });
         if done.await.is_err() {
             tracing::error!("фоновая уборка прервана");

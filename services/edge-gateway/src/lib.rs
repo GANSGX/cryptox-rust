@@ -18,6 +18,7 @@ mod diagnostics;
 mod event_hub;
 mod gateway;
 pub mod hex;
+mod key_log_api;
 mod metrics;
 mod ops;
 mod rate_limit;
