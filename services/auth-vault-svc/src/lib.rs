@@ -7,13 +7,17 @@
 //!    сервису: если он недоступен, открытые чаты продолжают работать.
 
 mod accounts;
+mod attempts;
 mod error;
 mod login;
 mod token_verifier;
 mod tokens;
 
+pub use attempts::{
+    ATTEMPT_WINDOW_MS, DeviceNonce, FIRST_LOCKOUT_MS, MAX_FAILED_LOGIN_ATTEMPTS, MAX_LOCKOUT_MS,
+};
 pub use error::AuthVaultError;
-pub use login::{FinishedLogin, LOGIN_ID_LEN, StartedLogin};
+pub use login::{FinishedLogin, LOGIN_ID_LEN, LoginAttempt, StartedLogin};
 pub use token_verifier::{AutonomousTokenVerifier, VerifiedSessionClaims};
 
 use cryptox_e2ee::password::OpaqueSuite;
@@ -33,10 +37,6 @@ pub const DEFAULT_SESSION_TOKEN_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 /// Предел незавершенных входов в памяти.
 pub const MAX_PENDING_LOGINS: usize = 32_768;
 pub const MAX_VERIFIED_TOKEN_CACHE_ENTRIES: usize = 131_072;
-/// Столько попыток без успеха разрешено за `ATTEMPT_WINDOW_MS`.
-pub const MAX_FAILED_LOGIN_ATTEMPTS: u32 = 5;
-pub const ATTEMPT_WINDOW_MS: u64 = 300_000;
-pub const ACCOUNT_LOCKOUT_DURATION_MS: u64 = 300_000;
 
 struct StoredCredentials {
     user_id: UserId,
@@ -50,9 +50,7 @@ pub struct AuthVaultService {
     accounts: DashMap<(TenantId, String), StoredCredentials>,
     user_ids: DashMap<(TenantId, UserId), String>,
     pending: DashMap<[u8; LOGIN_ID_LEN], login::PendingLogin>,
-    /// Пароль и ключ восстановления считаются отдельно: перебор пароля не мешает владельцу
-    /// восстановить доступ.
-    attempts: DashMap<(TenantId, Vec<u8>), login::Attempts>,
+    attempts: attempts::AttemptBook,
     verifier: AutonomousTokenVerifier,
     simulated_outage: AtomicBool,
 }
@@ -74,7 +72,7 @@ impl AuthVaultService {
             accounts: DashMap::new(),
             user_ids: DashMap::new(),
             pending: DashMap::new(),
-            attempts: DashMap::new(),
+            attempts: attempts::AttemptBook::default(),
             verifier,
             simulated_outage: AtomicBool::new(false),
         }

@@ -1,6 +1,6 @@
 //! Учетные записи: регистрация, загрузка с диска и смена пароля.
 
-use crate::{AuthVaultError, AuthVaultService, StoredCredentials};
+use crate::{AuthVaultError, AuthVaultService, StoredCredentials, attempts::AttemptKey};
 use cryptox_e2ee::{
     password::{OpaqueSuite, credential_id},
     verify_public_keys,
@@ -104,10 +104,11 @@ impl AuthVaultService {
             .get_mut(&key)
             .ok_or(AuthVaultError::UserNotFound)?
             .password_record = record;
-        for kind in [CredentialKind::Password, CredentialKind::RecoveryKey] {
-            self.attempts
-                .remove(&(tenant_id, credential_id(kind, username)));
-        }
+        self.attempts.forget(&AttemptKey {
+            tenant_id,
+            username: key.1,
+            device: None,
+        });
         Ok(())
     }
 }

@@ -5,7 +5,7 @@
 //! 2. Горячая автономная проверка 1 000 000 пакетов с активными токенами на шлюзе (`AutonomousTokenVerifier` BLAKE3 + DashMap).
 //! 3. Ответы на первый шаг входа `OPAQUE`: это вся работа сервера, `Argon2id` считает устройство.
 
-use auth_vault_svc::AuthVaultService;
+use auth_vault_svc::{AuthVaultService, LoginAttempt};
 use cryptox_e2ee::{
     AccountKeys,
     password::{Enrollment, Login},
@@ -134,7 +134,16 @@ fn main() {
     for i in 0..pool_size {
         let name = format!("emp_{i:06}");
         let started = svc
-            .start_login(tenant, &name, kind, &request, now_ms)
+            .start_login(
+                &LoginAttempt {
+                    tenant_id: tenant,
+                    username: &name,
+                    kind,
+                    message: &request,
+                    device: None,
+                },
+                now_ms,
+            )
             .expect("start login");
         std::hint::black_box(started);
     }

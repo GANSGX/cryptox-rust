@@ -1,11 +1,8 @@
 //! Вход в два шага.
-//!
-//! Попыткой считается каждое начало входа. Подбирающий пароль узнает результат у себя и второй
-//! шаг не отправляет, поэтому считать только неудачные завершения бесполезно.
 
 use crate::{
-    ACCOUNT_LOCKOUT_DURATION_MS, ATTEMPT_WINDOW_MS, AuthVaultError, AuthVaultService, LOGIN_TTL_MS,
-    MAX_FAILED_LOGIN_ATTEMPTS, MAX_PENDING_LOGINS,
+    AuthVaultError, AuthVaultService, DeviceNonce, LOGIN_TTL_MS, MAX_PENDING_LOGINS,
+    attempts::AttemptKey,
 };
 use cryptox_e2ee::password::{LOGIN_CONTEXT, OpaqueSuite, credential_id};
 use cryptox_proto::{CredentialKind, TenantId, UserId};
@@ -24,14 +21,20 @@ pub(crate) struct PendingLogin {
     tenant_id: TenantId,
     username: String,
     kind: CredentialKind,
+    /// Счетчик попыток, который обнулит успешный вход.
+    counted: Option<AttemptKey>,
     expires_at_ms: u64,
 }
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Attempts {
-    count: u32,
-    window_start_ms: u64,
-    locked_until_ms: u64,
+/// Первый шаг входа.
+pub struct LoginAttempt<'a> {
+    pub tenant_id: TenantId,
+    pub username: &'a str,
+    pub kind: CredentialKind,
+    /// Сообщение `OPAQUE` устройства.
+    pub message: &'a [u8],
+    /// Метка устройства, с которого в этот аккаунт уже входили.
+    pub device: Option<DeviceNonce>,
 }
 
 pub struct StartedLogin {
@@ -58,61 +61,47 @@ impl AuthVaultService {
     /// Удаляет устаревшие входы и счетчики попыток.
     pub fn prune_expired(&self, now_ms: u64) {
         self.pending.retain(|_, login| now_ms < login.expires_at_ms);
-        self.attempts.retain(|_, a| {
-            now_ms < a.locked_until_ms
-                || now_ms.saturating_sub(a.window_start_ms) < ATTEMPT_WINDOW_MS
-        });
+        self.attempts.prune(now_ms);
     }
 
-    fn count_attempt(&self, key: (TenantId, Vec<u8>), now_ms: u64) -> Result<(), AuthVaultError> {
-        let mut attempts = self.attempts.entry(key).or_default();
-        if now_ms < attempts.locked_until_ms {
-            return Err(AuthVaultError::AccountTemporarilyLocked {
-                locked_until_ms: attempts.locked_until_ms,
-            });
+    /// Попытки с ключом восстановления не считаются: он случайный, 80 бит перебором не найти.
+    /// Поэтому закрыть хозяину и этот путь нельзя.
+    fn count_attempt(
+        &self,
+        attempt: &LoginAttempt<'_>,
+        now_ms: u64,
+    ) -> Result<Option<AttemptKey>, AuthVaultError> {
+        if attempt.kind == CredentialKind::RecoveryKey {
+            return Ok(None);
         }
-        if now_ms.saturating_sub(attempts.window_start_ms) >= ATTEMPT_WINDOW_MS {
-            *attempts = Attempts {
-                window_start_ms: now_ms,
-                ..Attempts::default()
-            };
-        }
-        if attempts.count >= MAX_FAILED_LOGIN_ATTEMPTS {
-            let locked_until_ms = now_ms.saturating_add(ACCOUNT_LOCKOUT_DURATION_MS);
-            *attempts = Attempts {
-                locked_until_ms,
-                window_start_ms: now_ms,
-                count: 0,
-            };
-            return Err(AuthVaultError::AccountTemporarilyLocked { locked_until_ms });
-        }
-        attempts.count += 1;
-        Ok(())
+        let key = AttemptKey {
+            tenant_id: attempt.tenant_id,
+            username: attempt.username.to_string(),
+            device: attempt.device,
+        };
+        self.attempts.count(key, now_ms).map(Some)
     }
 
     pub fn start_login(
         &self,
-        tenant_id: TenantId,
-        username: &str,
-        kind: CredentialKind,
-        request: &[u8],
+        attempt: &LoginAttempt<'_>,
         now_ms: u64,
     ) -> Result<StartedLogin, AuthVaultError> {
         self.check_available()?;
-        let request = CredentialRequest::<OpaqueSuite>::deserialize(request)
+        let request = CredentialRequest::<OpaqueSuite>::deserialize(attempt.message)
             .map_err(|_| AuthVaultError::InvalidCredentials)?;
-        if self.pending.len() >= MAX_PENDING_LOGINS || self.attempts.len() >= MAX_PENDING_LOGINS {
+        if self.pending.len() >= MAX_PENDING_LOGINS {
             self.prune_expired(now_ms);
             if self.pending.len() >= MAX_PENDING_LOGINS {
                 return Err(AuthVaultError::TooManyPendingLogins);
             }
         }
-        let key = (tenant_id, username.to_string());
-        let credential = credential_id(kind, username);
-        self.count_attempt((tenant_id, credential.clone()), now_ms)?;
+        let counted = self.count_attempt(attempt, now_ms)?;
+        let key = (attempt.tenant_id, attempt.username.to_string());
+        let credential = credential_id(attempt.kind, attempt.username);
 
         let known = self.accounts.get(&key).and_then(|account| {
-            let record = match kind {
+            let record = match attempt.kind {
                 CredentialKind::Password => &account.password_record,
                 CredentialKind::RecoveryKey => &account.recovery_record,
             };
@@ -138,9 +127,10 @@ impl AuthVaultService {
             PendingLogin {
                 state: started.state,
                 user_id,
-                tenant_id,
+                tenant_id: key.0,
                 username: key.1,
-                kind,
+                kind: attempt.kind,
+                counted,
                 expires_at_ms: now_ms.saturating_add(LOGIN_TTL_MS),
             },
         );
@@ -176,8 +166,9 @@ impl AuthVaultService {
         if self.verifier.is_user_revoked(login.tenant_id, user_id) {
             return Err(AuthVaultError::SessionRevoked);
         }
-        self.attempts
-            .remove(&(login.tenant_id, credential_id(login.kind, &login.username)));
+        if let Some(key) = &login.counted {
+            self.attempts.forget(key);
+        }
         Ok(FinishedLogin {
             tenant_id: login.tenant_id,
             user_id,

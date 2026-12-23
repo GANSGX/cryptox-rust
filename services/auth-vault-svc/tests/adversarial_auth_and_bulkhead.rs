@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use auth_vault_svc::{
-    ACCOUNT_LOCKOUT_DURATION_MS, AuthVaultError, AuthVaultService, FinishedLogin, LOGIN_TTL_MS,
+    AuthVaultError, AuthVaultService, FIRST_LOCKOUT_MS, FinishedLogin, LOGIN_TTL_MS, LoginAttempt,
     MAX_FAILED_LOGIN_ATTEMPTS,
 };
 use cryptox_e2ee::{
@@ -61,7 +61,14 @@ fn begin(
     now_ms: u64,
 ) -> Result<Option<Proof>, AuthVaultError> {
     let (login, request) = Login::start(kind, secret).unwrap();
-    let started = svc.start_login(tenant, username, kind, &request, now_ms)?;
+    let attempt = LoginAttempt {
+        tenant_id: tenant,
+        username,
+        kind,
+        message: &request,
+        device: None,
+    };
+    let started = svc.start_login(&attempt, now_ms)?;
     Ok(login
         .finish(&started.message)
         .ok()
@@ -127,12 +134,17 @@ fn guessing_locks_only_the_attacked_credential() {
         begin(&svc, tenant, "anna", WITH_PASSWORD, NOW).err(),
         Some(AuthVaultError::AccountTemporarilyLocked { .. })
     ));
+    // Перебор закрывает пароль, но не ключ восстановления
     let recovery = (CredentialKind::RecoveryKey, RECOVERY);
+    for _ in 0..3 * MAX_FAILED_LOGIN_ATTEMPTS {
+        let guess = (CredentialKind::RecoveryKey, "CX-AAAA-BBBB-CCCC-DDDD");
+        assert!(begin(&svc, tenant, "anna", guess, NOW).unwrap().is_none());
+    }
     let proof = begin(&svc, tenant, "anna", recovery, NOW).unwrap().unwrap();
     assert!(finish(&svc, &proof, NOW).is_ok());
     assert!(begin(&svc, tenant, "boris", WITH_PASSWORD, NOW).is_ok());
 
-    let later = NOW + ACCOUNT_LOCKOUT_DURATION_MS + 1;
+    let later = NOW + FIRST_LOCKOUT_MS + 1;
     svc.prune_expired(later);
     let proof = begin(&svc, tenant, "anna", WITH_PASSWORD, later)
         .unwrap()
