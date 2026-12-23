@@ -15,7 +15,7 @@
 ![unsafe](https://img.shields.io/badge/unsafe__code-forbid-success?style=flat-square)
 ![clippy](https://img.shields.io/badge/clippy-0_warnings-success?style=flat-square)
 ![sonar](https://img.shields.io/badge/SonarQube-0_issues-success?style=flat-square)
-![tests](https://img.shields.io/badge/tests-60_passing-success?style=flat-square)
+![tests](https://img.shields.io/badge/tests-73_passing-success?style=flat-square)
 
 </div>
 
@@ -49,6 +49,8 @@ cryptox-rust/
 ├── crates/
 │   ├── cryptox-proto/          Protobuf v3 схемы (prost), UUIDv7, валидация wire-кадров
 │   ├── cryptox-core/           X25519 · Ed25519 · XChaCha20-Poly1305 · AES-256-GCM · Argon2id · Ratchet · CloudKeyVault
+│   ├── cryptox-e2ee/           Сквозное шифрование на устройстве: MLS (RFC 9420) поверх OpenMLS
+│   ├── cryptox-e2ee-wasm/      Обёртка cryptox-e2ee для браузера
 │   └── cryptox-storage/        L1 DashMap + L2 redb B+Tree, шифрование на диске, Blind Index
 ├── services/
 │   ├── auth-vault-svc/         Zero-Knowledge аутентификация (Ed25519 challenge-response), SignedSessionToken
@@ -114,7 +116,9 @@ cryptox-rust/
 
 ## ⚠️ Модель доверия
 
-Сейчас ключи пользователей и Recovery Key хранятся на сервере, и он же шифрует и расшифровывает сообщения. На диске данные зашифрованы, но работающий сервер и его администратор могут прочитать переписку. Сквозного шифрования между браузерами и forward secrecy пока нет.
+Сейчас ключи пользователей и Recovery Key хранятся на сервере, и он же шифрует и расшифровывает сообщения. На диске данные зашифрованы, но работающий сервер и его администратор могут прочитать переписку. Сквозного шифрования между браузерами и forward secrecy в мессенджере пока нет.
+
+Готовится переход на MLS (RFC 9420, библиотека OpenMLS): ключи останутся на устройствах, сервер будет передавать только шифр. Крейт `cryptox-e2ee`, передача конвертов и страница для разработки уже есть, но чат на них еще не переведен.
 
 ## 📡 Эндпоинты
 
@@ -151,6 +155,7 @@ cargo run --bin cryptox_server
 | `CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE` | `60` | Лимит попыток входа с одного IP |
 | `CRYPTOX_TRUST_PROXY` | выключено | `1`: брать IP клиента из заголовка прокси. Включайте только за своим прокси |
 | `CRYPTOX_DEMO_ACCOUNTS` | выключено | `1`: создать демо-аккаунты |
+| `CRYPTOX_ENABLE_E2EE_PREVIEW` | выключено | `1`: открыть операции сквозного шифрования. Только для разработки |
 | `CRYPTOX_ENABLE_DIAGNOSTICS` | выключено | `1`: открыть диагностические маршруты. Не для продакшена |
 
 - Храните копию файла ключа отдельно от базы: без ключа базу не прочитать.
@@ -171,6 +176,21 @@ Copy-Item -Force dist/index.html ../../services/edge-gateway/src/ui.html
 ```
 
 SPA собирается в один файл (`vite-plugin-singlefile`) и встраивается в бинарник шлюза.
+
+</details>
+
+<details>
+<summary><b>Сквозное шифрование: сборка и проба</b></summary>
+
+```powershell
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked --root target/tools
+cd apps/web
+pnpm build:e2ee
+pnpm dev
+```
+
+`pnpm build:e2ee` создает `src/lib/e2ee/pkg`. Без этой папки `tsc` сообщит об ошибке, на сборку мессенджера она пока не влияет. Сервер запустите с `CRYPTOX_ENABLE_E2EE_PREVIEW=1`, адрес для прокси задает `CRYPTOX_DEV_SERVER`. Два «браузера» на одном компьютере: `/dev/e2ee-probe.html` на `localhost` и на `127.0.0.1`.
 
 </details>
 
