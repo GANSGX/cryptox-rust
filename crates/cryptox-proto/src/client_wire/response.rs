@@ -1,0 +1,99 @@
+//! Ответ сервера и событие реального времени.
+
+use crate::{ChatKeyProto, EncryptedEnvelope, EncryptedVaultBlob, PublicKeyBundle};
+use prost::Message;
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct ClientWireResponseProto {
+    #[prost(bool, tag = "1")]
+    pub ok: bool,
+    #[prost(string, tag = "2")]
+    pub error_message: String,
+    /// По нему приложение ставит время сообщений, даже если часы устройства врут.
+    #[prost(uint64, tag = "3")]
+    pub server_time_ms: u64,
+    #[prost(string, tag = "4")]
+    pub username: String,
+    #[prost(string, tag = "5")]
+    pub display_name: String,
+    #[prost(message, optional, tag = "6")]
+    pub auth: Option<AuthResponseProto>,
+    #[prost(message, repeated, tag = "7")]
+    pub peers: Vec<ClientDirectoryPeerProto>,
+    #[prost(message, repeated, tag = "8")]
+    pub messages: Vec<StoredMessageProto>,
+    #[prost(bool, tag = "9")]
+    pub has_more: bool,
+    #[prost(string, tag = "10")]
+    pub next_before_message_id: String,
+    #[prost(message, repeated, tag = "11")]
+    pub chat_keys: Vec<ChatKeyProto>,
+    #[prost(bytes = "vec", repeated, tag = "12")]
+    pub media_chunks: Vec<Vec<u8>>,
+    #[prost(message, optional, tag = "13")]
+    pub private_data: Option<EncryptedVaultBlob>,
+    /// Ключи собеседника. В ответах про сам аккаунт: ключи его владельца.
+    #[prost(message, optional, tag = "14")]
+    pub public_keys: Option<PublicKeyBundle>,
+}
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct AuthResponseProto {
+    #[prost(bytes = "vec", tag = "1")]
+    pub login_id: Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub opaque_message: Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub opaque_recovery_message: Vec<u8>,
+    /// Организация, в которой создается аккаунт.
+    #[prost(bytes = "vec", tag = "4")]
+    pub tenant_id: Vec<u8>,
+    /// Сейф, который открывается подтвержденным способом входа.
+    #[prost(message, optional, tag = "5")]
+    pub vault: Option<EncryptedVaultBlob>,
+}
+
+/// Сообщение из истории.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct StoredMessageProto {
+    #[prost(message, optional, tag = "1")]
+    pub envelope: Option<EncryptedEnvelope>,
+    #[prost(bool, tag = "2")]
+    pub is_read_by_peer: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct ClientDirectoryPeerProto {
+    #[prost(string, tag = "1")]
+    pub username: String,
+    #[prost(string, tag = "2")]
+    pub display_name: String,
+    #[prost(bool, tag = "3")]
+    pub is_online: bool,
+    #[prost(uint64, tag = "4")]
+    pub last_seen_ms: u64,
+    #[prost(uint32, tag = "5")]
+    pub unread_count: u32,
+    /// Последнее сообщение чата. Заполняется в списке чатов.
+    #[prost(message, optional, tag = "6")]
+    pub last_message: Option<StoredMessageProto>,
+    /// Ключ, которым зашифровано `last_message`. Как и `public_keys`, приходит по `include_keys`.
+    #[prost(message, optional, tag = "7")]
+    pub last_message_key: Option<ChatKeyProto>,
+    #[prost(message, optional, tag = "8")]
+    pub public_keys: Option<PublicKeyBundle>,
+}
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct ClientWireWsEventProto {
+    #[prost(string, tag = "1")]
+    pub event_type: String,
+    #[prost(string, tag = "2")]
+    pub sender: String,
+    #[prost(string, tag = "3")]
+    pub recipient: String,
+    #[prost(uint32, tag = "4")]
+    pub wire_bytes_len: u32,
+    #[prost(uint64, tag = "5")]
+    pub timestamp_ms: u64,
+}

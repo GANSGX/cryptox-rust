@@ -3,7 +3,8 @@
 use crate::{EncryptedVaultBlob, PublicKeyBundle};
 use prost::Message;
 
-/// Запись зарегистрированного аккаунта для постоянного зашифрованного хранения в `cryptox-storage` (`redb`).
+/// Аккаунт. Прочитать переписку по этой записи нельзя: закрытые ключи лежат в сейфах,
+/// запертых паролем и ключом восстановления, а их сервер не знает.
 #[derive(Clone, PartialEq, Eq, Message)]
 pub struct PersistedUserAccountProto {
     #[prost(bytes = "vec", tag = "1")]
@@ -16,16 +17,18 @@ pub struct PersistedUserAccountProto {
     pub display_name: String,
     #[prost(string, tag = "5")]
     pub email: String,
-    #[prost(bytes = "vec", tag = "6")]
-    pub auth_verifying_key: Vec<u8>,
-    #[prost(message, optional, tag = "7")]
+    #[prost(message, optional, tag = "6")]
     pub public_key_bundle: Option<PublicKeyBundle>,
+    /// Запись `OPAQUE` для входа по паролю.
+    #[prost(bytes = "vec", tag = "7")]
+    pub password_record: Vec<u8>,
     #[prost(message, optional, tag = "8")]
-    pub password_vault_blob: Option<EncryptedVaultBlob>,
-    #[prost(string, tag = "9")]
-    pub recovery_key: String,
+    pub password_vault: Option<EncryptedVaultBlob>,
+    /// Запись `OPAQUE` для входа по ключу восстановления.
+    #[prost(bytes = "vec", tag = "9")]
+    pub recovery_record: Vec<u8>,
     #[prost(message, optional, tag = "10")]
-    pub recovery_vault_blob: Option<EncryptedVaultBlob>,
+    pub recovery_vault: Option<EncryptedVaultBlob>,
     #[prost(string, repeated, tag = "11")]
     pub deleted_for_me_message_ids: Vec<String>,
     /// Имена собеседников, с которыми есть переписка.

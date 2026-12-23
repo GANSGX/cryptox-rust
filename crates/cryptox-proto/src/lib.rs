@@ -8,9 +8,9 @@ mod client_wire;
 mod envelope;
 mod error;
 mod ids;
+mod keys;
 mod persisted;
 mod rpc;
-mod sealed;
 mod services;
 
 pub use auth::*;
@@ -18,17 +18,17 @@ pub use client_wire::*;
 pub use envelope::*;
 pub use error::*;
 pub use ids::*;
+pub use keys::*;
 pub use persisted::*;
 pub use rpc::*;
-pub use sealed::*;
 pub use services::*;
 
 /// Максимальный допустимый размер одного бинарного конверта сообщения (1 МБ).
 /// Защита от OOM DDoS по стандарту OWASP ASVS v5.0 Level 3 (V5).
 pub const MAX_ENVELOPE_WIRE_BYTES: usize = 1024 * 1024;
 
-/// Максимальный размер запечатанного корпоративного ключа эскроу (256 байт).
-pub const MAX_ESCROW_SEALED_KEY_BYTES: usize = 256;
+/// Вложений в одном сообщении.
+pub const MAX_MEDIA_PER_MESSAGE: usize = 10;
 
 /// Максимально допустимое расхождение часов клиента в будущее относительно сервера (60 секунд).
 /// Защита от атаки «Сообщение из 2099 года» (`Future Timestamp Poisoning`).
@@ -78,6 +78,7 @@ mod tests {
             let _ = EncryptedEnvelope::from_wire_bytes(&random_bytes);
             let _ = PublicKeyBundle::from_wire_bytes(&random_bytes);
             let _ = EncryptedVaultBlob::from_wire_bytes(&random_bytes);
+            let _ = ChatKeyProto::from_wire_bytes(&random_bytes);
         }
     }
 }

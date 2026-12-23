@@ -22,6 +22,12 @@ macro_rules! define_typed_id {
                 Self(Uuid::now_v7())
             }
 
+            /// `UUIDv7` с заданным временем: на устройстве часы сверены с сервером, а не системные.
+            #[must_use]
+            pub const fn from_parts(timestamp_ms: u64, random: [u8; 10]) -> Self {
+                Self(uuid::Builder::from_unix_timestamp_millis(timestamp_ms, &random).into_uuid())
+            }
+
             /// Возвращает сырые 16 байт идентификатора для бинарной передачи по сети.
             #[must_use]
             pub const fn as_bytes(&self) -> &[u8; 16] {

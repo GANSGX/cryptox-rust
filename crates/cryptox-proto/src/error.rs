@@ -18,9 +18,6 @@ pub enum ProtoError {
     #[error("ошибка декодирования Protobuf: {0}")]
     DecodeError(String),
 
-    #[error("неизвестный или неподдерживаемый криптонабор (CipherSuite): {0}")]
-    UnsupportedCipherSuite(i32),
-
     #[error("некорректные метаданные конверта: {0}")]
     InvalidEnvelopeMetadata(&'static str),
 }
