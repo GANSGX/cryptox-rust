@@ -1,12 +1,7 @@
 //! Правка и удаление сообщений.
 
-use super::{
-    OpResult, chat::Chat, keys_outdated, media::wipe_media, ok_response, send::authored_envelope,
-};
-use crate::{
-    hex::to_hex,
-    state::{GatewayState, save_failed},
-};
+use super::{OpResult, chat::Chat, keys_outdated, ok_response, send::authored_envelope};
+use crate::state::{GatewayState, save_failed};
 use cryptox_proto::{ClientWireRequestProto, MessageId};
 
 /// Заменяет сообщение следующей правкой. Автор, номер и вложения остаются прежними.
@@ -31,13 +26,12 @@ pub fn delete(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let chat = Chat::open(state, req)?;
     let target = state.find_message(chat.channel_id, &req.target_message_id)?;
 
+    let id = MessageId::from_slice(&target.message_id).map_err(|e| e.to_string())?;
     if !req.delete_for_everyone {
-        let id = to_hex(&target.message_id);
-        state.update_account(&chat.caller, |record| {
-            if !record.deleted_for_me_message_ids.contains(&id) {
-                record.deleted_for_me_message_ids.push(id);
-            }
-        })?;
+        state
+            .storage
+            .hide_message(state.tenant_id, chat.channel_id, id, chat.caller.user_id)
+            .map_err(|e| save_failed(&e))?;
         // Остальные вкладки этого же пользователя тоже должны скрыть сообщение
         let me = chat.caller.username.as_str();
         state
@@ -46,13 +40,12 @@ pub fn delete(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
         return Ok(ok_response());
     }
 
-    let id = MessageId::from_slice(&target.message_id).map_err(|e| e.to_string())?;
-    state
+    let files = state
         .storage
-        .delete_message_from_disk(state.tenant_id, chat.channel_id, id)
+        .delete_message(state.tenant_id, chat.channel_id, id)
         .map_err(|e| save_failed(&e))?;
-    for media_id in &target.media_ids {
-        wipe_media(state, media_id);
+    for media in files.iter().flatten() {
+        state.media.removed(media, None);
     }
     chat.notify(state, "message_changed", 0);
     Ok(ok_response())

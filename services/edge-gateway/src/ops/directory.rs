@@ -29,17 +29,18 @@ fn chat_card(
     chat: &Chat,
     include_keys: bool,
 ) -> Result<ClientDirectoryPeerProto, String> {
-    let view = chat.view(state);
     let read_up_to = state.read_watermark(&chat.caller, chat.channel_id, chat.caller.user_id);
     let is_unread = |id: &Vec<u8>| read_up_to.as_ref().is_none_or(|read| id > read);
     let latest = |limit| state.fetch_history(chat.channel_id, HistoryRange::default(), limit);
 
     let mut page = latest(1)?;
+    let mut view = chat.view(state, &page.envelopes)?;
     let needs_more = page.envelopes.last().is_some_and(|newest| {
         view.is_hidden(newest) || !chat.is_mine(newest) && is_unread(&newest.message_id)
     });
     if needs_more {
         page = latest(MAX_COUNTED_UNREAD)?;
+        view = chat.view(state, &page.envelopes)?;
         page.envelopes.retain(|env| !view.is_hidden(env));
     }
     let unread = page

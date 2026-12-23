@@ -31,7 +31,7 @@ pub fn fetch(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
         n => n,
     };
     let page = state.fetch_history(chat.channel_id, range, limit)?;
-    let view = chat.view(state);
+    let view = chat.view(state, &page.envelopes)?;
     Ok(ClientWireResponseProto {
         messages: page
             .envelopes

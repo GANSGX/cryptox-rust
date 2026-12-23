@@ -1,8 +1,8 @@
 //! Загрузка аккаунтов с диска и их обновление.
 
-use super::{Account, GatewayState};
+use super::{Account, GatewayState, save_failed};
 use cryptox_proto::{DeviceId, PersistedUserAccountProto, RegisterUserRequest};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 impl GatewayState {
     /// Восстанавливает аккаунты. Нечитаемая база останавливает запуск: иначе сервер
@@ -17,6 +17,7 @@ impl GatewayState {
             self.restore_account(record)
                 .map_err(|e| format!("аккаунт @{username} не восстановлен: {e}"))?;
         }
+        self.load_chats()?;
         // Сервер мог остановиться между созданием аккаунта и записью в журнал
         let keys: Vec<_> = self
             .accounts
@@ -87,39 +88,32 @@ impl GatewayState {
             .map_err(|e| e.to_string())
     }
 
-    /// Меняет запись аккаунта и сразу сохраняет ее. Блокировка записи держится до конца,
-    /// чтобы более старая версия не легла на диск поверх новой.
-    pub fn update_account(
-        &self,
-        account: &Account,
-        change: impl FnOnce(&mut PersistedUserAccountProto),
-    ) -> Result<(), String> {
-        let mut record = account.lock_record();
-        let mut updated = record.clone();
-        change(&mut updated);
-        if updated == *record {
+    /// Запоминает переписку у обоих участников.
+    pub fn remember_chat(&self, first: &Account, second: &Account) -> Result<(), String> {
+        if first.has_partner(&second.username) && second.has_partner(&first.username) {
             return Ok(());
         }
-        self.storage.put_user_account(&updated).map_err(|e| {
-            tracing::error!(error = %e, "не удалось сохранить аккаунт");
-            "Не удалось сохранить изменения, попробуйте еще раз".to_string()
-        })?;
-        *record = updated;
+        self.storage
+            .put_chat(self.tenant_id, first.user_id, second.user_id)
+            .map_err(|e| save_failed(&e))?;
+        first.add_partner(&second.username);
+        second.add_partner(&first.username);
         Ok(())
     }
 
-    /// Запоминает переписку у обоих участников.
-    pub fn remember_chat(&self, first: &Account, second: &Account) -> Result<(), String> {
-        for (owner, partner) in [(first, second), (second, first)] {
-            let is_known = |record: &PersistedUserAccountProto| {
-                record.chat_partners.contains(&partner.username)
-            };
-            if !owner.read(is_known) {
-                self.update_account(owner, |record| {
-                    if !is_known(record) {
-                        record.chat_partners.push(partner.username.clone());
-                    }
-                })?;
+    fn load_chats(&self) -> Result<(), String> {
+        let chats = self
+            .storage
+            .load_all_chats(self.tenant_id)
+            .map_err(|e| format!("не удалось прочитать списки чатов: {e}"))?;
+        let by_id: HashMap<_, _> = self
+            .accounts
+            .iter()
+            .map(|account| (account.user_id, Arc::clone(&account)))
+            .collect();
+        for (owner, partner) in chats {
+            if let (Some(owner), Some(partner)) = (by_id.get(&owner), by_id.get(&partner)) {
+                owner.add_partner(&partner.username);
             }
         }
         Ok(())

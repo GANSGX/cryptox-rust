@@ -3,7 +3,10 @@
 use super::{GatewayState, account_keys::saved_chain};
 use cryptox_e2ee::KeyChain;
 use cryptox_proto::{DeviceId, PersistedUserAccountProto, SignedSessionToken, UserId};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
+};
 
 /// Внутренний токен сервисов продлевается, когда до его истечения остается меньше часа.
 const SERVICE_TOKEN_REFRESH_MARGIN_MS: u64 = 60 * 60 * 1000;
@@ -16,7 +19,9 @@ pub struct Account {
     keys: RwLock<Arc<KeyChain>>,
     /// Внутренний 24-часовой токен. Читать через `active_token()`.
     service_token: RwLock<SignedSessionToken>,
-    /// То же, что лежит на диске. Меняется через `GatewayState::update_account`.
+    /// Имена людей, с которыми есть переписка.
+    partners: RwLock<BTreeSet<String>>,
+    /// То же, что лежит на диске. Меняется через `GatewayState::replace_keys`.
     record: Mutex<PersistedUserAccountProto>,
 }
 
@@ -31,6 +36,7 @@ impl Account {
             user_id: UserId::from_slice(&record.user_id).map_err(|e| e.to_string())?,
             keys: RwLock::new(saved_chain(&record)?),
             service_token: RwLock::new(token),
+            partners: RwLock::default(),
             record: Mutex::new(record),
         })
     }
@@ -56,7 +62,20 @@ impl Account {
     /// Люди, с которыми у пользователя есть переписка.
     #[must_use]
     pub fn chat_partners(&self) -> Vec<String> {
-        self.read(|record| record.chat_partners.clone())
+        let partners = self.partners.read().unwrap_or_else(PoisonError::into_inner);
+        partners.iter().cloned().collect()
+    }
+
+    pub(super) fn has_partner(&self, username: &str) -> bool {
+        let partners = self.partners.read().unwrap_or_else(PoisonError::into_inner);
+        partners.contains(username)
+    }
+
+    pub(super) fn add_partner(&self, username: &str) {
+        self.partners
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(username.to_string());
     }
 
     /// Текущий внутренний токен для вызовов сервисов.

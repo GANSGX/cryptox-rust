@@ -1,12 +1,10 @@
 //! Личный чат: участники и то, как его видит вызывающий.
 
 use super::caller;
-use crate::{
-    hex::to_hex,
-    state::{Account, GatewayState},
-};
+use crate::state::{Account, GatewayState, read_failed};
 use cryptox_proto::{
-    ChannelId, ChatKeyProto, ClientWireRequestProto, EncryptedEnvelope, StoredMessageProto,
+    ChannelId, ChatKeyProto, ClientWireRequestProto, EncryptedEnvelope, MessageId,
+    StoredMessageProto,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -63,27 +61,51 @@ impl Chat {
             .publish_chat(event, &self.caller.username, &self.peer.username, wire_len);
     }
 
-    pub fn view(&self, state: &GatewayState) -> ChatView<'_> {
-        ChatView {
+    /// `page`: сообщения, которые нужно показать, от старых к новым.
+    pub fn view(
+        &self,
+        state: &GatewayState,
+        page: &[EncryptedEnvelope],
+    ) -> Result<ChatView<'_>, String> {
+        let bounds = page
+            .first()
+            .zip(page.last())
+            .map(|(first, last)| {
+                let id = |env: &EncryptedEnvelope| MessageId::from_slice(&env.message_id);
+                Ok::<_, cryptox_proto::ProtoError>((id(first)?, id(last)?))
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let hidden = match bounds {
+            Some(bounds) => state
+                .storage
+                .hidden_messages(
+                    state.tenant_id,
+                    self.channel_id,
+                    bounds,
+                    self.caller.user_id,
+                )
+                .map_err(|e| read_failed(&e))?,
+            None => HashSet::new(),
+        };
+        Ok(ChatView {
             chat: self,
-            hidden: self
-                .caller
-                .read(|record| record.deleted_for_me_message_ids.iter().cloned().collect()),
+            hidden,
             peer_read_up_to: state.read_watermark(&self.caller, self.channel_id, self.peer.user_id),
-        }
+        })
     }
 }
 
 /// Чат глазами вызывающего: без скрытых им сообщений и с отметками прочтения.
 pub struct ChatView<'a> {
     chat: &'a Chat,
-    hidden: HashSet<String>,
+    hidden: HashSet<Vec<u8>>,
     peer_read_up_to: Option<Vec<u8>>,
 }
 
 impl ChatView<'_> {
     pub fn is_hidden(&self, env: &EncryptedEnvelope) -> bool {
-        !self.hidden.is_empty() && self.hidden.contains(&to_hex(&env.message_id))
+        self.hidden.contains(&env.message_id)
     }
 
     pub fn item(&self, envelope: EncryptedEnvelope) -> StoredMessageProto {

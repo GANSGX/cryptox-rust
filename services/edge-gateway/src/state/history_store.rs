@@ -76,7 +76,7 @@ impl GatewayState {
                 .get_message(self.tenant_id, channel_id, id)
                 .map_err(|e| read_failed(&e))?;
             if saved.as_ref() != Some(envelope) {
-                return Err("Сообщение с таким номером уже есть".to_string());
+                return Err("Сообщение не сохранено, отправьте его еще раз".to_string());
             }
         }
         Ok(u32::try_from(wire.len()).unwrap_or(u32::MAX))
