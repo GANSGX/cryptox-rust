@@ -78,10 +78,19 @@ fn main() {
     let proto_ns_op = elapsed_proto.as_nanos() as f64 / (proto_iters as f64);
 
     println!("\n[1] Бинарная сериализация + валидация конверта (cryptox-proto):");
-    println!("    • Размер пакета в сети: {wire_len} байт (для 110 байт текста + все UUIDv7 + подпись Ed25519)");
+    println!(
+        "    • Размер пакета в сети: {wire_len} байт (для 110 байт текста + все UUIDv7 + подпись Ed25519)"
+    );
     println!("    • Итераций:             {proto_iters}");
-    println!("    • Пропускная способность: {:.0} пакетов/сек", proto_ops_sec);
-    println!("    • Средняя задержка:       {:.0} нс ({:.3} мкс)", proto_ns_op, proto_ns_op / 1000.0);
+    println!(
+        "    • Пропускная способность: {:.0} пакетов/сек",
+        proto_ops_sec
+    );
+    println!(
+        "    • Средняя задержка:       {:.0} нс ({:.3} мкс)",
+        proto_ns_op,
+        proto_ns_op / 1000.0
+    );
 
     // ------------------------------------------------------------------
     // ТЕСТ 2: Скорость AEAD шифрования + дешифрования с AAD (XChaCha20-Poly1305)
@@ -108,7 +117,10 @@ fn main() {
 
     println!("\n[2] Конвейер AEAD XChaCha20-Poly1305 + AAD (cryptox-core):");
     println!("    • Операций (Seal+Open): {}", aead_iters * 2);
-    println!("    • Скорость на 1 ядро:   {:.0} сообщений/сек", xchacha_ops_sec);
+    println!(
+        "    • Скорость на 1 ядро:   {:.0} сообщений/сек",
+        xchacha_ops_sec
+    );
     println!("    • Задержка на операцию: {:.2} мкс", xchacha_us_op);
 
     // ------------------------------------------------------------------
@@ -131,7 +143,10 @@ fn main() {
 
     println!("\n[3] Конвейер AEAD AES-256-GCM (CNSA 2.0) + AAD (cryptox-core):");
     println!("    • Операций (Seal+Open): {}", aead_iters * 2);
-    println!("    • Скорость на 1 ядро:   {:.0} сообщений/сек", aes_ops_sec);
+    println!(
+        "    • Скорость на 1 ядро:   {:.0} сообщений/сек",
+        aes_ops_sec
+    );
     println!("    • Задержка на операцию: {:.2} мкс", aes_us_op);
 
     // ------------------------------------------------------------------
@@ -152,8 +167,14 @@ fn main() {
     let full_ops_sec = ((full_iters * 2) as f64) / elapsed_full.as_secs_f64();
 
     println!("\n[4] Полный E2EE цикл (UUIDv7 + BLAKE3 Ratchet + AEAD + Ed25519 Sign & Verify):");
-    println!("    • Полных циклов:        {full_iters} ({} крипто-операций с Ed25519)", full_iters * 2);
-    println!("    • Скорость на 1 ядро:   {:.0} подписанных операций/сек", full_ops_sec);
+    println!(
+        "    • Полных циклов:        {full_iters} ({} крипто-операций с Ed25519)",
+        full_iters * 2
+    );
+    println!(
+        "    • Скорость на 1 ядро:   {:.0} подписанных операций/сек",
+        full_ops_sec
+    );
 
     // ------------------------------------------------------------------
     // ТЕСТ 5: CloudKeyVault (Argon2id OWASP L3 64MB RAM)
@@ -181,7 +202,10 @@ fn main() {
     let unlock_ms = start_unlock.elapsed().as_millis();
 
     println!("\n[5] Облачный Сейф Ключей (CloudKeyVault — Argon2id 64 МБ RAM, OWASP ASVS L3):");
-    println!("    • Размер сейфа в облаке: {} байт", blob.to_wire_bytes().len());
+    println!(
+        "    • Размер сейфа в облаке: {} байт",
+        blob.to_wire_bytes().len()
+    );
     println!("    • Время запечатывания:   {seal_ms} мс");
     println!("    • Время открытия на новом ноутбуке: {unlock_ms} мс");
     println!("==================================================================");

@@ -72,7 +72,10 @@ fn test_alice_bob_real_e2ee_over_untrusted_wire_both_ciphersuites() {
 
         // Алиса отправляет 3 сообщения подряд (проверяем работу Ratchet-шагов 1, 2, 3)
         for step in 1..=3_u64 {
-            let secret_text = format!("Секретный контракт №{step} (протокол {:?})", provider.suite_id());
+            let secret_text = format!(
+                "Секретный контракт №{step} (протокол {:?})",
+                provider.suite_id()
+            );
             let envelope = alice_session
                 .encrypt_message(&alice, provider, secret_text.as_bytes())
                 .expect("alice encrypt");
@@ -175,7 +178,10 @@ fn test_multi_device_cloud_key_vault_sync_and_hacker_db_breach() {
         EncryptionPolicy::StrictZeroKnowledge,
         None,
     );
-    assert_eq!(hack_attempt_1.err(), Some(CryptoError::AeadIntegrityFailure));
+    assert_eq!(
+        hack_attempt_1.err(),
+        Some(CryptoError::AeadIntegrityFailure)
+    );
 
     // Попытка №2: Хакер подменил `vault_version` в БД (проверка защиты AAD)
     let mut tampered_blob = stolen_blob.clone();
@@ -187,7 +193,10 @@ fn test_multi_device_cloud_key_vault_sync_and_hacker_db_breach() {
         EncryptionPolicy::StrictZeroKnowledge,
         None,
     );
-    assert_eq!(hack_attempt_2.err(), Some(CryptoError::AeadIntegrityFailure));
+    assert_eq!(
+        hack_attempt_2.err(),
+        Some(CryptoError::AeadIntegrityFailure)
+    );
 
     // 4. ЛЕГИТИМНАЯ ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ: Алиса купила новый Macbook №2,
     // скачала с сервера ТОЛЬКО `cloud_vault_wire` и историю зашифрованных пакетов, и ввела свой пароль
@@ -267,7 +276,11 @@ fn test_corporate_dlp_hsm_escrow_vs_vip_board_of_directors_zero_knowledge() {
     .expect("corp session");
 
     let corp_env = standard_corp_session
-        .encrypt_message(&alice, &provider, "Рабочий документ для проверки DLP".as_bytes())
+        .encrypt_message(
+            &alice,
+            &provider,
+            "Рабочий документ для проверки DLP".as_bytes(),
+        )
         .expect("encrypt corp");
 
     // 1. Чужой HSM (или хакер со своим ключом) НЕ может расшифровать
@@ -278,13 +291,18 @@ fn test_corporate_dlp_hsm_escrow_vs_vip_board_of_directors_zero_knowledge() {
     let fake_same_tenant_hsm = TenantComplianceKeyPair::generate(tenant);
     let fake_hsm_attempt =
         ChatSession::decrypt_with_corporate_hsm(&fake_same_tenant_hsm, &provider, &corp_env);
-    assert_eq!(fake_hsm_attempt.err(), Some(CryptoError::AeadIntegrityFailure));
+    assert_eq!(
+        fake_hsm_attempt.err(),
+        Some(CryptoError::AeadIntegrityFailure)
+    );
 
     // 2. Настоящий аппаратный HSM Службы Безопасности компании успешно проверяет сообщение в DLP
-    let dlp_inspected =
-        ChatSession::decrypt_with_corporate_hsm(&company_hsm, &provider, &corp_env)
-            .expect("company HSM decrypt");
-    assert_eq!(dlp_inspected.as_slice(), "Рабочий документ для проверки DLP".as_bytes());
+    let dlp_inspected = ChatSession::decrypt_with_corporate_hsm(&company_hsm, &provider, &corp_env)
+        .expect("company HSM decrypt");
+    assert_eq!(
+        dlp_inspected.as_slice(),
+        "Рабочий документ для проверки DLP".as_bytes()
+    );
 
     // СЦЕНАРИЙ Б: VIP-режим «Совет Директоров» (StrictZeroKnowledge)
     let mut vip_board_session = ChatSession::establish_direct(
@@ -296,12 +314,15 @@ fn test_corporate_dlp_hsm_escrow_vs_vip_board_of_directors_zero_knowledge() {
     .expect("vip session");
 
     let vip_env = vip_board_session
-        .encrypt_message(&alice, &provider, "Секретное решение Совета Директоров по M&A".as_bytes())
+        .encrypt_message(
+            &alice,
+            &provider,
+            "Секретное решение Совета Директоров по M&A".as_bytes(),
+        )
         .expect("encrypt vip");
 
     // Даже настоящий HSM Службы Безопасности компании НЕ может прочитать VIP-чат Совета Директоров!
-    let hsm_on_vip =
-        ChatSession::decrypt_with_corporate_hsm(&company_hsm, &provider, &vip_env);
+    let hsm_on_vip = ChatSession::decrypt_with_corporate_hsm(&company_hsm, &provider, &vip_env);
     assert_eq!(hsm_on_vip.err(), Some(CryptoError::EscrowNotPresent));
 }
 
@@ -348,9 +369,11 @@ fn test_remote_wipe_crypto_shredding_on_employee_offboarding() {
         .expect("encrypt");
 
     // До увольнения сотрудник может прочитать сообщение
-    assert!(fired_session
-        .decrypt_message(&fired_employee, &provider, &cached_envelope)
-        .is_ok());
+    assert!(
+        fired_session
+            .decrypt_message(&fired_employee, &provider, &cached_envelope)
+            .is_ok()
+    );
 
     // ПРИЛЕТАЕТ КОМАНДА УВОЛЬНЕНИЯ (Remote Wipe / Crypto-Shredding):
     fired_employee.crypto_shred();
@@ -443,9 +466,11 @@ fn test_malicious_server_mitm_and_context_splicing_attacks() {
     // Подмена `ratchet_step`
     let mut tampered_step = env.clone();
     tampered_step.ratchet_step = 99;
-    assert!(bob_session
-        .decrypt_message(&bob, &provider, &tampered_step)
-        .is_err());
+    assert!(
+        bob_session
+            .decrypt_message(&bob, &provider, &tampered_step)
+            .is_err()
+    );
 
     // Подмена `channel_id` на другой чат
     let mut tampered_channel = env.clone();

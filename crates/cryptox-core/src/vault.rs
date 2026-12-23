@@ -101,13 +101,8 @@ impl CloudKeyVault {
         salt: &[u8],
         profile: Argon2Profile,
     ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
-        let params = Params::new(
-            profile.m_cost_kib,
-            profile.t_cost,
-            profile.p_cost,
-            Some(32),
-        )
-        .map_err(|e| CryptoError::KeyDerivationError(e.to_string()))?;
+        let params = Params::new(profile.m_cost_kib, profile.t_cost, profile.p_cost, Some(32))
+            .map_err(|e| CryptoError::KeyDerivationError(e.to_string()))?;
 
         let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
         let mut derived = Zeroizing::new([0u8; 32]);
@@ -124,7 +119,8 @@ impl CloudKeyVault {
         profile: Argon2Profile,
     ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
         let root = Self::derive_root_argon2(password, salt, profile)?;
-        let mut kdf = blake3::Hasher::new_derive_key("cryptox.domain.cloud-vault-encryption-key.v1");
+        let mut kdf =
+            blake3::Hasher::new_derive_key("cryptox.domain.cloud-vault-encryption-key.v1");
         kdf.update(&*root);
         Ok(Zeroizing::new(*kdf.finalize().as_bytes()))
     }
@@ -234,8 +230,7 @@ impl CloudKeyVault {
         };
 
         let aad = blob.canonical_aad();
-        blob.encrypted_payload =
-            provider.seal(&vault_key, &blob.nonce, &aad, &serialized_inner)?;
+        blob.encrypted_payload = provider.seal(&vault_key, &blob.nonce, &aad, &serialized_inner)?;
 
         Ok(blob)
     }
@@ -303,34 +298,29 @@ impl CloudKeyVault {
 
         let mut restored_sessions = Vec::with_capacity(inner.sessions.len());
         for s in &inner.sessions {
-            let rec = SessionVaultRecord {
-                tenant_id_bytes: s
-                    .tenant_id
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| CryptoError::InvalidKeyMaterial("invalid session tenant_id"))?,
-                channel_id_bytes: s
-                    .channel_id
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| CryptoError::InvalidKeyMaterial("invalid session channel_id"))?,
-                peer_user_id_bytes: s
-                    .peer_user_id
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| CryptoError::InvalidKeyMaterial("invalid session peer_user_id"))?,
-                peer_verifying_key_bytes: s
-                    .peer_verifying_key
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| CryptoError::InvalidKeyMaterial("invalid session peer vk"))?,
-                master_channel_seed: s
-                    .master_channel_seed
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| CryptoError::InvalidKeyMaterial("invalid session seed"))?,
-                next_outbound_step: s.next_outbound_step,
-            };
+            let rec =
+                SessionVaultRecord {
+                    tenant_id_bytes: s.tenant_id.as_slice().try_into().map_err(|_| {
+                        CryptoError::InvalidKeyMaterial("invalid session tenant_id")
+                    })?,
+                    channel_id_bytes: s.channel_id.as_slice().try_into().map_err(|_| {
+                        CryptoError::InvalidKeyMaterial("invalid session channel_id")
+                    })?,
+                    peer_user_id_bytes: s.peer_user_id.as_slice().try_into().map_err(|_| {
+                        CryptoError::InvalidKeyMaterial("invalid session peer_user_id")
+                    })?,
+                    peer_verifying_key_bytes: s
+                        .peer_verifying_key
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| CryptoError::InvalidKeyMaterial("invalid session peer vk"))?,
+                    master_channel_seed: s
+                        .master_channel_seed
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| CryptoError::InvalidKeyMaterial("invalid session seed"))?,
+                    next_outbound_step: s.next_outbound_step,
+                };
             restored_sessions.push(ChatSession::from_vault_record(
                 &rec,
                 default_policy,

@@ -9,66 +9,21 @@
 //! - Поддержку как `StrictZeroKnowledge` (VIP-контур Совета Директоров), так и `CorporateEscrowDlp`
 //!   (запечатывание копии ключа сообщения на аппаратный HSM-ключ Службы Безопасности компании).
 
-use crate::{
-    error::CryptoError,
-    identity::{TenantComplianceKeyPair, UserIdentity},
-    provider::CryptoProvider,
-};
+mod escrow;
+mod media;
+mod replay_window;
+
+use crate::{error::CryptoError, identity::UserIdentity, provider::CryptoProvider};
 use cryptox_proto::{
-    ChannelId, EncryptedEnvelope, EncryptionPolicy, MessageId, PublicKeyBundle, TenantId, UserId,
-    PROTOCOL_VERSION_V1,
+    ChannelId, EncryptedEnvelope, EncryptionPolicy, MessageId, PROTOCOL_VERSION_V1,
+    PublicKeyBundle, TenantId, UserId,
 };
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use rand_core::OsRng;
+use replay_window::ReplaySlidingWindow;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
+use x25519_dalek::PublicKey as X25519PublicKey;
 use zeroize::{Zeroize, Zeroizing};
-
-/// 64-шаговое скользящее окно защиты от Replay-атак (по стандарту IPsec ESP RFC 4303 / WireGuard).
-#[derive(Clone, Copy, Debug, Default)]
-struct ReplaySlidingWindow {
-    max_step: u64,
-    bitmap: u64,
-}
-
-impl ReplaySlidingWindow {
-    /// Проверяет, не был ли шаг `step` уже принят ранее или вытеснен за пределы 64-шагового окна.
-    fn check_not_replayed(&self, step: u64) -> Result<(), CryptoError> {
-        if step == 0 {
-            return Err(CryptoError::ReplayAttackDetected(0));
-        }
-        if step > self.max_step {
-            return Ok(());
-        }
-        let diff = self.max_step - step;
-        if diff >= 64 {
-            return Err(CryptoError::ReplayAttackDetected(step));
-        }
-        if (self.bitmap & (1u64 << diff)) != 0 {
-            return Err(CryptoError::ReplayAttackDetected(step));
-        }
-        Ok(())
-    }
-
-    /// Фиксирует успешно расшифрованный и аутентифицированный шаг `step` в битовой маске окна.
-    fn record_step(&mut self, step: u64) {
-        if step > self.max_step {
-            let shift = step - self.max_step;
-            if shift >= 64 {
-                self.bitmap = 1;
-            } else {
-                self.bitmap = (self.bitmap << shift) | 1;
-            }
-            self.max_step = step;
-        } else {
-            let diff = self.max_step - step;
-            if diff < 64 {
-                self.bitmap |= 1u64 << diff;
-            }
-        }
-    }
-}
 
 /// Снимок состояния сессии чата для сохранения в `CloudKeyVault` (облачная синхронизация между устройствами).
 #[derive(Clone, Serialize, Deserialize, Zeroize)]
@@ -188,16 +143,14 @@ impl ChatSession {
         // Если включен стандартный корпоративный режим с DLP/HSM эскроу, запечатываем копию
         // одноразового ключа сообщения на публичный HSM-ключ компании
         let corporate_escrow_sealed_key = match (self.policy, &self.tenant_compliance_pub) {
-            (EncryptionPolicy::CorporateEscrowDlp, Some(compliance_pub)) => {
-                Self::seal_escrow_key(
-                    provider,
-                    self.tenant_id,
-                    self.channel_id,
-                    message_id,
-                    compliance_pub,
-                    &message_key,
-                )?
-            }
+            (EncryptionPolicy::CorporateEscrowDlp, Some(compliance_pub)) => Self::seal_escrow_key(
+                provider,
+                self.tenant_id,
+                self.channel_id,
+                message_id,
+                compliance_pub,
+                &message_key,
+            )?,
             _ => Vec::new(),
         };
 
@@ -381,169 +334,6 @@ impl ChatSession {
             win.record_step(envelope.ratchet_step);
         }
 
-        Ok(Zeroizing::new(plaintext))
-    }
-
-    /// Выводит одноразовый 256-битный ключ E2EE для конкретного аудио-чанка (`media_id`, `chunk_index`)
-    /// из общего `X25519` секрета `master_channel_seed` Алисы и Боба.
-    fn derive_media_chunk_key(
-        &self,
-        media_id: [u8; 16],
-        chunk_index: u32,
-    ) -> Zeroizing<[u8; 32]> {
-        let mut hasher = blake3::Hasher::new_keyed(&self.master_channel_seed);
-        hasher.update(b"cryptox.voice-chunk-key.v1:");
-        hasher.update(self.tenant_id.as_bytes());
-        hasher.update(self.channel_id.as_bytes());
-        hasher.update(&media_id);
-        hasher.update(&chunk_index.to_be_bytes());
-        Zeroizing::new(*hasher.finalize().as_bytes())
-    }
-
-    #[must_use]
-    fn build_media_chunk_aad(&self, media_id: [u8; 16], chunk_index: u32) -> [u8; 76] {
-        let mut aad = [0u8; 76];
-        aad[..24].copy_from_slice(b"cryptox.voice-chunk.aad:");
-        aad[24..40].copy_from_slice(self.tenant_id.as_bytes());
-        aad[40..56].copy_from_slice(self.channel_id.as_bytes());
-        aad[56..72].copy_from_slice(&media_id);
-        aad[72..76].copy_from_slice(&chunk_index.to_be_bytes());
-        aad
-    }
-
-    /// Сквозное E2EE-шифрование чанка голосового сообщения (`XChaCha20-Poly1305` + `AAD` номера чанка и канала).
-    /// Формат буфера: `[1 байт nonce_len] || [nonce] || [ciphertext + 16 байт Poly1305 Tag]`.
-    pub fn encrypt_media_chunk(
-        &self,
-        provider: &dyn CryptoProvider,
-        media_id: [u8; 16],
-        chunk_index: u32,
-        raw_chunk: &[u8],
-    ) -> Result<Vec<u8>, CryptoError> {
-        let chunk_key = self.derive_media_chunk_key(media_id, chunk_index);
-        let nonce = provider.generate_nonce();
-        let aad = self.build_media_chunk_aad(media_id, chunk_index);
-        let ciphertext = provider.seal(&chunk_key, &nonce, &aad, raw_chunk)?;
-
-        let mut out = Vec::with_capacity(1 + nonce.len() + ciphertext.len());
-        out.push(nonce.len() as u8);
-        out.extend_from_slice(&nonce);
-        out.extend_from_slice(&ciphertext);
-        Ok(out)
-    }
-
-    /// Расшифровывает и проверяет целостность E2EE аудио-чанка (`XChaCha20-Poly1305` + `AAD`).
-    /// Попытка переставить местами два чанка или подставить чанк из чужого чата мгновенно блокируется тегом `Poly1305`.
-    pub fn decrypt_media_chunk(
-        &self,
-        provider: &dyn CryptoProvider,
-        media_id: [u8; 16],
-        chunk_index: u32,
-        sealed_chunk: &[u8],
-    ) -> Result<Vec<u8>, CryptoError> {
-        if sealed_chunk.len() < 2 {
-            return Err(CryptoError::AeadIntegrityFailure);
-        }
-        let nonce_len = usize::from(sealed_chunk[0]);
-        if sealed_chunk.len() <= 1 + nonce_len + 16 {
-            return Err(CryptoError::AeadIntegrityFailure);
-        }
-        let nonce = &sealed_chunk[1..=nonce_len];
-        let ciphertext = &sealed_chunk[1 + nonce_len..];
-        let chunk_key = self.derive_media_chunk_key(media_id, chunk_index);
-        let aad = self.build_media_chunk_aad(media_id, chunk_index);
-        provider.open(&chunk_key, nonce, &aad, ciphertext)
-    }
-
-    /// Запечатывает одноразовый ключ сообщения на публичный аппаратный ключ комплаенса/DLP компании.
-    fn seal_escrow_key(
-        provider: &dyn CryptoProvider,
-        tenant_id: TenantId,
-        channel_id: ChannelId,
-        message_id: MessageId,
-        compliance_pub: &X25519PublicKey,
-        message_key: &[u8; 32],
-    ) -> Result<Vec<u8>, CryptoError> {
-        let ephemeral_secret = X25519StaticSecret::random_from_rng(OsRng);
-        let ephemeral_pub = X25519PublicKey::from(&ephemeral_secret);
-        let shared = Zeroizing::new(ephemeral_secret.diffie_hellman(compliance_pub).to_bytes());
-
-        let mut kdf = blake3::Hasher::new_derive_key("cryptox.corporate-escrow-wrap.v1");
-        kdf.update(tenant_id.as_bytes());
-        kdf.update(channel_id.as_bytes());
-        kdf.update(message_id.as_bytes());
-        kdf.update(&*shared);
-        let wrap_key = Zeroizing::new(*kdf.finalize().as_bytes());
-
-        let nonce = provider.generate_nonce();
-        let mut escrow_aad = Vec::with_capacity(48);
-        escrow_aad.extend_from_slice(tenant_id.as_bytes());
-        escrow_aad.extend_from_slice(channel_id.as_bytes());
-        escrow_aad.extend_from_slice(message_id.as_bytes());
-
-        let sealed = provider.seal(&wrap_key, &nonce, &escrow_aad, message_key)?;
-
-        // Формат: [32 байта ephemeral_pub] || [1 байт nonce_len] || [nonce] || [sealed_key]
-        let mut out = Vec::with_capacity(33 + nonce.len() + sealed.len());
-        out.extend_from_slice(ephemeral_pub.as_bytes());
-        out.push(nonce.len() as u8);
-        out.extend_from_slice(&nonce);
-        out.extend_from_slice(&sealed);
-        Ok(out)
-    }
-
-    /// Позволяет аппаратному HSM-шлюзу Службы Безопасности (DLP) компании расшифровать сообщение
-    /// в режиме `CorporateEscrowDlp`. В режиме `StrictZeroKnowledge` (VIP) возвращает `Err(EscrowNotPresent)`.
-    pub fn decrypt_with_corporate_hsm(
-        compliance_hsm: &TenantComplianceKeyPair,
-        provider: &dyn CryptoProvider,
-        envelope: &EncryptedEnvelope,
-    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        envelope.validate_structure()?;
-        let env_tenant = TenantId::from_slice(&envelope.tenant_id)?;
-        if env_tenant != compliance_hsm.tenant_id() {
-            return Err(CryptoError::TenantMismatch);
-        }
-        if envelope.corporate_escrow_sealed_key.len() < 34 {
-            return Err(CryptoError::EscrowNotPresent);
-        }
-
-        let eph_bytes: [u8; 32] = envelope.corporate_escrow_sealed_key[..32]
-            .try_into()
-            .map_err(|_| CryptoError::InvalidKeyMaterial("invalid escrow ephemeral key"))?;
-        let ephemeral_pub = X25519PublicKey::from(eph_bytes);
-        let nonce_len = envelope.corporate_escrow_sealed_key[32] as usize;
-        if envelope.corporate_escrow_sealed_key.len() < 33 + nonce_len {
-            return Err(CryptoError::AeadIntegrityFailure);
-        }
-
-        let nonce = &envelope.corporate_escrow_sealed_key[33..33 + nonce_len];
-        let sealed_key = &envelope.corporate_escrow_sealed_key[33 + nonce_len..];
-
-        let channel_id = ChannelId::from_slice(&envelope.channel_id)?;
-        let message_id = MessageId::from_slice(&envelope.message_id)?;
-        let shared = compliance_hsm.diffie_hellman(&ephemeral_pub);
-
-        let mut kdf = blake3::Hasher::new_derive_key("cryptox.corporate-escrow-wrap.v1");
-        kdf.update(env_tenant.as_bytes());
-        kdf.update(channel_id.as_bytes());
-        kdf.update(message_id.as_bytes());
-        kdf.update(&*shared);
-        let wrap_key = Zeroizing::new(*kdf.finalize().as_bytes());
-
-        let mut escrow_aad = Vec::with_capacity(48);
-        escrow_aad.extend_from_slice(env_tenant.as_bytes());
-        escrow_aad.extend_from_slice(channel_id.as_bytes());
-        escrow_aad.extend_from_slice(message_id.as_bytes());
-
-        let raw_msg_key = Zeroizing::new(provider.open(&wrap_key, nonce, &escrow_aad, sealed_key)?);
-        let msg_key: [u8; 32] = raw_msg_key
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::AeadIntegrityFailure)?;
-
-        let aad = envelope.canonical_aad();
-        let plaintext = provider.open(&msg_key, &envelope.nonce, &aad, &envelope.ciphertext)?;
         Ok(Zeroizing::new(plaintext))
     }
 

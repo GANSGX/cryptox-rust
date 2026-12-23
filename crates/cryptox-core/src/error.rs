@@ -12,13 +12,17 @@ pub enum CryptoError {
     #[error("нарушение изоляции организаций (Tenant Mismatch): сообщение/ключ из чужой компании")]
     TenantMismatch,
 
-    #[error("нарушение привязки канала (Channel Mismatch): попытка подставить сообщение в чужой чат")]
+    #[error(
+        "нарушение привязки канала (Channel Mismatch): попытка подставить сообщение в чужой чат"
+    )]
     ChannelMismatch,
 
     #[error("недействительная цифровая подпись Ed25519 (попытка подмены ключа или отправителя)")]
     SignatureVerificationFailed,
 
-    #[error("ошибка аутентифицированного шифрования/дешифрования AEAD (нарушена целостность шифротекста или AAD)")]
+    #[error(
+        "ошибка аутентифицированного шифрования/дешифрования AEAD (нарушена целостность шифротекста или AAD)"
+    )]
     AeadIntegrityFailure,
 
     #[error("ошибка деривации ключа Argon2id: {0}")]
@@ -27,7 +31,9 @@ pub enum CryptoError {
     #[error("некорректная длина ключа или криптографического параметра: {0}")]
     InvalidKeyMaterial(&'static str),
 
-    #[error("в конверте отсутствует корпоративный DLP/Escrow ключ или политика чата StrictZeroKnowledge")]
+    #[error(
+        "в конверте отсутствует корпоративный DLP/Escrow ключ или политика чата StrictZeroKnowledge"
+    )]
     EscrowNotPresent,
 
     #[error("атака повторной доставки сообщения заблокирована (Ratchet Replay Attack на шаге {0})")]

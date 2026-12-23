@@ -8,8 +8,8 @@
 use crate::error::CryptoError;
 use aes_gcm::{Aes256Gcm, Nonce as AesNonce};
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
+    aead::{Aead, KeyInit, Payload},
 };
 use cryptox_proto::CipherSuiteId;
 use rand_core::{OsRng, RngCore};
@@ -68,7 +68,9 @@ impl CryptoProvider for XChaCha20Poly1305Provider {
         plaintext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         if nonce.len() != 24 {
-            return Err(CryptoError::InvalidKeyMaterial("XChaCha20-Poly1305 requires 24-byte nonce"));
+            return Err(CryptoError::InvalidKeyMaterial(
+                "XChaCha20-Poly1305 requires 24-byte nonce",
+            ));
         }
         let cipher = XChaCha20Poly1305::new(key.into());
         let xnonce = XNonce::from_slice(nonce);
@@ -91,7 +93,9 @@ impl CryptoProvider for XChaCha20Poly1305Provider {
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         if nonce.len() != 24 {
-            return Err(CryptoError::InvalidKeyMaterial("XChaCha20-Poly1305 requires 24-byte nonce"));
+            return Err(CryptoError::InvalidKeyMaterial(
+                "XChaCha20-Poly1305 requires 24-byte nonce",
+            ));
         }
         let cipher = XChaCha20Poly1305::new(key.into());
         let xnonce = XNonce::from_slice(nonce);
@@ -128,7 +132,9 @@ impl CryptoProvider for Aes256GcmProvider {
         plaintext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         if nonce.len() != 12 {
-            return Err(CryptoError::InvalidKeyMaterial("AES-256-GCM requires 12-byte nonce"));
+            return Err(CryptoError::InvalidKeyMaterial(
+                "AES-256-GCM requires 12-byte nonce",
+            ));
         }
         let cipher = Aes256Gcm::new(key.into());
         let gcm_nonce = AesNonce::from_slice(nonce);
@@ -151,7 +157,9 @@ impl CryptoProvider for Aes256GcmProvider {
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         if nonce.len() != 12 {
-            return Err(CryptoError::InvalidKeyMaterial("AES-256-GCM requires 12-byte nonce"));
+            return Err(CryptoError::InvalidKeyMaterial(
+                "AES-256-GCM requires 12-byte nonce",
+            ));
         }
         let cipher = Aes256Gcm::new(key.into());
         let gcm_nonce = AesNonce::from_slice(nonce);
