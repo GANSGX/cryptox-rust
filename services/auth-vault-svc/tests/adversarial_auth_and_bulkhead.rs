@@ -36,12 +36,9 @@ fn register_test_employee(
     let initial_vault =
         CloudKeyVault::seal_to_cloud_blob(&identity, &[], password, 1, profile).expect("vault");
 
-    let auth_vk = CloudKeyVault::derive_auth_verifying_key(
-        password,
-        &initial_vault.argon2_salt,
-        profile,
-    )
-    .expect("auth vk");
+    let auth_vk =
+        CloudKeyVault::derive_auth_verifying_key(password, &initial_vault.argon2_salt, profile)
+            .expect("auth vk");
 
     svc.register_user(RegisterUserRequest {
         tenant_id: tenant_id.to_vec(),
@@ -163,28 +160,18 @@ fn test_vault_version_rollback_and_cross_user_overwrite_attacks_blocked() {
         .expect("login m");
 
     // 1. Легитимное обновление сейфа Алисы до версии 2
-    let vault_v2 = CloudKeyVault::seal_to_cloud_blob(
-        &alice_identity,
-        &[],
-        b"AlicePass#1",
-        2,
-        profile,
-    )
-    .expect("seal v2");
+    let vault_v2 =
+        CloudKeyVault::seal_to_cloud_blob(&alice_identity, &[], b"AlicePass#1", 2, profile)
+            .expect("seal v2");
     assert_eq!(
         svc.push_vault_update(&alice_token, vault_v2.clone(), now_ms + 20),
         Ok(2)
     );
 
     // 2. АТАКА ОТКАТА ВЕРСИИ (Vault Rollback Attack): попытка залить старую версию v1 или повторно v2
-    let vault_v1 = CloudKeyVault::seal_to_cloud_blob(
-        &alice_identity,
-        &[],
-        b"AlicePass#1",
-        1,
-        profile,
-    )
-    .expect("seal v1");
+    let vault_v1 =
+        CloudKeyVault::seal_to_cloud_blob(&alice_identity, &[], b"AlicePass#1", 1, profile)
+            .expect("seal v1");
     assert_eq!(
         svc.push_vault_update(&alice_token, vault_v1, now_ms + 30)
             .err(),
@@ -203,14 +190,9 @@ fn test_vault_version_rollback_and_cross_user_overwrite_attacks_blocked() {
     );
 
     // 3. АТАКА ПЕРЕЗАПИСИ ЧУЖОГО СЕЙФА: Мэллори со своим токеном пытается перезаписать сейф Алисы (версией 3)
-    let mut forged_alice_v3 = CloudKeyVault::seal_to_cloud_blob(
-        &mallory_identity,
-        &[],
-        b"MalloryPass#2",
-        3,
-        profile,
-    )
-    .expect("seal v3");
+    let mut forged_alice_v3 =
+        CloudKeyVault::seal_to_cloud_blob(&mallory_identity, &[], b"MalloryPass#2", 3, profile)
+            .expect("seal v3");
     forged_alice_v3.user_id = alice_identity.user_id().to_vec();
 
     assert_eq!(
@@ -286,9 +268,11 @@ fn test_chaos_bulkhead_auth_service_crash_does_not_drop_active_chat_sessions() {
         Some(AuthVaultError::SessionRevoked)
     );
     // А Алиса продолжает работать без единого сбоя:
-    assert!(gateway_verifier
-        .verify_token(&alice_token, now_ms + 1001)
-        .is_ok());
+    assert!(
+        gateway_verifier
+            .verify_token(&alice_token, now_ms + 1001)
+            .is_ok()
+    );
 }
 
 proptest! {

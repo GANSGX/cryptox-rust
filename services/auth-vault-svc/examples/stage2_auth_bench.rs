@@ -49,12 +49,9 @@ fn main() {
         let bundle = identity.export_public_bundle().expect("bundle");
         let vault = CloudKeyVault::seal_to_cloud_blob(&identity, &[], password, 1, fast_profile)
             .expect("vault");
-        let auth_vk = CloudKeyVault::derive_auth_verifying_key(
-            password,
-            &vault.argon2_salt,
-            fast_profile,
-        )
-        .expect("auth vk");
+        let auth_vk =
+            CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, fast_profile)
+                .expect("auth vk");
 
         svc.register_user(RegisterUserRequest {
             tenant_id: tenant.to_vec(),
@@ -98,7 +95,10 @@ fn main() {
 
     println!("\n[1] Холодная проверка новых токенов (Полная проверка подписи Ed25519 на 1 ядро):");
     println!("    • Проверено новых токенов: {pool_size}");
-    println!("    • Пропускная способность:  {:.0} новых сессий/сек (на 1 ядро CPU)", cold_rps);
+    println!(
+        "    • Пропускная способность:  {:.0} новых сессий/сек (на 1 ядро CPU)",
+        cold_rps
+    );
     println!("    • Средняя задержка:        {:.2} мкс", cold_us);
 
     // ------------------------------------------------------------------
@@ -120,10 +120,19 @@ fn main() {
     let hot_rps = (hot_iters as f64) / elapsed_hot.as_secs_f64();
     let hot_ns = (elapsed_hot.as_nanos() as f64) / (hot_iters as f64);
 
-    println!("\n[2] Автономная проверка активных сессий на шлюзе (при ВЫКЛЮЧЕННОМ auth-vault-svc!):");
+    println!(
+        "\n[2] Автономная проверка активных сессий на шлюзе (при ВЫКЛЮЧЕННОМ auth-vault-svc!):"
+    );
     println!("    • Всего проверок:          {hot_iters}");
-    println!("    • Пропускная способность:  {:.0} проверок/сек (на 1 ядро CPU!)", hot_rps);
-    println!("    • Средняя задержка:        {:.0} наносекунд ({:.3} мкс)", hot_ns, hot_ns / 1000.0);
+    println!(
+        "    • Пропускная способность:  {:.0} проверок/сек (на 1 ядро CPU!)",
+        hot_rps
+    );
+    println!(
+        "    • Средняя задержка:        {:.0} наносекунд ({:.3} мкс)",
+        hot_ns,
+        hot_ns / 1000.0
+    );
 
     // ------------------------------------------------------------------
     // ТЕСТ 3: Утренний шторм облачной синхронизации (500 000 выдач EncryptedVaultBlob)
@@ -146,7 +155,10 @@ fn main() {
     let pull_us = (elapsed_pull.as_micros() as f64) / (pull_iters as f64);
 
     println!("\n[3] Утренний шторм синхронизации сейфов ключей (pull_vault — 500 000 запросов):");
-    println!("    • Пропускная способность:  {:.0} выдач сейфов/сек (на 1 ядро)", pull_rps);
+    println!(
+        "    • Пропускная способность:  {:.0} выдач сейфов/сек (на 1 ядро)",
+        pull_rps
+    );
     println!("    • Средняя задержка:        {:.2} мкс", pull_us);
     println!("==================================================================");
 }
