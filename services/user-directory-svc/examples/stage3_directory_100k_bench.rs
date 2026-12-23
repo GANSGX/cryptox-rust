@@ -55,7 +55,7 @@ fn main() {
     let now_ms = 1_700_000_000_000;
 
     // Сотрудник, от имени которого идет поиск
-    let searcher = AccountKeys::generate(tenant, "searcher_admin", now_ms);
+    let searcher = AccountKeys::generate(tenant, "searcher_admin", now_ms).expect("ключи");
     let record = shared_record(&auth_svc, &searcher);
     let token = onboard(&auth_svc, &searcher, &record, now_ms);
 
@@ -82,6 +82,7 @@ fn main() {
                     let username = format!("emp_{i:06}");
                     let display_name = format!("Employee #{i}");
                     let bundle = AccountKeys::generate(tenant, &username, now_ms)
+                        .expect("ключи")
                         .public()
                         .clone();
                     let uid = UserId::from_slice(&bundle.user_id).expect("id");

@@ -1,24 +1,16 @@
-//! `user-directory-svc` — Изолированный микросервис поиска сотрудников по `@username`
-//! и криптографического реестра публичных ключей (Key Transparency Log, IETF RFC 9750).
+//! `user-directory-svc`: поиск людей по `@username`.
 //!
-//! Архитектурные гарантии на масштабе 100 000+ сотрудников:
-//! 1. **Точный поиск за O(1)** через шардированный `DashMap` и **префиксный поиск за O(log N + K)**
-//!    через изолированное по `TenantId` префиксное B-дерево (`BTreeMap::range`).
-//! 2. **Строгая мульти-арендная изоляция (`Tenant Isolation`):** область поиска жестко берется
-//!    из криптографически проверенного `SignedSessionToken` вызывающего сотрудника. Сотрудник Компании А
-//!    физически не может найти или перечислить сотрудников Компании Б.
-//! 3. **Защита от MITM и подмены ключей (Key Transparency Log):**
-//!    - Каждый публикуемый `PublicKeyBundle` проверяется на корректность самоподписи `Ed25519`.
-//!    - При ротации ключа сотрудника версия `key_version` обязана строго возрастать (`old + 1`),
-//!      блокируя атаки отката ключей (`Key Downgrade Attack`).
-//!    - Каждая запись связывается в криптографическую цепочку `BLAKE3` (`transparency_log_hash`).
-//! 4. **Bulkhead-автономность:** проверка токенов выполняется локально через `AutonomousTokenVerifier`
-//!    (работает со 100% скоростью даже при полном падении `auth-vault-svc`).
+//! - Точный поиск идет по хеш-таблице, поиск по началу имени по отсортированному индексу.
+//! - Область поиска берется из подписанного токена: чужая организация не видна.
+//! - Ключи принимаются только с подписью владельца, замену подписывают прежние ключи.
+//! - Токены проверяются на месте, поэтому поиск работает и без сервиса входа.
+//!
+//! Что сервер не подменил ключи, доказывает открытый журнал (`key-log-svc`).
 
 mod error;
 
 use auth_vault_svc::AutonomousTokenVerifier;
-use cryptox_e2ee::verify_public_keys;
+use cryptox_e2ee::{verify_handover, verify_public_keys};
 use cryptox_proto::{
     DirectoryEntryProto, PublicKeyBundle, SearchUsersResponse, SignedSessionToken, TenantId, UserId,
 };
@@ -30,23 +22,14 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use subtle::ConstantTimeEq;
 
 /// Максимальное число результатов за один поисковый запрос (защита от скрейпинга и OOM).
 pub const MAX_DIRECTORY_SEARCH_LIMIT: usize = 50;
 
 pub use error::DirectoryError;
 
-/// Внутреннее состояние префиксного индекса и цепочки Key Transparency для одной компании (`TenantId`).
-#[derive(Default)]
-struct TenantDirectoryPartition {
-    /// Отсортированный индекс `username_lowercase -> UserId` для мгновенного префиксного поиска `BTreeMap::range`.
-    prefix_tree: BTreeMap<String, UserId>,
-    /// Текущий номер записи в журнале прозрачности ключей компании.
-    transparency_seq: u64,
-    /// Текущая вершина хеш-цепочки `BLAKE3` (`Key Transparency Head`).
-    transparency_head: [u8; 32],
-}
+/// Имена людей одной организации по алфавиту.
+type PrefixIndex = RwLock<BTreeMap<String, UserId>>;
 
 pub struct UserDirectoryService {
     verifier: AutonomousTokenVerifier,
@@ -54,8 +37,7 @@ pub struct UserDirectoryService {
     entries_by_id: DashMap<(TenantId, UserId), Arc<DirectoryEntryProto>>,
     /// Быстрый O(1) доступ к карточке сотрудника по точному `(TenantId, username_lowercase)`.
     entries_by_username: DashMap<(TenantId, String), Arc<DirectoryEntryProto>>,
-    /// Изолированные партиции компаний для префиксного поиска и цепочки Key Transparency.
-    tenant_partitions: DashMap<TenantId, Arc<RwLock<TenantDirectoryPartition>>>,
+    prefixes: DashMap<TenantId, Arc<PrefixIndex>>,
     /// Флаг симуляции падения `user-directory-svc` для Chaos/Bulkhead тестов.
     simulated_outage: AtomicBool,
 }
@@ -67,7 +49,7 @@ impl UserDirectoryService {
             verifier,
             entries_by_id: DashMap::with_capacity(65_536),
             entries_by_username: DashMap::with_capacity(65_536),
-            tenant_partitions: DashMap::new(),
+            prefixes: DashMap::new(),
             simulated_outage: AtomicBool::new(false),
         }
     }
@@ -113,34 +95,12 @@ impl UserDirectoryService {
         Ok(trimmed)
     }
 
-    /// Вычисляет очередное звено криптографической цепочки Key Transparency (`BLAKE3`).
-    fn compute_transparency_leaf_hash(
-        prev_head: &[u8; 32],
-        seq: u64,
-        tenant_id: TenantId,
-        user_id: UserId,
-        username: &str,
-        bundle: &PublicKeyBundle,
-    ) -> [u8; 32] {
-        let mut hasher = blake3::Hasher::new_derive_key("cryptox.key-transparency-chain.v1");
-        hasher.update(prev_head);
-        hasher.update(&seq.to_le_bytes());
-        hasher.update(tenant_id.as_bytes());
-        hasher.update(user_id.as_bytes());
-        hasher.update(username.as_bytes());
-        hasher.update(&bundle.key_version.to_le_bytes());
-        hasher.update(&bundle.ed25519_verifying_key);
-        hasher.update(&bundle.sealing_public_key);
-        hasher.update(&bundle.self_signature);
-        *hasher.finalize().as_bytes()
-    }
-
     /// Публикует или обновляет (ротирует) карточку и публичный пакет ключей `PublicKeyBundle` сотрудника.
     ///
     /// Проверяет:
     /// 1. Подлинность сессионного токена (или прямую системную синхронизацию при регистрации);
     /// 2. Самоподпись `Ed25519` внутри `PublicKeyBundle` (`UserIdentity::verify_peer_bundle`);
-    /// 3. Защиту от отката версии ключа (`KeyVersionRollback`) и подмены корневого ключа (`MITM`).
+    /// 3. Что новые ключи подписаны прежними и версия выросла ровно на один.
     pub fn publish_or_rotate_entry(
         &self,
         token: &SignedSessionToken,
@@ -190,57 +150,24 @@ impl UserDirectoryService {
             return Err(DirectoryError::UsernameConflict);
         }
 
-        if let Some(existing_by_id) = self.entries_by_id.get(&(tenant_id, user_id)) {
-            if let Some(old_bundle) = &existing_by_id.public_key_bundle {
-                // Корневой ключ цифровой подписи Ed25519 сравнивается за константное время (`subtle::ConstantTimeEq`)
-                let keys_match: bool = old_bundle
-                    .ed25519_verifying_key
-                    .as_slice()
-                    .ct_eq(bundle.ed25519_verifying_key.as_slice())
-                    .into();
-                if !keys_match {
-                    return Err(DirectoryError::IdentitySigningKeySubstitution);
-                }
-                // Версия ключа при ротации обязана строго увеличиться на 1
-                if bundle.key_version != old_bundle.key_version.saturating_add(1) {
-                    return Err(DirectoryError::KeyVersionRollback {
-                        current: old_bundle.key_version,
-                        attempted: bundle.key_version,
-                    });
-                }
+        if let Some(existing) = self.entries_by_id.get(&(tenant_id, user_id))
+            && let Some(old) = &existing.public_key_bundle
+        {
+            if bundle.key_version != old.key_version.saturating_add(1) {
+                return Err(DirectoryError::KeyVersionRollback {
+                    current: old.key_version,
+                    attempted: bundle.key_version,
+                });
             }
-        } else if bundle.key_version != 1 {
-            return Err(DirectoryError::KeyVersionRollback {
-                current: 0,
-                attempted: bundle.key_version,
-            });
+            verify_handover(old, &bundle)
+                .map_err(|_| DirectoryError::IdentitySigningKeySubstitution)?;
         }
 
-        // 3. Обновляем префиксное дерево и цепочку Key Transparency компании
-        let partition_lock = self
-            .tenant_partitions
-            .entry(tenant_id)
-            .or_insert_with(|| Arc::new(RwLock::new(TenantDirectoryPartition::default())))
-            .clone();
-
-        let (seq, new_head) = {
-            let mut part = partition_lock
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            part.transparency_seq = part.transparency_seq.saturating_add(1);
-            let seq = part.transparency_seq;
-            let new_head = Self::compute_transparency_leaf_hash(
-                &part.transparency_head,
-                seq,
-                tenant_id,
-                user_id,
-                &norm_username,
-                &bundle,
-            );
-            part.transparency_head = new_head;
-            part.prefix_tree.insert(norm_username.clone(), user_id);
-            (seq, new_head)
-        };
+        let index = self.prefixes.entry(tenant_id).or_default().clone();
+        index
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(norm_username.clone(), user_id);
 
         let entry = Arc::new(DirectoryEntryProto {
             tenant_id: tenant_id.to_vec(),
@@ -248,8 +175,6 @@ impl UserDirectoryService {
             username: norm_username.clone(),
             display_name: display_name.trim().to_string(),
             public_key_bundle: Some(bundle),
-            transparency_log_hash: new_head.to_vec(),
-            transparency_seq: seq,
         });
 
         self.entries_by_id
@@ -314,26 +239,17 @@ impl UserDirectoryService {
         let norm_prefix = Self::normalize_prefix(prefix)?;
         let capped_limit = limit.clamp(1, MAX_DIRECTORY_SEARCH_LIMIT);
 
-        let Some(partition_ref) = self.tenant_partitions.get(&claims.tenant_id) else {
-            return Ok(SearchUsersResponse {
-                entries: Vec::new(),
-                tenant_transparency_head: vec![0u8; 32],
-            });
+        let Some(index) = self.prefixes.get(&claims.tenant_id).map(|r| Arc::clone(&r)) else {
+            return Ok(SearchUsersResponse::default());
         };
-
-        let (matched_ids, head) = {
-            let part = partition_ref
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let ids: Vec<UserId> = part
-                .prefix_tree
-                .range(norm_prefix.clone()..)
-                .take_while(|(uname, _)| uname.starts_with(&norm_prefix))
-                .take(capped_limit)
-                .map(|(_, uid)| *uid)
-                .collect();
-            (ids, part.transparency_head)
-        };
+        let matched_ids: Vec<UserId> = index
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .range(norm_prefix.clone()..)
+            .take_while(|(name, _)| name.starts_with(&norm_prefix))
+            .take(capped_limit)
+            .map(|(_, id)| *id)
+            .collect();
 
         let mut results = Vec::with_capacity(matched_ids.len());
         for uid in matched_ids {
@@ -342,9 +258,6 @@ impl UserDirectoryService {
             }
         }
 
-        Ok(SearchUsersResponse {
-            entries: results,
-            tenant_transparency_head: head.to_vec(),
-        })
+        Ok(SearchUsersResponse { entries: results })
     }
 }

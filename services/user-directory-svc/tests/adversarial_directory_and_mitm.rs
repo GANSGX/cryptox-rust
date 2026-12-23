@@ -4,11 +4,12 @@
 
 use auth_vault_svc::AuthVaultService;
 use cryptox_e2ee::{
-    AccountKeys, E2eeError, NewMessage, create_chat_key, open_chat_key, open_message,
+    AccountKeys, E2eeError, KeyChain, NewMessage, create_chat_key, open_chat_key, open_message,
     password::Enrollment, seal_message,
 };
 use cryptox_proto::{
-    CredentialKind, DeviceId, RegisterUserRequest, SignedSessionToken, TenantId, UserId,
+    CredentialKind, DeviceId, PublicKeyChainProto, RegisterUserRequest, SignedSessionToken,
+    TenantId, UserId,
 };
 use std::sync::OnceLock;
 use user_directory_svc::{DirectoryError, UserDirectoryService};
@@ -31,7 +32,7 @@ fn shared_record() -> Vec<u8> {
             let reply = AuthVaultService::new()
                 .start_enrollment("shared", kind, &request)
                 .unwrap();
-            let keys = AccountKeys::generate(TenantId::new_v7(), "shared", NOW);
+            let keys = AccountKeys::generate(TenantId::new_v7(), "shared", NOW).unwrap();
             enrollment.finish(&keys, &reply).unwrap().record
         })
         .clone()
@@ -48,7 +49,7 @@ fn onboard(
     tenant: TenantId,
     username: &str,
 ) -> Member {
-    let keys = AccountKeys::generate(tenant, username, NOW);
+    let keys = AccountKeys::generate(tenant, username, NOW).unwrap();
     let (_, id) = auth
         .register_user(&RegisterUserRequest {
             public_key_bundle: Some(keys.public().clone()),
@@ -98,8 +99,11 @@ fn people_are_found_by_prefix_and_can_start_an_encrypted_chat() {
         media_ids: Vec::new(),
     };
     let envelope = seal_message(&anna.keys, &key, message, None, NOW).unwrap();
-    let key = open_chat_key(&boris.keys, to_anna, &record).unwrap();
-    let read = open_message(&boris.keys, to_anna, &key, &envelope).unwrap();
+    let to_anna = KeyChain::verify(&PublicKeyChainProto {
+        versions: vec![to_anna.clone()],
+    });
+    let key = open_chat_key(&boris.keys, &to_anna.unwrap(), &record).unwrap();
+    let read = open_message(&key, &envelope).unwrap();
     assert_eq!(read, "нашла тебя".as_bytes());
 }
 
