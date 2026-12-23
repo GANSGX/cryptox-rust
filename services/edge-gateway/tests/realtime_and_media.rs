@@ -154,7 +154,7 @@ async fn files_are_readable_only_in_their_chat_and_cannot_be_changed() {
     let left = srv
         .state
         .storage
-        .fetch_voice_chunks_range(srv.state.tenant_id, sent, 0, 1)
+        .fetch_media_chunks(srv.state.tenant_id, sent, 0, 1)
         .unwrap();
     assert!(left.0.is_empty());
 }
