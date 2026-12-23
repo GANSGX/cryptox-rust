@@ -9,6 +9,8 @@
 //!   `user-directory-svc` DOWN, `presence-receipts-svc` DOWN), все активные сотрудники продолжают
 //!   обмениваться сообщениями в риалтайме и синхронизировать историю чатов через `edge-gateway`!
 
+pub mod admin_commands;
+pub mod backups;
 mod client_wire_auth;
 pub mod cluster_mesh;
 pub mod config;
