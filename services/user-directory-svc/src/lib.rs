@@ -15,58 +15,27 @@
 //! 4. **Bulkhead-автономность:** проверка токенов выполняется локально через `AutonomousTokenVerifier`
 //!    (работает со 100% скоростью даже при полном падении `auth-vault-svc`).
 
-use auth_vault_svc::{AuthVaultError, AutonomousTokenVerifier};
-use cryptox_core::{CryptoError, UserIdentity};
+mod error;
+
+use auth_vault_svc::AutonomousTokenVerifier;
+use cryptox_core::UserIdentity;
 use cryptox_proto::{
-    DirectoryEntryProto, ProtoError, PublicKeyBundle, SearchUsersResponse, SignedSessionToken,
-    TenantId, UserId,
+    DirectoryEntryProto, PublicKeyBundle, SearchUsersResponse, SignedSessionToken, TenantId, UserId,
 };
 use dashmap::DashMap;
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
     },
 };
 use subtle::ConstantTimeEq;
-use thiserror::Error;
 
 /// Максимальное число результатов за один поисковый запрос (защита от скрейпинга и OOM).
 pub const MAX_DIRECTORY_SEARCH_LIMIT: usize = 50;
 
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum DirectoryError {
-    #[error("ошибка протокола: {0}")]
-    Proto(#[from] ProtoError),
-
-    #[error("криптографическая ошибка пакета ключей: {0}")]
-    Crypto(#[from] CryptoError),
-
-    #[error("ошибка авторизации токена: {0}")]
-    Auth(#[from] AuthVaultError),
-
-    #[error("сервис user-directory-svc временно недоступен (Simulated Outage)")]
-    ServiceUnavailable,
-
-    #[error("некорректный формат @username или поискового префикса")]
-    InvalidUsername,
-
-    #[error("конфликт @username: данный юзернейм уже занят другим сотрудником организации")]
-    UsernameConflict,
-
-    #[error("сотрудник не найден в каталоге организации")]
-    UserNotFound,
-
-    #[error("нарушение изоляции организации или владельца ключа (Unauthorized)")]
-    UnauthorizedKeyPublish,
-
-    #[error("атака отката версии ключа (Key Downgrade Attack): текущая версия {current}, попытка {attempted}")]
-    KeyVersionRollback { current: u64, attempted: u64 },
-
-    #[error("попытка подмены корневого ключа подписи Ed25519 без авторизованной ротации (MITM Blocked)")]
-    IdentitySigningKeySubstitution,
-}
+pub use error::DirectoryError;
 
 /// Внутреннее состояние префиксного индекса и цепочки Key Transparency для одной компании (`TenantId`).
 #[derive(Default)]
@@ -283,7 +252,8 @@ impl UserDirectoryService {
             transparency_seq: seq,
         });
 
-        self.entries_by_id.insert((tenant_id, user_id), entry.clone());
+        self.entries_by_id
+            .insert((tenant_id, user_id), entry.clone());
         self.entries_by_username
             .insert((tenant_id, norm_username), entry.clone());
 

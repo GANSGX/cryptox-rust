@@ -23,7 +23,10 @@ use cryptox_proto::{
 use dashmap::DashMap;
 use std::{
     collections::BTreeMap,
-    sync::{Arc, RwLock},
+    sync::{
+        Arc, OnceLock, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use thiserror::Error;
 use tokio::sync::broadcast;
@@ -34,6 +37,10 @@ pub const MAX_HISTORY_PAGE_LIMIT: usize = 100;
 /// Размер кольцевого буфера риалтайм-канала (`tokio::sync::broadcast`).
 pub const REALTIME_CHANNEL_CAPACITY: usize = 4096;
 
+/// Сколько свежих сообщений канала остается в памяти, когда полная история хранится на диске.
+const CACHED_MESSAGES_PER_CHANNEL: usize = 256;
+const MAX_CACHED_CHANNELS: usize = 20_000;
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MessagingError {
     #[error("ошибка протокола конверта: {0}")]
@@ -42,7 +49,9 @@ pub enum MessagingError {
     #[error("ошибка авторизации токена: {0}")]
     Auth(#[from] AuthVaultError),
 
-    #[error("попытка подделки отправителя или организации в конверте (Sender/Tenant Spoofing Blocked)")]
+    #[error(
+        "попытка подделки отправителя или организации в конверте (Sender/Tenant Spoofing Blocked)"
+    )]
     SenderOrTenantSpoofing,
 }
 
@@ -50,17 +59,33 @@ pub enum MessagingError {
 struct ChannelTimelinePartition {
     /// Упорядоченный по времени (`UUIDv7 MessageId`) журнал слепых конвертов для O(log N) курсорной пагинации.
     timeline: RwLock<BTreeMap<MessageId, Arc<EncryptedEnvelope>>>,
-    /// Неблокирующий риалтайм-канал `tokio::sync::broadcast` для мгновенной доставки онлайн-собеседникам.
-    realtime_tx: broadcast::Sender<Arc<EncryptedEnvelope>>,
+    /// Риалтайм-канал. Создается при первой подписке: буфер на 4096 мест слишком велик для каждого чата.
+    realtime_tx: OnceLock<broadcast::Sender<Arc<EncryptedEnvelope>>>,
 }
 
 impl ChannelTimelinePartition {
     fn new() -> Self {
-        let (realtime_tx, _) = broadcast::channel(REALTIME_CHANNEL_CAPACITY);
         Self {
             timeline: RwLock::new(BTreeMap::new()),
-            realtime_tx,
+            realtime_tx: OnceLock::new(),
         }
+    }
+
+    fn store(&self, id: MessageId, envelope: Arc<EncryptedEnvelope>, is_bounded: bool) {
+        let mut timeline = self
+            .timeline
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        timeline.insert(id, envelope);
+        if is_bounded && timeline.len() > CACHED_MESSAGES_PER_CHANNEL {
+            timeline.pop_first();
+        }
+    }
+
+    fn has_subscribers(&self) -> bool {
+        self.realtime_tx
+            .get()
+            .is_some_and(|tx| tx.receiver_count() > 0)
     }
 }
 
@@ -70,6 +95,8 @@ pub struct MessagingService {
     dedup_index: DashMap<(TenantId, ChannelId, MessageId), u64>,
     /// Шардированная таблица каналов `(TenantId, ChannelId) -> Arc<ChannelTimelinePartition>`.
     channels: DashMap<(TenantId, ChannelId), Arc<ChannelTimelinePartition>>,
+    /// Память держит только свежие сообщения, полная история лежит на диске.
+    bounded_cache: AtomicBool,
 }
 
 impl MessagingService {
@@ -79,7 +106,17 @@ impl MessagingService {
             verifier,
             dedup_index: DashMap::with_capacity(65_536),
             channels: DashMap::with_capacity(16_384),
+            bounded_cache: AtomicBool::new(false),
         }
+    }
+
+    /// Ограничивает память. Включать, только если каждое сообщение сохраняется еще и на диск.
+    pub fn enable_bounded_cache(&self) {
+        self.bounded_cache.store(true, Ordering::Relaxed);
+    }
+
+    fn is_bounded(&self) -> bool {
+        self.bounded_cache.load(Ordering::Relaxed)
     }
 
     fn get_or_create_channel(
@@ -87,6 +124,9 @@ impl MessagingService {
         tenant_id: TenantId,
         channel_id: ChannelId,
     ) -> Arc<ChannelTimelinePartition> {
+        if self.is_bounded() && self.channels.len() >= MAX_CACHED_CHANNELS {
+            self.channels.retain(|_, part| part.has_subscribers());
+        }
         self.channels
             .entry((tenant_id, channel_id))
             .or_insert_with(|| Arc::new(ChannelTimelinePartition::new()))
@@ -102,7 +142,10 @@ impl MessagingService {
     ) -> Result<broadcast::Receiver<Arc<EncryptedEnvelope>>, MessagingError> {
         let claims = self.verifier.verify_token(token, now_ms)?;
         let part = self.get_or_create_channel(claims.tenant_id, channel_id);
-        Ok(part.realtime_tx.subscribe())
+        Ok(part
+            .realtime_tx
+            .get_or_init(|| broadcast::channel(REALTIME_CHANNEL_CAPACITY).0)
+            .subscribe())
     }
 
     /// Принимает, дедуплицирует, сохраняет в облачную историю и мгновенно рассылает в риалтайме
@@ -162,17 +205,13 @@ impl MessagingService {
         let partition = self.get_or_create_channel(env_tenant, env_channel);
 
         // 1. Записываем в упорядоченный UUIDv7 журнал облачной истории канала
-        {
-            let mut timeline = partition
-                .timeline
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            timeline.insert(env_msg_id, arc_env.clone());
-        }
+        partition.store(env_msg_id, arc_env.clone(), self.is_bounded());
 
         // 2. Мгновенный неблокирующий fan-out всем онлайн-участникам чата
         // (если онлайн-слушателей сейчас 0, ошибка SendError игнорируется — сообщение уже в истории)
-        let _ = partition.realtime_tx.send(arc_env);
+        if let Some(tx) = partition.realtime_tx.get() {
+            let _ = tx.send(arc_env);
+        }
 
         Ok(SendMessageAckProto {
             channel_id: env_channel.to_vec(),
@@ -203,14 +242,7 @@ impl MessagingService {
         }
 
         let partition = self.get_or_create_channel(env_tenant, env_channel);
-        let arc_env = Arc::new(updated_envelope);
-        {
-            let mut timeline = partition
-                .timeline
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            timeline.insert(env_msg_id, arc_env);
-        }
+        partition.store(env_msg_id, Arc::new(updated_envelope), self.is_bounded());
         Ok(())
     }
 

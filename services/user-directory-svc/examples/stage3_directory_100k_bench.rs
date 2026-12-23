@@ -42,14 +42,9 @@ fn main() {
     );
     let template_bundle: PublicKeyBundle =
         searcher_identity.export_public_bundle().expect("bundle");
-    let vault = CloudKeyVault::seal_to_cloud_blob(
-        &searcher_identity,
-        &[],
-        b"Pass",
-        1,
-        fast_profile,
-    )
-    .expect("vault");
+    let vault =
+        CloudKeyVault::seal_to_cloud_blob(&searcher_identity, &[], b"Pass", 1, fast_profile)
+            .expect("vault");
     let auth_vk =
         CloudKeyVault::derive_auth_verifying_key(b"Pass", &vault.argon2_salt, fast_profile)
             .expect("vk");
@@ -154,10 +149,19 @@ fn main() {
     let exact_rps = (exact_iters as f64) / elapsed_exact.as_secs_f64();
     let exact_ns = (elapsed_exact.as_nanos() as f64) / (exact_iters as f64);
 
-    println!("\n[1] Точный поиск @username по базе в 100 000 сотрудников (get_by_username + Token Verify):");
+    println!(
+        "\n[1] Точный поиск @username по базе в 100 000 сотрудников (get_by_username + Token Verify):"
+    );
     println!("    • Запросов:                {exact_iters}");
-    println!("    • Пропускная способность:  {:.0} запросов/сек (на 1 ядро CPU)", exact_rps);
-    println!("    • Средняя задержка:        {:.0} нс ({:.2} мкс)", exact_ns, exact_ns / 1000.0);
+    println!(
+        "    • Пропускная способность:  {:.0} запросов/сек (на 1 ядро CPU)",
+        exact_rps
+    );
+    println!(
+        "    • Средняя задержка:        {:.0} нс ({:.2} мкс)",
+        exact_ns,
+        exact_ns / 1000.0
+    );
 
     // ------------------------------------------------------------------
     // ТЕСТ 2: Префиксный поиск (автодополнение в строке поиска по 100 000 сотрудников)
@@ -185,9 +189,17 @@ fn main() {
     let prefix_rps = (prefix_iters as f64) / elapsed_prefix.as_secs_f64();
     let prefix_us = (elapsed_prefix.as_micros() as f64) / (prefix_iters as f64);
 
-    println!("\n[2] Префиксный поиск @emp_XXXX по B-дереву из 100 000 сотрудников (search_by_prefix top-10):");
+    println!(
+        "\n[2] Префиксный поиск @emp_XXXX по B-дереву из 100 000 сотрудников (search_by_prefix top-10):"
+    );
     println!("    • Запросов:                {prefix_iters}");
-    println!("    • Пропускная способность:  {:.0} поисковых запросов/сек (на 1 ядро CPU)", prefix_rps);
-    println!("    • Средняя задержка:        {:.2} мкс (в 1000 раз быстрее SLA 5 мс!)", prefix_us);
+    println!(
+        "    • Пропускная способность:  {:.0} поисковых запросов/сек (на 1 ядро CPU)",
+        prefix_rps
+    );
+    println!(
+        "    • Средняя задержка:        {:.2} мкс (в 1000 раз быстрее SLA 5 мс!)",
+        prefix_us
+    );
     println!("==================================================================");
 }

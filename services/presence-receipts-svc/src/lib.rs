@@ -118,13 +118,16 @@ impl PresenceReceiptsService {
         let claims = self.verifier.verify_token(token, now_ms)?;
         let key = (claims.tenant_id, channel_id, target_user_id);
 
-        Ok(self.read_watermarks.get(&key).map(|w| ReadReceiptWatermarkProto {
-            tenant_id: claims.tenant_id.to_vec(),
-            channel_id: channel_id.to_vec(),
-            user_id: target_user_id.to_vec(),
-            last_read_message_id: w.last_read_message_id.to_vec(),
-            updated_at_ms: w.updated_at_ms,
-        }))
+        Ok(self
+            .read_watermarks
+            .get(&key)
+            .map(|w| ReadReceiptWatermarkProto {
+                tenant_id: claims.tenant_id.to_vec(),
+                channel_id: channel_id.to_vec(),
+                user_id: target_user_id.to_vec(),
+                last_read_message_id: w.last_read_message_id.to_vec(),
+                updated_at_ms: w.updated_at_ms,
+            }))
     }
 
     /// Обновляет онлайн-статус сотрудника в памяти (с защитой от Unbounded Memory DoS).

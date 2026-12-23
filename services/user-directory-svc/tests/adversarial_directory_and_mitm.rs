@@ -8,8 +8,7 @@
 
 use auth_vault_svc::AuthVaultService;
 use cryptox_core::{
-    Argon2Profile, ChatSession, CloudKeyVault, CryptoError, UserIdentity,
-    XChaCha20Poly1305Provider,
+    Argon2Profile, ChatSession, CloudKeyVault, CryptoError, UserIdentity, XChaCha20Poly1305Provider,
 };
 use cryptox_proto::{
     CipherSuiteId, DeviceId, EncryptionPolicy, RegisterUserRequest, SignedSessionToken, TenantId,
@@ -44,9 +43,8 @@ fn onboard_employee(
     let bundle = identity.export_public_bundle().expect("bundle");
     let vault =
         CloudKeyVault::seal_to_cloud_blob(&identity, &[], password, 1, profile).expect("vault");
-    let auth_vk =
-        CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, profile)
-            .expect("auth vk");
+    let auth_vk = CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, profile)
+        .expect("auth vk");
 
     auth_svc
         .register_user(RegisterUserRequest {
