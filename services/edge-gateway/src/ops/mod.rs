@@ -12,6 +12,7 @@ mod message_changes;
 pub mod password_policy;
 mod payload;
 mod receipts;
+mod sealed;
 mod search;
 mod send;
 
@@ -60,6 +61,10 @@ pub fn execute(state: &GatewayState, req: &ClientWireRequestProto) -> ClientWire
         Some(ClientWireOp::UploadVoiceChunk) => media::upload_chunk(state, req),
         Some(ClientWireOp::FetchVoiceChunks) => media::fetch_chunks(state, req),
         Some(ClientWireOp::DiscardVoiceUpload) => media::discard_upload(state, req),
+        Some(ClientWireOp::PublishKeyPackages) => sealed::publish_key_packages(state, req),
+        Some(ClientWireOp::ClaimKeyPackages) => sealed::claim_key_packages(state, req),
+        Some(ClientWireOp::SendSealed) => sealed::send(state, req),
+        Some(ClientWireOp::FetchSealed) => sealed::fetch(state, req),
         None | Some(ClientWireOp::Unspecified) => {
             Err("Неизвестный код операции Protobuf".to_string())
         }

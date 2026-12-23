@@ -55,6 +55,7 @@ impl ServerConfig {
                 demo_accounts: flag("CRYPTOX_DEMO_ACCOUNTS"),
                 diagnostics: flag("CRYPTOX_ENABLE_DIAGNOSTICS"),
                 trust_proxy: flag("CRYPTOX_TRUST_PROXY"),
+                e2ee_preview: flag("CRYPTOX_ENABLE_E2EE_PREVIEW"),
                 auth_attempts_per_minute,
                 ..defaults
             },

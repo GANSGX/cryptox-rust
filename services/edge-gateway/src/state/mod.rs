@@ -65,6 +65,8 @@ pub struct StateOptions {
     pub auth_attempts_per_minute: u32,
     /// Брать адрес клиента из `X-Forwarded-For`. Включать только за своим прокси.
     pub trust_proxy: bool,
+    /// Операции сквозного шифрования. Чат на них еще не переведен.
+    pub e2ee_preview: bool,
 }
 
 impl Default for StateOptions {
@@ -76,6 +78,7 @@ impl Default for StateOptions {
             password_profile: Argon2Profile::production_owasp_l3(),
             auth_attempts_per_minute: 60,
             trust_proxy: false,
+            e2ee_preview: false,
         }
     }
 }
@@ -101,6 +104,7 @@ pub struct GatewayState {
     pub password_profile: Argon2Profile,
     pub diagnostics: bool,
     pub trust_proxy: bool,
+    pub e2ee_preview: bool,
     pub auth_down: AtomicBool,
     pub directory_down: AtomicBool,
     pub presence_down: AtomicBool,
@@ -144,6 +148,7 @@ impl GatewayState {
             password_profile: options.password_profile,
             diagnostics: options.diagnostics,
             trust_proxy: options.trust_proxy,
+            e2ee_preview: options.e2ee_preview,
             auth_down: AtomicBool::new(false),
             directory_down: AtomicBool::new(false),
             presence_down: AtomicBool::new(false),
