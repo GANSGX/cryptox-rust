@@ -1,123 +1,106 @@
-import protobuf from "protobufjs";
+import type { MessageSchema } from "./protoTable";
 
-// Схема Protobuf v3: совпадает 1-в-1 по тегам с `crates/cryptox-proto/src/client_wire.rs`.
-export const ClientWireRequestProtoType = new protobuf.Type("ClientWireRequestProto")
-  .add(new protobuf.Field("op", 1, "int32"))
-  .add(new protobuf.Field("caller_username", 2, "string"))
-  .add(new protobuf.Field("peer_username", 3, "string"))
-  .add(new protobuf.Field("email", 4, "string"))
-  .add(new protobuf.Field("display_name", 5, "string"))
-  .add(new protobuf.Field("password", 6, "string"))
-  .add(new protobuf.Field("recovery_key", 7, "string"))
-  .add(new protobuf.Field("domain", 8, "string"))
-  .add(new protobuf.Field("search_query", 9, "string"))
-  .add(new protobuf.Field("plaintext_message", 10, "string"))
-  .add(new protobuf.Field("target_message_id_short", 11, "string"))
-  .add(new protobuf.Field("reply_to_message_id_short", 12, "string"))
-  .add(new protobuf.Field("reply_to_sender", 13, "string"))
-  .add(new protobuf.Field("reply_to_text", 14, "string"))
-  .add(new protobuf.Field("delete_for_everyone", 15, "bool"))
-  .add(new protobuf.Field("date_from_ms", 16, "uint64"))
-  .add(new protobuf.Field("date_to_ms", 17, "uint64"))
-  .add(new protobuf.Field("before_message_id_short", 18, "string"))
-  .add(new protobuf.Field("limit", 19, "uint32"))
-  .add(new protobuf.Field("voice_media_id", 20, "string"))
-  .add(new protobuf.Field("voice_chunk_index", 21, "uint32"))
-  .add(new protobuf.Field("voice_total_chunks", 22, "uint32"))
-  .add(new protobuf.Field("voice_chunk_data", 23, "bytes"))
-  .add(new protobuf.Field("voice_duration_ms", 24, "uint32"))
-  .add(new protobuf.Field("voice_mime_type", 25, "string"))
-  .add(new protobuf.Field("voice_total_bytes", 26, "uint32"))
-  .add(new protobuf.Field("voice_waveform", 27, "bytes"))
-  .add(new protobuf.Field("attachment_media_id", 28, "string"))
-  .add(new protobuf.Field("attachment_kind", 29, "string"))
-  .add(new protobuf.Field("attachment_file_name", 30, "string"))
-  .add(new protobuf.Field("attachment_mime_type", 31, "string"))
-  .add(new protobuf.Field("attachment_total_bytes", 32, "uint64"))
-  .add(new protobuf.Field("attachment_total_chunks", 33, "uint32"))
-  .add(new protobuf.Field("attachment_width", 34, "uint32"))
-  .add(new protobuf.Field("attachment_height", 35, "uint32"))
-  .add(new protobuf.Field("attachment_duration_ms", 36, "uint32"))
-  .add(new protobuf.Field("attachment_thumb_jpeg", 37, "bytes"));
+// Номера полей совпадают с `crates/cryptox-proto/src/client_wire.rs`.
+// Поля, которые клиенту не нужны, здесь не перечислены: при чтении они пропускаются.
 
-const ClientDirectoryPeerProtoType = new protobuf.Type("ClientDirectoryPeerProto")
-  .add(new protobuf.Field("username", 1, "string"))
-  .add(new protobuf.Field("display_name", 2, "string"))
-  .add(new protobuf.Field("key_version", 3, "uint64"))
-  .add(new protobuf.Field("transparency_seq", 4, "uint64"))
-  .add(new protobuf.Field("ed25519_pub_hex_short", 5, "string"))
-  .add(new protobuf.Field("x25519_pub_hex_short", 6, "string"))
-  .add(new protobuf.Field("device_number", 7, "uint32"))
-  .add(new protobuf.Field("vault_version", 8, "uint64"))
-  .add(new protobuf.Field("is_online", 9, "bool"))
-  .add(new protobuf.Field("last_seen_ms", 10, "uint64"));
+const MESSAGE_ITEM_SCHEMA: MessageSchema = {
+  sender_username: { tag: 1, type: "string" },
+  ratchet_step: { tag: 2, type: "uint" },
+  message_id_short: { tag: 3, type: "string" },
+  timestamp_ms: { tag: 4, type: "uint" },
+  is_read_by_peer: { tag: 5, type: "bool" },
+  decrypted_text: { tag: 6, type: "string" },
+  reply_to_message_id_short: { tag: 11, type: "string" },
+  reply_to_sender: { tag: 12, type: "string" },
+  reply_to_text: { tag: 13, type: "string" },
+  is_edited: { tag: 14, type: "bool" },
+  voice_media_id: { tag: 15, type: "string" },
+  voice_duration_ms: { tag: 16, type: "uint" },
+  voice_mime_type: { tag: 17, type: "string" },
+  voice_total_chunks: { tag: 18, type: "uint" },
+  voice_total_bytes: { tag: 19, type: "uint" },
+  voice_waveform: { tag: 20, type: "bytes" },
+  attachment_media_id: { tag: 21, type: "string" },
+  attachment_kind: { tag: 22, type: "string" },
+  attachment_file_name: { tag: 23, type: "string" },
+  attachment_mime_type: { tag: 24, type: "string" },
+  attachment_total_bytes: { tag: 25, type: "uint" },
+  attachment_total_chunks: { tag: 26, type: "uint" },
+  attachment_width: { tag: 27, type: "uint" },
+  attachment_height: { tag: 28, type: "uint" },
+  attachment_duration_ms: { tag: 29, type: "uint" },
+  attachment_thumb_jpeg: { tag: 30, type: "bytes" },
+};
 
-const ClientDecryptedMessageItemProtoType = new protobuf.Type("ClientDecryptedMessageItemProto")
-  .add(new protobuf.Field("sender_username", 1, "string"))
-  .add(new protobuf.Field("ratchet_step", 2, "uint64"))
-  .add(new protobuf.Field("message_id_short", 3, "string"))
-  .add(new protobuf.Field("timestamp_ms", 4, "uint64"))
-  .add(new protobuf.Field("is_read_by_peer", 5, "bool"))
-  .add(new protobuf.Field("decrypted_text", 6, "string"))
-  .add(new protobuf.Field("wire_bytes_len", 7, "uint32"))
-  .add(new protobuf.Field("nonce_hex", 8, "string"))
-  .add(new protobuf.Field("ciphertext_hex", 9, "string"))
-  .add(new protobuf.Field("signature_hex_short", 10, "string"))
-  .add(new protobuf.Field("reply_to_message_id_short", 11, "string"))
-  .add(new protobuf.Field("reply_to_sender", 12, "string"))
-  .add(new protobuf.Field("reply_to_text", 13, "string"))
-  .add(new protobuf.Field("is_edited", 14, "bool"))
-  .add(new protobuf.Field("voice_media_id", 15, "string"))
-  .add(new protobuf.Field("voice_duration_ms", 16, "uint32"))
-  .add(new protobuf.Field("voice_mime_type", 17, "string"))
-  .add(new protobuf.Field("voice_total_chunks", 18, "uint32"))
-  .add(new protobuf.Field("voice_total_bytes", 19, "uint32"))
-  .add(new protobuf.Field("voice_waveform", 20, "bytes"))
-  .add(new protobuf.Field("attachment_media_id", 21, "string"))
-  .add(new protobuf.Field("attachment_kind", 22, "string"))
-  .add(new protobuf.Field("attachment_file_name", 23, "string"))
-  .add(new protobuf.Field("attachment_mime_type", 24, "string"))
-  .add(new protobuf.Field("attachment_total_bytes", 25, "uint64"))
-  .add(new protobuf.Field("attachment_total_chunks", 26, "uint32"))
-  .add(new protobuf.Field("attachment_width", 27, "uint32"))
-  .add(new protobuf.Field("attachment_height", 28, "uint32"))
-  .add(new protobuf.Field("attachment_duration_ms", 29, "uint32"))
-  .add(new protobuf.Field("attachment_thumb_jpeg", 30, "bytes"));
+const DIRECTORY_PEER_SCHEMA: MessageSchema = {
+  username: { tag: 1, type: "string" },
+  display_name: { tag: 2, type: "string" },
+  is_online: { tag: 9, type: "bool" },
+  last_seen_ms: { tag: 10, type: "uint" },
+  last_message: { tag: 11, type: MESSAGE_ITEM_SCHEMA },
+  unread_count: { tag: 12, type: "uint" },
+};
 
-export const ClientWireResponseProtoType = new protobuf.Type("ClientWireResponseProto")
-  .add(new protobuf.Field("ok", 1, "bool"))
-  .add(new protobuf.Field("error_message", 2, "string"))
-  .add(new protobuf.Field("username", 3, "string"))
-  .add(new protobuf.Field("display_name", 4, "string"))
-  .add(new protobuf.Field("recovery_key", 5, "string"))
-  .add(new protobuf.Field("channel_id_hex", 6, "string"))
-  .add(new protobuf.Field("wire_bytes_len", 7, "uint32"))
-  .add(new protobuf.Field("ratchet_step", 8, "uint64"))
-  .add(new protobuf.Field("device_number", 9, "uint32"))
-  .add(new protobuf.Field("vault_version", 10, "uint64"))
-  .add(new protobuf.Field("storage_l1_hits", 11, "uint64"))
-  .add(new protobuf.Field("storage_l2_reads", 12, "uint64"))
-  .add(new protobuf.Field("storage_disk_commits", 13, "uint64"))
-  .add(new protobuf.Field("storage_records_written", 14, "uint64"))
-  .add(new protobuf.Field("absorbed_sidecar_failures", 15, "uint64"))
-  .add(new protobuf.Field("peers", 16, "ClientDirectoryPeerProto", "repeated"))
-  .add(new protobuf.Field("messages", 17, "ClientDecryptedMessageItemProto", "repeated"))
-  .add(new protobuf.Field("has_more", 18, "bool"))
-  .add(new protobuf.Field("next_before_message_id_short", 19, "string"))
-  .add(new protobuf.Field("voice_media_id", 20, "string"))
-  .add(new protobuf.Field("voice_chunks", 21, "bytes", "repeated"))
-  .add(new protobuf.Field("voice_total_chunks", 22, "uint32"));
+export const REQUEST_SCHEMA: MessageSchema = {
+  op: { tag: 1, type: "uint" },
+  caller_username: { tag: 2, type: "string" },
+  peer_username: { tag: 3, type: "string" },
+  email: { tag: 4, type: "string" },
+  display_name: { tag: 5, type: "string" },
+  password: { tag: 6, type: "string" },
+  recovery_key: { tag: 7, type: "string" },
+  domain: { tag: 8, type: "string" },
+  search_query: { tag: 9, type: "string" },
+  plaintext_message: { tag: 10, type: "string" },
+  target_message_id_short: { tag: 11, type: "string" },
+  reply_to_message_id_short: { tag: 12, type: "string" },
+  reply_to_sender: { tag: 13, type: "string" },
+  reply_to_text: { tag: 14, type: "string" },
+  delete_for_everyone: { tag: 15, type: "bool" },
+  date_from_ms: { tag: 16, type: "uint" },
+  date_to_ms: { tag: 17, type: "uint" },
+  before_message_id_short: { tag: 18, type: "string" },
+  limit: { tag: 19, type: "uint" },
+  voice_media_id: { tag: 20, type: "string" },
+  voice_chunk_index: { tag: 21, type: "uint" },
+  voice_total_chunks: { tag: 22, type: "uint" },
+  voice_chunk_data: { tag: 23, type: "bytes" },
+  voice_duration_ms: { tag: 24, type: "uint" },
+  voice_mime_type: { tag: 25, type: "string" },
+  voice_total_bytes: { tag: 26, type: "uint" },
+  voice_waveform: { tag: 27, type: "bytes" },
+  attachment_media_id: { tag: 28, type: "string" },
+  attachment_kind: { tag: 29, type: "string" },
+  attachment_file_name: { tag: 30, type: "string" },
+  attachment_mime_type: { tag: 31, type: "string" },
+  attachment_total_bytes: { tag: 32, type: "uint" },
+  attachment_total_chunks: { tag: 33, type: "uint" },
+  attachment_width: { tag: 34, type: "uint" },
+  attachment_height: { tag: 35, type: "uint" },
+  attachment_duration_ms: { tag: 36, type: "uint" },
+  attachment_thumb_jpeg: { tag: 37, type: "bytes" },
+};
 
-export const ClientWireWsEventProtoType = new protobuf.Type("ClientWireWsEventProto")
-  .add(new protobuf.Field("event_type", 1, "string"))
-  .add(new protobuf.Field("sender", 2, "string"))
-  .add(new protobuf.Field("recipient", 3, "string"))
-  .add(new protobuf.Field("wire_bytes_len", 4, "uint32"))
-  .add(new protobuf.Field("timestamp_ms", 5, "uint64"));
+export const RESPONSE_SCHEMA: MessageSchema = {
+  ok: { tag: 1, type: "bool" },
+  error_message: { tag: 2, type: "string" },
+  username: { tag: 3, type: "string" },
+  display_name: { tag: 4, type: "string" },
+  recovery_key: { tag: 5, type: "string" },
+  ratchet_step: { tag: 8, type: "uint" },
+  peers: { tag: 16, type: DIRECTORY_PEER_SCHEMA, repeated: true },
+  messages: { tag: 17, type: MESSAGE_ITEM_SCHEMA, repeated: true },
+  has_more: { tag: 18, type: "bool" },
+  next_before_message_id_short: { tag: 19, type: "string" },
+  voice_media_id: { tag: 20, type: "string" },
+  voice_chunks: { tag: 21, type: "bytes", repeated: true },
+  voice_total_chunks: { tag: 22, type: "uint" },
+};
 
-const root = new protobuf.Root();
-root.add(ClientWireRequestProtoType);
-root.add(ClientDirectoryPeerProtoType);
-root.add(ClientDecryptedMessageItemProtoType);
-root.add(ClientWireResponseProtoType);
-root.add(ClientWireWsEventProtoType);
+export const WS_EVENT_SCHEMA: MessageSchema = {
+  event_type: { tag: 1, type: "string" },
+  sender: { tag: 2, type: "string" },
+  recipient: { tag: 3, type: "string" },
+  wire_bytes_len: { tag: 4, type: "uint" },
+  timestamp_ms: { tag: 5, type: "uint" },
+};

@@ -1,6 +1,7 @@
 import {
   decodeClientWireResponse,
   encodeClientWireRequest,
+  failedResponse,
 } from "./proto/wireCodec";
 import type { ClientWireRequest, ClientWireResponse } from "./proto/wireTypes";
 
@@ -41,18 +42,34 @@ export function generateVoiceMediaIdHex(): string {
 
 export const generateMediaIdHex = generateVoiceMediaIdHex;
 
+/** Событие `window`: сервер больше не признает сессию этой вкладки. */
+export const SESSION_EXPIRED_EVENT = "cryptox:session-expired";
+
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/** Вызов сервера. Не бросает исключений: любой сбой виден как `ok: false` с текстом ошибки. */
 export async function callClientWireProtobuf(
   req: ClientWireRequest,
 ): Promise<ClientWireResponse> {
-  const wirePayload = encodeClientWireRequest(req);
-  const res = await fetch("/rpc/v1/client-wire", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-protobuf",
-      Accept: "application/x-protobuf",
-    },
-    body: wirePayload,
-  });
-  const arrayBuf = await res.arrayBuffer();
-  return decodeClientWireResponse(new Uint8Array(arrayBuf));
+  try {
+    const res = await fetch("/rpc/v1/client-wire", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-protobuf",
+        Accept: "application/x-protobuf",
+      },
+      body: encodeClientWireRequest(req) as BodyInit,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (res.status === 401) {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
+    // Ответ прокси или ограничителя размера приходит обычным текстом
+    if (!res.headers.get("content-type")?.includes("application/x-protobuf")) {
+      return failedResponse(`Сервер отклонил запрос (${res.status})`, res.status >= 500);
+    }
+    return decodeClientWireResponse(new Uint8Array(await res.arrayBuffer()));
+  } catch {
+    return failedResponse("Нет связи с сервером. Проверьте подключение", true);
+  }
 }

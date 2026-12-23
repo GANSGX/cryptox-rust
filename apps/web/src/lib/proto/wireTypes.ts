@@ -66,14 +66,11 @@ export interface ClientWireRequest {
 export interface ClientDirectoryPeer {
   username: string;
   display_name: string;
-  key_version: number;
-  transparency_seq: number;
-  ed25519_pub_hex_short: string;
-  x25519_pub_hex_short: string;
-  device_number: number;
-  vault_version: number;
   is_online: boolean;
   last_seen_ms: number;
+  /** Последнее сообщение чата, приходит только в списке чатов. */
+  last_message?: ClientDecryptedMessageItem;
+  unread_count: number;
 }
 
 export interface ClientDecryptedMessageItem {
@@ -83,10 +80,6 @@ export interface ClientDecryptedMessageItem {
   timestamp_ms: number;
   is_read_by_peer: boolean;
   decrypted_text: string;
-  wire_bytes_len: number;
-  nonce_hex: string;
-  ciphertext_hex: string;
-  signature_hex_short: string;
   reply_to_message_id_short: string;
   reply_to_sender: string;
   reply_to_text: string;
@@ -110,21 +103,14 @@ export interface ClientDecryptedMessageItem {
 }
 
 export interface ClientWireResponse {
+  /** Ответ не получен: сервер недоступен или запрос не дошел. */
+  is_offline: boolean;
   ok: boolean;
   error_message: string;
   username: string;
   display_name: string;
   recovery_key: string;
-  channel_id_hex: string;
-  wire_bytes_len: number;
   ratchet_step: number;
-  device_number: number;
-  vault_version: number;
-  storage_l1_hits: number;
-  storage_l2_reads: number;
-  storage_disk_commits: number;
-  storage_records_written: number;
-  absorbed_sidecar_failures: number;
   peers: ClientDirectoryPeer[];
   messages: ClientDecryptedMessageItem[];
   has_more: boolean;
