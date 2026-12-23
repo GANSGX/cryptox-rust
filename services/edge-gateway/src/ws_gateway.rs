@@ -12,7 +12,10 @@ use axum::{
 use cryptox_proto::ClientWireWsEventProto;
 use prost::Message;
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::broadcast::error::RecvError, time::Instant};
+use tokio::{
+    sync::broadcast::error::RecvError,
+    time::{Instant, timeout},
+};
 
 /// Проверка сессии заодно шлет `Ping`, чтобы оборванное соединение не числилось «в сети».
 const SESSION_RECHECK_INTERVAL: Duration = Duration::from_secs(15);
@@ -20,6 +23,8 @@ const DEAD_PEER_TIMEOUT: Duration = Duration::from_secs(50);
 /// Больше событий «печатает» за секунду от одного сокета не рассылается.
 const MAX_CLIENT_SIGNALS_PER_SEC: u32 = 20;
 const MAX_SOCKETS_PER_USER: usize = 32;
+/// Клиент, который столько не читает, отключается: после переподключения он догонит историю.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_FRAME_BYTES: usize = 4 * 1024;
 
 pub async fn ws_upgrade_handler(
@@ -76,20 +81,24 @@ struct Connection<'a> {
 }
 
 impl<'a> Connection<'a> {
-    fn open(state: &'a GatewayState, username: &'a str) -> Self {
+    /// `None`, если у человека уже слишком много соединений.
+    fn open(state: &'a GatewayState, username: &'a str) -> Option<Self> {
         let is_first = {
             let mut count = state
                 .active_ws_connections
                 .entry(username.to_string())
                 .or_insert(0);
-            *count = count.saturating_add(1);
+            if *count >= MAX_SOCKETS_PER_USER {
+                return None;
+            }
+            *count += 1;
             *count == 1
         };
         touch_presence(state, username);
         if is_first {
             state.publish_presence(username, "online");
         }
-        Self { state, username }
+        Some(Self { state, username })
     }
 }
 
@@ -153,7 +162,9 @@ async fn handle_ws_connection(
 ) {
     let username = session.username.as_str();
     let mut events = state.events.subscribe(username);
-    let connection = Connection::open(&state, username);
+    let Some(connection) = Connection::open(&state, username) else {
+        return;
+    };
     let mut recheck = tokio::time::interval(SESSION_RECHECK_INTERVAL);
     let mut last_heard = Instant::now();
     let mut limiter = SignalLimiter {
@@ -195,7 +206,7 @@ async fn handle_ws_connection(
             break;
         }
         if let Some(msg) = outbound
-            && socket.send(msg).await.is_err()
+            && !matches!(timeout(SEND_TIMEOUT, socket.send(msg)).await, Ok(Ok(())))
         {
             break;
         }
