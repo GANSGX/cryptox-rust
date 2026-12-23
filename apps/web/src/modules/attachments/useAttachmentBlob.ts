@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import {
   downloadAttachmentBlobUrl,
   getCachedAttachmentUrl,
@@ -6,23 +7,18 @@ import {
 } from "./attachmentTransfer";
 
 export interface UseAttachmentBlobParams {
-  activeUsername: string;
+  message: ClientDecryptedMessageItem;
   peerUsername: string;
-  mediaId: string;
-  mimeType: string;
-  totalChunks: number;
   /** Загружать автоматически, когда элемент попадает в область видимости (фото). */
   autoLoad: boolean;
 }
 
 export function useAttachmentBlob({
-  activeUsername,
+  message,
   peerUsername,
-  mediaId,
-  mimeType,
-  totalChunks,
   autoLoad,
 }: UseAttachmentBlobParams) {
+  const mediaId = message.attachment_media_id ?? "";
   const [url, setUrl] = useState<string | null>(
     () => getCachedAttachmentUrl(mediaId) ?? null,
   );
@@ -42,13 +38,15 @@ export function useAttachmentBlob({
     setIsLoading(true);
     setHasError(false);
     try {
-      const blobUrl = await downloadAttachmentBlobUrl({
-        activeUsername,
-        peerUsername,
+      const source = {
+        peer: peerUsername,
+        messageId: message.message_id,
         mediaId,
-        mimeType,
-        totalChunks,
-      });
+        mediaKey: message.attachment_media_key ?? new Uint8Array(0),
+        totalChunks: message.attachment_total_chunks ?? 0,
+        totalBytes: message.attachment_total_bytes ?? 0,
+      };
+      const blobUrl = await downloadAttachmentBlobUrl(source, message.attachment_mime_type ?? "");
       setUrl(blobUrl);
       return blobUrl;
     } catch {
@@ -57,7 +55,7 @@ export function useAttachmentBlob({
     } finally {
       setIsLoading(false);
     }
-  }, [activeUsername, peerUsername, mediaId, mimeType, totalChunks]);
+  }, [message, peerUsername, mediaId]);
 
   useEffect(() => {
     if (!autoLoad || url || !observedEl) return;

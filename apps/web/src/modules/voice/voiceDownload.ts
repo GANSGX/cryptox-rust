@@ -1,33 +1,22 @@
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-} from "../../lib/protoWire";
+import { downloadMedia } from "../../lib/e2ee/media";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 
-const BATCH_CHUNKS = 8;
-
-/** Скачивает голосовое целиком. Если части не хватает, бросает ошибку, а не отдает обрывок. */
+/** Скачивает и расшифровывает голосовое целиком. */
 export async function downloadVoice(
-  caller: string,
   peer: string,
   msg: ClientDecryptedMessageItem,
   onProgress: (ratio: number) => void,
 ): Promise<Blob> {
-  const expected = Math.max(1, msg.voice_total_chunks ?? 1);
-  const chunks: Uint8Array[] = [];
-  while (chunks.length < expected) {
-    const resp = await callClientWireProtobuf({
-      op: ClientWireOp.FetchVoiceChunks,
-      caller_username: caller,
-      peer_username: peer,
-      voice_media_id: msg.voice_media_id,
-      voice_chunk_index: chunks.length,
-      limit: BATCH_CHUNKS,
-    });
-    if (!resp.ok) throw new Error(resp.error_message);
-    if (resp.voice_chunks.length === 0) throw new Error("Голосовое сообщение неполное");
-    chunks.push(...resp.voice_chunks);
-    onProgress(Math.min(1, chunks.length / expected));
-  }
-  return new Blob(chunks as BlobPart[], { type: msg.voice_mime_type || "audio/webm" });
+  const parts = await downloadMedia(
+    {
+      peer,
+      messageId: msg.message_id,
+      mediaId: msg.voice_media_id ?? "",
+      mediaKey: msg.voice_media_key ?? new Uint8Array(0),
+      totalChunks: msg.voice_total_chunks ?? 0,
+      totalBytes: msg.voice_total_bytes ?? 0,
+    },
+    onProgress,
+  );
+  return new Blob(parts as BlobPart[], { type: msg.voice_mime_type || "audio/webm" });
 }

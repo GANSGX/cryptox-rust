@@ -1,16 +1,12 @@
 import { useCallback, useState } from "react";
-import {
-  ATTACHMENT_CHUNK_SIZE_BYTES,
-  callClientWireProtobuf,
-  ClientWireOp,
-  generateMediaIdHex,
-  type ClientDecryptedMessageItem,
-} from "../../lib/protoWire";
+import { sendMessage } from "../../lib/chatApi";
+import { discardMedia, newMediaSecret } from "../../lib/e2ee/media";
+import { errorText } from "../../lib/errors";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { createPendingMessage, replyFields } from "../messaging/messageList";
 import type { MessageSending } from "../messaging/useRealtimeChatSync";
 import {
   countAttachmentChunks,
-  discardAttachmentUpload,
   registerLocalAttachmentBlob,
   uploadAttachmentFile,
 } from "./attachmentTransfer";
@@ -50,7 +46,8 @@ export function useAttachmentSender({
       const peer = selectedPeer;
       if (!peer) return;
 
-      const mediaId = generateMediaIdHex();
+      const media = newMediaSecret();
+      const { mediaId } = media;
       const file = att.file;
       const isPhoto = att.kind === "photo";
       const mimeType = file.type || "application/octet-stream";
@@ -62,6 +59,7 @@ export function useAttachmentSender({
 
       const attachment = {
         attachment_media_id: mediaId,
+        attachment_media_key: media.mediaKey,
         attachment_kind: att.kind,
         attachment_file_name: file.name,
         attachment_mime_type: mimeType,
@@ -80,31 +78,19 @@ export function useAttachmentSender({
       setProgressFor(mediaId, 0);
 
       try {
-        await uploadAttachmentFile({
-          file,
-          mediaId,
-          activeUsername,
-          peerUsername: peer,
-          onProgress: (ratio) => setProgressFor(mediaId, ratio),
-        });
-        const resp = await callClientWireProtobuf({
-          op: ClientWireOp.SendChatMessage,
-          caller_username: activeUsername,
-          peer_username: peer,
-          plaintext_message: text,
+        await uploadAttachmentFile(file, media, (ratio) => setProgressFor(mediaId, ratio));
+        await sendMessage(peer, {
+          decrypted_text: text,
           ...replyFields(reply),
           ...attachment,
         });
-        if (!resp.ok) {
-          throw new Error(resp.error_message || "Не удалось отправить файл");
-        }
-        sending.finishSending(peer, pending.message_id_short);
+        sending.finishSending(peer, pending.message_id);
       } catch (err) {
-        void discardAttachmentUpload(activeUsername, mediaId);
+        discardMedia(mediaId);
         sending.failSending(
           peer,
-          pending.message_id_short,
-          err instanceof Error ? err.message : "Не удалось отправить файл",
+          pending.message_id,
+          errorText(err, "Не удалось отправить файл"),
         );
       } finally {
         setProgressFor(mediaId, null);
@@ -120,5 +106,5 @@ export function useAttachmentSender({
     ],
   );
 
-  return { uploadProgress, sendAttachment, chunkSizeBytes: ATTACHMENT_CHUNK_SIZE_BYTES };
+  return { uploadProgress, sendAttachment };
 }

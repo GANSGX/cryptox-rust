@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { downloadVoice } from "./voiceDownload";
 
 export function useVoicePlayback(
-  activeUsername: string,
   selectedPeer: string,
   messages: ClientDecryptedMessageItem[],
   onError: (message: string) => void
@@ -22,7 +22,6 @@ export function useVoicePlayback(
     Record<string, boolean>
   >({});
 
-  const activeUserRef = useRef<string>(activeUsername);
   const selectedPeerRef = useRef<string>(selectedPeer);
   const messagesRef = useRef<ClientDecryptedMessageItem[]>(messages);
   const voiceBlobUrlCacheRef = useRef<Map<string, string>>(new Map());
@@ -34,7 +33,6 @@ export function useVoicePlayback(
   /** Растет при каждом запуске и закрытии: опоздавшая загрузка не должна заиграть. */
   const playRequestRef = useRef<number>(0);
 
-  activeUserRef.current = activeUsername;
   selectedPeerRef.current = selectedPeer;
   messagesRef.current = messages;
   voicePlaybackRateRef.current = voicePlaybackRate;
@@ -111,7 +109,6 @@ export function useVoicePlayback(
 
       try {
         const blob = await downloadVoice(
-          activeUserRef.current,
           peer,
           msg,
           setLoadingVoiceProgress
@@ -120,8 +117,7 @@ export function useVoicePlayback(
         voiceBlobUrlCacheRef.current.set(mediaId, objUrl);
         return objUrl;
       } catch (err) {
-        const reason = err instanceof Error ? err.message : "";
-        onError(reason || "Не удалось загрузить голосовое сообщение");
+        onError(errorText(err, "Не удалось загрузить голосовое сообщение"));
         return null;
       } finally {
         setLoadingVoiceMediaId((curr) => (curr === mediaId ? "" : curr));

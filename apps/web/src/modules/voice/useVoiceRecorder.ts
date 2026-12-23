@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-} from "../../lib/protoWire";
+import { sendMessage } from "../../lib/chatApi";
+import { discardMedia } from "../../lib/e2ee/media";
+import { errorText } from "../../lib/errors";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { createPendingMessage, replyFields } from "../messaging/messageList";
 import type { MessageSending } from "../messaging/useRealtimeChatSync";
 import { quantizeWaveformTo64Bars, type LiveWaveformSample } from "./voiceFormatters";
@@ -62,18 +61,6 @@ export function useVoiceRecorder({
     [voicePreviewUrl],
   );
 
-  const discardUpload = useCallback(
-    (session: VoiceRecordingSession) => {
-      void callClientWireProtobuf({
-        op: ClientWireOp.DiscardVoiceUpload,
-        caller_username: activeUsername,
-        peer_username: session.peer,
-        voice_media_id: session.mediaId,
-      });
-    },
-    [activeUsername],
-  );
-
   const resetRecorder = useCallback(() => {
     sessionRef.current = null;
     voiceLiveSamplesRef.current = [];
@@ -86,8 +73,8 @@ export function useVoiceRecorder({
     const session = sessionRef.current;
     if (!session) return;
     resetRecorder();
-    if (session.abort()) discardUpload(session);
-  }, [discardUpload, resetRecorder]);
+    if (session.abort()) discardMedia(session.media.mediaId);
+  }, [resetRecorder]);
 
   // Уход в другой чат или закрытие окна прерывает запись
   useEffect(() => cancelVoiceRecording, [selectedPeer, cancelVoiceRecording]);
@@ -103,7 +90,7 @@ export function useVoiceRecorder({
     onClearEditing();
     isStartingRef.current = true;
     try {
-      const session = await VoiceRecordingSession.start(activeUsername, peer, {
+      const session = await VoiceRecordingSession.start(peer, {
         onElapsed: setVoiceElapsedMs,
         onSignal: onSendRecordingSignal,
       });
@@ -154,9 +141,10 @@ export function useVoiceRecorder({
     }
 
     onClearReplying();
-    onRegisterLocalBlobUrl(session.mediaId, URL.createObjectURL(recording.blob));
+    onRegisterLocalBlobUrl(session.media.mediaId, URL.createObjectURL(recording.blob));
     const voice = {
-      voice_media_id: session.mediaId,
+      voice_media_id: session.media.mediaId,
+      voice_media_key: session.media.mediaKey,
       voice_duration_ms: recording.durationMs,
       voice_mime_type: session.mimeType,
       voice_total_chunks: recording.totalChunks,
@@ -171,23 +159,18 @@ export function useVoiceRecorder({
 
     try {
       await session.uploaded();
-      const resp = await callClientWireProtobuf({
-        op: ClientWireOp.SendChatMessage,
-        caller_username: activeUsername,
-        peer_username: session.peer,
-        plaintext_message: VOICE_TEXT,
+      await sendMessage(session.peer, {
+        decrypted_text: VOICE_TEXT,
         ...replyFields(reply),
         ...voice,
       });
-      if (!resp.ok) throw new Error(resp.error_message);
-      sending.finishSending(session.peer, pending.message_id_short);
+      sending.finishSending(session.peer, pending.message_id);
     } catch (err) {
-      discardUpload(session);
-      const reason = err instanceof Error ? err.message : "";
+      discardMedia(session.media.mediaId);
       sending.failSending(
         session.peer,
-        pending.message_id_short,
-        reason || "Не удалось отправить голосовое сообщение",
+        pending.message_id,
+        errorText(err, "Не удалось отправить голосовое сообщение"),
       );
     }
   };

@@ -1,12 +1,12 @@
-import { uploadMediaChunk } from "../../lib/mediaUpload";
 import {
   ATTACHMENT_CHUNK_SIZE_BYTES,
-  callClientWireProtobuf,
-  ClientWireOp,
-} from "../../lib/protoWire";
+  downloadMedia,
+  uploadMediaChunk,
+  type MediaSecret,
+  type MediaSource,
+} from "../../lib/e2ee/media";
 
 const UPLOAD_CONCURRENCY = 4;
-const DOWNLOAD_BATCH_CHUNKS = 16;
 
 const blobUrlCache = new Map<string, string>();
 const inflightDownloads = new Map<string, Promise<string>>();
@@ -45,120 +45,54 @@ function notifyProgress(mediaId: string, ratio: number): void {
   progressListeners.get(mediaId)?.forEach((fn) => fn(ratio));
 }
 
-export interface DownloadAttachmentParams {
-  activeUsername: string;
-  peerUsername: string;
-  mediaId: string;
-  mimeType: string;
-  totalChunks: number;
-}
-
-async function fetchAllChunks(p: DownloadAttachmentParams): Promise<Uint8Array[]> {
-  const parts: Uint8Array[] = [];
-  let index = 0;
-  while (index < p.totalChunks) {
-    const resp = await callClientWireProtobuf({
-      op: ClientWireOp.FetchVoiceChunks,
-      caller_username: p.activeUsername,
-      peer_username: p.peerUsername,
-      attachment_media_id: p.mediaId,
-      voice_chunk_index: index,
-      limit: DOWNLOAD_BATCH_CHUNKS,
-    });
-    if (!resp.ok || resp.voice_chunks.length === 0) {
-      throw new Error(resp.error_message || "Не удалось загрузить файл");
-    }
-    parts.push(...resp.voice_chunks);
-    index += resp.voice_chunks.length;
-    notifyProgress(p.mediaId, Math.min(1, index / p.totalChunks));
-  }
-  return parts;
-}
-
-/** Скачивает и расшифровывает все E2EE-чанки вложения, собирает `Blob` и кэширует `blob:` URL. */
-export function downloadAttachmentBlobUrl(
-  p: DownloadAttachmentParams,
-): Promise<string> {
-  const cached = blobUrlCache.get(p.mediaId);
+/** Скачивает и расшифровывает вложение и запоминает его адрес `blob:`. */
+export function downloadAttachmentBlobUrl(source: MediaSource, mimeType: string): Promise<string> {
+  const { mediaId } = source;
+  const cached = blobUrlCache.get(mediaId);
   if (cached) return Promise.resolve(cached);
-  const running = inflightDownloads.get(p.mediaId);
+  const running = inflightDownloads.get(mediaId);
   if (running) return running;
 
-  const task = fetchAllChunks(p)
-    .then((parts) => {
-      const blob = new Blob(parts as BlobPart[], {
-        type: p.mimeType || "application/octet-stream",
-      });
-      return registerLocalAttachmentBlob(p.mediaId, blob);
-    })
+  const task = downloadMedia(source, (ratio) => notifyProgress(mediaId, ratio))
+    .then((parts) =>
+      registerLocalAttachmentBlob(mediaId, new Blob(parts as BlobPart[], { type: mimeType })),
+    )
     .finally(() => {
-      inflightDownloads.delete(p.mediaId);
+      inflightDownloads.delete(mediaId);
     });
-  inflightDownloads.set(p.mediaId, task);
+  inflightDownloads.set(mediaId, task);
   return task;
-}
-
-export interface UploadAttachmentParams {
-  file: File;
-  mediaId: string;
-  activeUsername: string;
-  peerUsername: string;
-  onProgress: (ratio: number) => void;
 }
 
 export function countAttachmentChunks(sizeBytes: number): number {
   return Math.max(1, Math.ceil(sizeBytes / ATTACHMENT_CHUNK_SIZE_BYTES));
 }
 
-async function uploadOneChunk(p: UploadAttachmentParams, index: number, total: number) {
-  const start = index * ATTACHMENT_CHUNK_SIZE_BYTES;
-  const end = Math.min(p.file.size, start + ATTACHMENT_CHUNK_SIZE_BYTES);
-  const data = new Uint8Array(await p.file.slice(start, end).arrayBuffer());
-  await uploadMediaChunk({
-    caller_username: p.activeUsername,
-    peer_username: p.peerUsername,
-    attachment_media_id: p.mediaId,
-    voice_chunk_index: index,
-    voice_total_chunks: total,
-    voice_chunk_data: data,
-  });
-}
-
-/** Чанковая загрузка: первый чанк устанавливает E2EE-сессию, остальные уходят пулом из 4 параллельных запросов. */
-export async function uploadAttachmentFile(p: UploadAttachmentParams): Promise<number> {
-  const total = countAttachmentChunks(p.file.size);
+/** Шифрует и загружает файл частями, по четыре одновременно. */
+export async function uploadAttachmentFile(
+  file: File,
+  media: MediaSecret,
+  onProgress: (ratio: number) => void,
+): Promise<void> {
+  const total = countAttachmentChunks(file.size);
   let done = 0;
-  const bump = () => {
-    done += 1;
-    p.onProgress(done / total);
-  };
-
-  await uploadOneChunk(p, 0, total);
-  bump();
-
-  let next = 1;
+  let next = 0;
+  let hasFailed = false;
   const worker = async () => {
-    while (next < total) {
+    while (next < total && !hasFailed) {
       const index = next;
       next += 1;
-      await uploadOneChunk(p, index, total);
-      bump();
+      const start = index * ATTACHMENT_CHUNK_SIZE_BYTES;
+      const part = file.slice(start, start + ATTACHMENT_CHUNK_SIZE_BYTES);
+      try {
+        await uploadMediaChunk(media, index, new Uint8Array(await part.arrayBuffer()));
+      } catch (err) {
+        hasFailed = true;
+        throw err;
+      }
+      done += 1;
+      onProgress(done / total);
     }
   };
-  await Promise.all(
-    Array.from({ length: Math.min(UPLOAD_CONCURRENCY, Math.max(0, total - 1)) }, worker),
-  );
-  return total;
-}
-
-export async function discardAttachmentUpload(
-  activeUsername: string,
-  mediaId: string,
-): Promise<void> {
-  // Ответ не важен: брошенные части сервер со временем удалит сам
-  await callClientWireProtobuf({
-    op: ClientWireOp.DiscardVoiceUpload,
-    caller_username: activeUsername,
-    attachment_media_id: mediaId,
-  });
+  await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, total) }, worker));
 }

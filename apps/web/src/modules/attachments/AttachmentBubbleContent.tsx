@@ -14,7 +14,6 @@ import { useAttachmentBlob, useThumbObjectUrl } from "./useAttachmentBlob";
 
 export interface AttachmentBubbleContentProps {
   message: ClientDecryptedMessageItem;
-  activeUsername: string;
   peerUsername: string;
   isMine: boolean;
   isDark: boolean;
@@ -96,27 +95,20 @@ const FoldedDocumentIcon: React.FC<{ ext: string; isMine: boolean; isDark: boole
 
 export const AttachmentBubbleContent: React.FC<AttachmentBubbleContentProps> = ({
   message,
-  activeUsername,
   peerUsername,
   isMine,
   isDark,
   uploadRatio,
   onOpenLightbox,
 }) => {
-  const mediaId = message.attachment_media_id ?? "";
   const isPhoto = message.attachment_kind === "photo";
   const fileName = message.attachment_file_name || (isPhoto ? "photo.jpg" : "document");
-  const mimeType = message.attachment_mime_type || "application/octet-stream";
-  const totalChunks = Math.max(1, message.attachment_total_chunks ?? 1);
   const totalBytes = message.attachment_total_bytes ?? 0;
   const caption = message.decrypted_text.trim();
 
   const blob = useAttachmentBlob({
-    activeUsername,
+    message,
     peerUsername,
-    mediaId,
-    mimeType,
-    totalChunks,
     autoLoad: isPhoto && uploadRatio === undefined,
   });
   const thumbUrl = useThumbObjectUrl(message.attachment_thumb_jpeg);

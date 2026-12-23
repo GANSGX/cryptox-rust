@@ -1,5 +1,8 @@
-import { uploadMediaChunk } from "../../lib/mediaUpload";
-import { generateVoiceMediaIdHex, VOICE_CHUNK_SIZE_BYTES } from "../../lib/protoWire";
+import {
+  newMediaSecret,
+  uploadMediaChunk,
+  VOICE_CHUNK_SIZE_BYTES,
+} from "../../lib/e2ee/media";
 import {
   concatUint8Arrays,
   LIVE_SAMPLE_INTERVAL_MS,
@@ -39,7 +42,7 @@ function measureLoudness(analyser: AnalyserNode, buffer: Uint8Array<ArrayBuffer>
 
 /** Одна запись: микрофон, форма волны и загрузка частей прямо во время записи. */
 export class VoiceRecordingSession {
-  readonly mediaId = generateVoiceMediaIdHex();
+  readonly media = newMediaSecret();
   readonly samples: LiveWaveformSample[] = [];
   readonly mimeType: string;
 
@@ -60,7 +63,6 @@ export class VoiceRecordingSession {
   private isAborted = false;
 
   private constructor(
-    private readonly caller: string,
     readonly peer: string,
     private readonly stream: MediaStream,
     private readonly events: VoiceSessionEvents,
@@ -81,7 +83,6 @@ export class VoiceRecordingSession {
   }
 
   static async start(
-    caller: string,
     peer: string,
     events: VoiceSessionEvents,
   ): Promise<VoiceRecordingSession> {
@@ -89,7 +90,7 @@ export class VoiceRecordingSession {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     try {
-      return new VoiceRecordingSession(caller, peer, stream, events);
+      return new VoiceRecordingSession(peer, stream, events);
     } catch (err) {
       stream.getTracks().forEach((track) => track.stop());
       throw err;
@@ -188,13 +189,7 @@ export class VoiceRecordingSession {
       this.nextChunkIndex += 1;
       this.uploadChain = this.uploadChain.then(async () => {
         if (this.isAborted) return;
-        await uploadMediaChunk({
-          caller_username: this.caller,
-          peer_username: this.peer,
-          voice_media_id: this.mediaId,
-          voice_chunk_index: index,
-          voice_chunk_data: chunk,
-        });
+        await uploadMediaChunk(this.media, index, chunk);
       });
       // Ошибку увидит `uploaded`, до этого она не должна считаться необработанной
       this.uploadChain.catch(() => undefined);

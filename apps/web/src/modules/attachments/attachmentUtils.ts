@@ -1,4 +1,5 @@
-import { ATTACHMENT_MAX_BYTES, type AttachmentKind } from "../../lib/protoWire";
+import { ATTACHMENT_MAX_BYTES } from "../../lib/e2ee/media";
+import type { AttachmentKind } from "../../lib/protoWire";
 
 export interface PendingAttachment {
   id: string;
