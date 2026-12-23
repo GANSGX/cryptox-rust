@@ -34,7 +34,10 @@ fn wrapping_key(root: &[u8; 32]) -> Key {
     ))
 }
 
-fn read_data_key(table: &RingTable<'_>, root: &[u8; 32]) -> Result<Key, StorageError> {
+fn read_data_key(
+    table: &impl ReadableTable<[u8; 16], &'static [u8]>,
+    root: &[u8; 32],
+) -> Result<Key, StorageError> {
     let wrapped = table
         .get(key_id(root))
         .map_err(redb_err)?
@@ -52,6 +55,15 @@ fn wrap(table: &mut RingTable<'_>, root: &[u8; 32], data_key: &Key) -> Result<()
         .insert(key_id(root), wrapped.as_slice())
         .map_err(redb_err)?;
     Ok(())
+}
+
+/// Открывает ключ данных существующей базы, ничего в ней не меняя.
+pub(crate) fn load(db: &Database, root: &[u8; 32]) -> Result<Key, StorageError> {
+    let txn = db.begin_read().map_err(redb_err)?;
+    let ring = txn
+        .open_table(KEY_RING_TABLE)
+        .map_err(|_| StorageError::UnsupportedFormat)?;
+    read_data_key(&ring, root)
 }
 
 /// Открывает ключ данных. В новой базе создает его.

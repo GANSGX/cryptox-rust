@@ -11,6 +11,7 @@
 
 mod account_table;
 mod aead;
+mod backup;
 mod chat_key_table;
 mod chat_table;
 mod group_commit;
@@ -26,6 +27,7 @@ mod session_table;
 mod tables;
 mod watermark_table;
 
+pub use backup::{BackupInfo, restore_backup, verify_backup};
 pub use key_ring::{add_root_key, retire_other_root_keys};
 pub use media_table::{ChunkOutcome, MediaId, NewChunk, StoredMedia};
 pub use message_table::HistoryRange;
@@ -69,6 +71,15 @@ pub enum StorageError {
 
     #[error("база создана старой версией сервера, начните с новой")]
     UnsupportedFormat,
+
+    #[error("это не резервная копия")]
+    NotABackup,
+
+    #[error("работа прервана")]
+    Cancelled,
+
+    #[error("файл: {0}")]
+    File(String),
 
     #[error("не удалось зашифровать запись")]
     Encryption,

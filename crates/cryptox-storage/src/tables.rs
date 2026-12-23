@@ -51,3 +51,6 @@ pub(crate) const KEY_LOG_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition:
 /// Ключ данных, запертый корневым ключом: `[16B номер корневого ключа] -> обертка`.
 pub(crate) const KEY_RING_TABLE: TableDefinition<[u8; 16], &[u8]> =
     TableDefinition::new("key_ring_v1");
+
+/// Подпись содержимого. Есть только в резервной копии.
+pub(crate) const BACKUP_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("backup_v1");
