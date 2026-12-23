@@ -63,10 +63,6 @@ export class PeerChat {
     this.secure.free();
   }
 
-  safetyCode(): string {
-    return this.secure.safety_code(this.owner.account);
-  }
-
   addKey(record: Uint8Array): void {
     try {
       this.secure.add_key(this.owner.account, record);

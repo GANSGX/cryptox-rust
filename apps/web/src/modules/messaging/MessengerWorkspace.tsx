@@ -18,9 +18,8 @@ import { ChatComposerFooter } from "./ChatComposerFooter";
 import { ChatMessageFeed } from "./ChatMessageFeed";
 import { ChatTopHeader } from "./ChatTopHeader";
 import { MessageOverlays } from "./MessageOverlays";
-import { SafetyCodeModal } from "./SafetyCodeModal";
 import { useChatMessageActions } from "./useChatMessageActions";
-import { useChatSecurity } from "./useChatSecurity";
+import { useIsChatBlocked } from "./useIsChatBlocked";
 import { useChatScrollController } from "./useChatScrollController";
 import { useEscapeKey } from "./useEscapeKey";
 import { useRealtimeChatSync } from "./useRealtimeChatSync";
@@ -28,13 +27,11 @@ import { useRealtimeChatSync } from "./useRealtimeChatSync";
 export interface MessengerWorkspaceProps {
   activeUsername: string;
   theme: "dark" | "light";
-  onLogout: () => void;
 }
 
 export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   activeUsername,
   theme,
-  onLogout,
 }) => {
   const isDark = theme === "dark";
   const [selectedPeer, setSelectedPeer] = useState<string>("");
@@ -46,7 +43,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   const sync = useRealtimeChatSync(activeUsername, selectedPeer, searchQuery, showNotice);
   const { messages, hasOlder, loadOlder } = sync.history;
   const { peers } = sync.chatList;
-  const security = useChatSecurity(selectedPeer);
+  const isChatBlocked = useIsChatBlocked(selectedPeer);
   const voicePlayback = useVoicePlayback(selectedPeer, messages, showNotice);
 
   const actions = useChatMessageActions({
@@ -115,7 +112,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
     actions.resetCompose();
   }, [selectedPeer]);
 
-  useEscapeKey(actions, search, security);
+  useEscapeKey(actions, search);
 
   const resolveSenderDisplayName = useCallback(
     (uname: string): string => {
@@ -157,8 +154,6 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
         chatSummaries={sync.chatList.chatSummaries}
         peerTyping={sync.activity.typing}
         peerRecordingVoice={sync.activity.recordingVoice}
-        activeUsername={activeUsername}
-        onLogout={onLogout}
         onChangeSearchQuery={setSearchQuery}
         onSelectChat={(uname) => {
           setSelectedPeer(uname);
@@ -167,7 +162,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
       />
 
       <main className="relative z-10 flex h-full flex-1 flex-col overflow-clip">
-        {activePeerObj && security.isBlocked && (
+        {activePeerObj && isChatBlocked && (
           <ChatBlockedNotice isDark={isDark} peerDisplayName={activePeerObj.display_name} />
         )}
         {!activePeerObj && (
@@ -184,7 +179,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
             </div>
           </div>
         )}
-        {activePeerObj && !security.isBlocked && (
+        {activePeerObj && !isChatBlocked && (
           <>
             <ChatTopHeader
               isDark={isDark}
@@ -211,8 +206,6 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
               hasPrevVoiceTrack={voicePlayback.hasPrevVoiceTrack}
               hasNextVoiceTrack={voicePlayback.hasNextVoiceTrack}
               resolveSenderDisplayName={resolveSenderDisplayName}
-              isPeerVerified={security.isVerified}
-              onOpenSafetyCode={security.safetyCode ? security.open : undefined}
               onOpenChatSearch={search.handleOpenChatSearch}
               onCloseChatSearch={search.handleCloseChatSearch}
               onChangeSearchQuery={(val) => {
@@ -369,12 +362,6 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
         onToggleAsDocument={attachmentComposer.toggleCurrentAsDocument}
         onCancel={attachmentComposer.cancelCurrent}
         onSend={attachmentComposer.confirmCurrent}
-      />
-
-      <SafetyCodeModal
-        isDark={isDark}
-        peerDisplayName={activePeerObj?.display_name ?? ""}
-        security={security}
       />
 
       <ImageLightbox state={lightboxState} onClose={() => setLightboxState(null)} />

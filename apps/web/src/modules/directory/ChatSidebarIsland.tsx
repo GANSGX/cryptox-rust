@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { Check, CheckCheck, LogOut, Search, X } from "lucide-react";
+import { Check, CheckCheck, Search, X } from "lucide-react";
 import { type ClientDirectoryPeer } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
 import emptyChatsMascotUrl from "../../assets/empty-chats-mascot.webp";
@@ -13,7 +13,6 @@ import {
 
 export interface ChatSidebarIslandProps {
   isDark: boolean;
-  activeUsername: string;
   searchQuery: string;
   selectedPeer: string;
   visibleChats: ClientDirectoryPeer[];
@@ -23,7 +22,6 @@ export interface ChatSidebarIslandProps {
   peerRecordingVoice: Record<string, number>;
   onChangeSearchQuery: (q: string) => void;
   onSelectChat: (peerUsername: string) => void;
-  onLogout: () => void;
 }
 
 function getChatRowToneClasses(isSelected: boolean, isDark: boolean): string {
@@ -45,7 +43,6 @@ function getOnlineDotBorderClass(isSelected: boolean, isDark: boolean): string {
 
 export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
   isDark,
-  activeUsername,
   searchQuery,
   selectedPeer,
   visibleChats,
@@ -55,7 +52,6 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
   peerRecordingVoice,
   onChangeSearchQuery,
   onSelectChat,
-  onLogout,
 }) => {
   const isSearching = searchQuery.trim().length > 0;
 
@@ -68,8 +64,8 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
           : "border-zinc-200/90 bg-white/95"
       )}
     >
-      <div className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2.5">
-        <div className="relative flex-1">
+      <div className="shrink-0 px-3 pt-3 pb-2.5">
+        <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-4 h-[18px] w-[18px] -translate-y-1/2 text-zinc-400" />
           <input
             type="text"
@@ -95,20 +91,6 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
             </button>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onLogout}
-          title={`Выйти из @${activeUsername}`}
-          aria-label="Выйти из аккаунта"
-          className={cn(
-            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer",
-            isDark
-              ? "border-zinc-800/90 bg-[#202028] text-zinc-400 hover:text-zinc-100"
-              : "border-zinc-200/80 bg-zinc-100 text-zinc-500 hover:text-zinc-900"
-          )}
-        >
-          <LogOut className="h-[18px] w-[18px]" />
-        </button>
       </div>
 
       <div

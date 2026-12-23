@@ -72,7 +72,6 @@ export interface MessagePayload {
 const PIN_SCHEMA: MessageSchema = {
   username: { tag: 1, type: "string" },
   fingerprint: { tag: 2, type: "bytes" },
-  is_verified: { tag: 3, type: "bool" },
 };
 
 /** Личные данные аккаунта: лежат на сервере зашифрованными. */
@@ -83,5 +82,4 @@ export const PRIVATE_DATA_SCHEMA: MessageSchema = {
 export interface KeyPin {
   username: string;
   fingerprint: Uint8Array;
-  is_verified: boolean;
 }

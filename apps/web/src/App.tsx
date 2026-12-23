@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { forgetKeys, restoreSession, signOut } from "./lib/authApi";
+import { forgetKeys, restoreSession } from "./lib/authApi";
 import { SESSION_EXPIRED_EVENT } from "./lib/protoWire";
 import { AuthScreen } from "./modules/auth/AuthScreen";
 import { MessengerWorkspace } from "./modules/messaging/MessengerWorkspace";
@@ -163,15 +163,6 @@ export const App: React.FC = () => {
     setActiveUser(clean);
   };
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await signOut();
-      leaveAccount();
-    } catch {
-      window.alert("Не удалось выйти: сервер недоступен. Попробуйте ещё раз.");
-    }
-  }, []);
-
   if (isCheckingSession) {
     return (
       <div
@@ -194,7 +185,6 @@ export const App: React.FC = () => {
         key={activeUser}
         activeUsername={activeUser}
         theme={theme}
-        onLogout={handleLogout}
       />
     );
   }

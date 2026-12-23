@@ -37,23 +37,11 @@ export class PeerPins {
   check(username: string, fingerprint: Uint8Array): void {
     const known = this.pins.get(username);
     if (!known) {
-      this.pins.set(username, { username, fingerprint, is_verified: false });
+      this.pins.set(username, { username, fingerprint });
       this.scheduleSave();
     } else if (!sameBytes(known.fingerprint, fingerprint)) {
       throw new KeysChangedError(username);
     }
-  }
-
-  isVerified(username: string): boolean {
-    return this.pins.get(username)?.is_verified ?? false;
-  }
-
-  /** Человек сверил код безопасности лично. */
-  setVerified(username: string, isVerified: boolean): void {
-    const known = this.pins.get(username);
-    if (!known) return;
-    this.pins.set(username, { ...known, is_verified: isVerified });
-    this.scheduleSave();
   }
 
   close(): void {
@@ -104,11 +92,7 @@ export class PeerPins {
   private merge(data: Uint8Array): void {
     const { pins } = decodeMessage<{ pins: KeyPin[] }>(PRIVATE_DATA_SCHEMA, data);
     for (const pin of pins) {
-      const known = this.pins.get(pin.username);
-      if (!known) this.pins.set(pin.username, pin);
-      else if (sameBytes(known.fingerprint, pin.fingerprint) && pin.is_verified) {
-        this.pins.set(pin.username, pin);
-      }
+      if (!this.pins.has(pin.username)) this.pins.set(pin.username, pin);
     }
   }
 }

@@ -220,8 +220,3 @@ export async function forgetKeys(): Promise<void> {
   setCurrentSession(null);
   await wipeDeviceState(username);
 }
-
-export async function signOut(): Promise<void> {
-  await endServerSession();
-  await forgetKeys();
-}
