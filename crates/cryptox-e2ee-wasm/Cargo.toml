@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 cryptox-e2ee = { path = "../cryptox-e2ee" }
+cryptox-keylog = { path = "../cryptox-keylog" }
 cryptox-proto = { path = "../cryptox-proto" }
 prost.workspace = true
 wasm-bindgen = "0.2.130"

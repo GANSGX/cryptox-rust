@@ -1,6 +1,6 @@
 //! Регистрация, вход и смена пароля.
 
-use crate::{Account, input, millis, public_keys, text, vault};
+use crate::{Account, input, key_chain, millis, previous_masters, text, vault};
 use cryptox_e2ee::{
     AccountKeys,
     password::{Enrollment, Login, UnlockedLogin, new_recovery_key},
@@ -75,11 +75,9 @@ pub fn generate_recovery_key() -> String {
 #[wasm_bindgen]
 pub fn create_account(tenant_id: &[u8], username: &str, now_ms: f64) -> Result<Account, String> {
     let tenant = TenantId::from_slice(tenant_id).map_err(|e| e.to_string())?;
-    Ok(Account(AccountKeys::generate(
-        tenant,
-        username,
-        millis(now_ms),
-    )))
+    AccountKeys::generate(tenant, username, millis(now_ms))
+        .map(Account)
+        .map_err(text)
 }
 
 /// Вход по паролю или ключу восстановления.
@@ -116,11 +114,17 @@ impl LoginFlow {
         Ok(proof)
     }
 
-    pub fn open_account(&self, public: &[u8], sealed: &[u8]) -> Result<Account, String> {
+    pub fn open_account(
+        &self,
+        public_keys: &[u8],
+        previous: &[u8],
+        sealed: &[u8],
+    ) -> Result<Account, String> {
+        let chain = key_chain(public_keys)?;
         self.unlocked
             .as_ref()
             .ok_or_else(input("шаг входа"))?
-            .open_vault(&public_keys(public)?, &vault(sealed)?)
+            .open_vault(&chain, &previous_masters(previous)?, &vault(sealed)?)
             .map(Account)
             .map_err(text)
     }
