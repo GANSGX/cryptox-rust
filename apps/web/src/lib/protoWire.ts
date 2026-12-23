@@ -1,56 +1,27 @@
+import { ClientError } from "./errors";
 import {
   decodeClientWireResponse,
   encodeClientWireRequest,
   failedResponse,
 } from "./proto/wireCodec";
 import type { ClientWireRequest, ClientWireResponse } from "./proto/wireTypes";
+import { noteServerTime } from "./serverClock";
 
 export * from "./proto/wireTypes";
-export {
-  decodeClientWireResponse,
-  decodeWsProtoEvent,
-  encodeClientWireRequest,
-  encodeWsProtoEvent,
-} from "./proto/wireCodec";
-
-export const VOICE_CHUNK_SIZE_BYTES = 32_768;
-
-/** Размер одного E2EE-чанка медиа-вложения (фото, видео, документы, аудио). */
-export const ATTACHMENT_CHUNK_SIZE_BYTES = 65_536;
-
-/** Максимальный размер одного вложения (50 МБ). */
-export const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
-
-/**
- * Генерирует 16-байтный UUIDv7-совместимый идентификатор медиа (32 hex-символа)
- * с префиксом `timestamp_ms` (48 бит) и криптостойким случайным хвостом `crypto.getRandomValues`.
- */
-export function generateVoiceMediaIdHex(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  const nowMs = BigInt(Date.now());
-  bytes[0] = Number((nowMs >> 40n) & 0xffn);
-  bytes[1] = Number((nowMs >> 32n) & 0xffn);
-  bytes[2] = Number((nowMs >> 24n) & 0xffn);
-  bytes[3] = Number((nowMs >> 16n) & 0xffn);
-  bytes[4] = Number((nowMs >> 8n) & 0xffn);
-  bytes[5] = Number(nowMs & 0xffn);
-  bytes[6] = (bytes[6] & 0x0f) | 0x70;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export const generateMediaIdHex = generateVoiceMediaIdHex;
+export { decodeWsProtoEvent, encodeWsProtoEvent } from "./proto/wireCodec";
 
 /** Событие `window`: сервер больше не признает сессию этой вкладки. */
 export const SESSION_EXPIRED_EVENT = "cryptox:session-expired";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_ATTEMPTS = 4;
+const RETRY_BASE_MS = 500;
 
 /** Вызов сервера. Не бросает исключений: любой сбой виден как `ok: false` с текстом ошибки. */
 export async function callClientWireProtobuf(
   req: ClientWireRequest,
 ): Promise<ClientWireResponse> {
+  const sentAt = Date.now();
   try {
     const res = await fetch("/rpc/v1/client-wire", {
       method: "POST",
@@ -68,8 +39,33 @@ export async function callClientWireProtobuf(
     if (!res.headers.get("content-type")?.includes("application/x-protobuf")) {
       return failedResponse(`Сервер отклонил запрос (${res.status})`, res.status >= 500);
     }
-    return decodeClientWireResponse(new Uint8Array(await res.arrayBuffer()));
+    const resp = decodeClientWireResponse(new Uint8Array(await res.arrayBuffer()));
+    noteServerTime(resp.server_time_ms, sentAt, Date.now());
+    return resp;
   } catch {
     return failedResponse("Нет связи с сервером. Проверьте подключение", true);
+  }
+}
+
+/** Вызов сервера, который бросает `ClientError`, если операция не выполнена. */
+export async function callServer(req: ClientWireRequest): Promise<ClientWireResponse> {
+  const resp = await callClientWireProtobuf(req);
+  if (!resp.ok) {
+    throw new ClientError(resp.error_message || "Сервер отклонил запрос", resp.is_offline);
+  }
+  return resp;
+}
+
+/** При обрыве связи повторяет запрос. Только для операций, повтор которых ничего не меняет. */
+export async function callServerReliably(req: ClientWireRequest): Promise<ClientWireResponse> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await callServer(req);
+    } catch (err) {
+      const canRetry = err instanceof ClientError && err.isOffline && attempt < MAX_ATTEMPTS;
+      if (!canRetry) throw err;
+    }
+    const delayMs = RETRY_BASE_MS * 2 ** (attempt - 1);
+    await new Promise((resolve) => window.setTimeout(resolve, delayMs));
   }
 }

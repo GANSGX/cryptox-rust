@@ -1,0 +1,227 @@
+import { loadCrypto, type Account } from "./e2ee/crypto";
+import { loadDeviceState, wipeDeviceState } from "./e2ee/keyStore";
+import { currentSession, SecureSession, setCurrentSession } from "./e2ee/secureSession";
+import { ClientError } from "./errors";
+import { decodeMessage } from "./proto/protoTable";
+import { PUBLIC_KEYS_SCHEMA } from "./proto/wireSchema";
+import {
+  callClientWireProtobuf,
+  callServer,
+  ClientWireOp,
+  CredentialKind,
+  type AuthRequest,
+  type AuthResponse,
+  type ClientWireOpCode,
+  type ClientWireResponse,
+} from "./protoWire";
+import { serverNow } from "./serverClock";
+
+export interface NewAccount {
+  username: string;
+  email: string;
+  displayName: string;
+  password: string;
+}
+
+export type RestoreResult =
+  | { status: "signed-in"; username: string }
+  | { status: "signed-out" }
+  | { status: "offline" };
+
+const NO_DATA = new Uint8Array(0);
+
+type SignedReply = ClientWireResponse & { auth: AuthResponse };
+
+/** Один и тот же пароль на разных клавиатурах может состоять из разных символов Юникода. */
+const samePassword = (password: string) => password.normalize("NFKC");
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().replace(/^@/, "").toLowerCase();
+}
+
+/** Обработка пароля занимает поток на доли секунды: сначала браузер рисует индикатор. */
+function afterPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 50);
+  });
+}
+
+async function authStep(
+  op: ClientWireOpCode,
+  login: string,
+  auth: AuthRequest,
+): Promise<SignedReply> {
+  const resp = await callServer({ op, caller_username: login, auth });
+  if (!resp.auth) throw new ClientError("Сервер ответил некорректно");
+  return { ...resp, auth: resp.auth };
+}
+
+async function openSession(session: SecureSession): Promise<void> {
+  setCurrentSession(session);
+  try {
+    await session.keepLocally(NO_DATA);
+  } catch {
+    // Приватное окно без хранилища: сеанс живет до закрытия вкладки
+  }
+}
+
+/** Регистрирует аккаунт. Возвращает ключ восстановления: сервер его не знает. */
+export async function register(input: NewAccount): Promise<string> {
+  const crypto = await loadCrypto();
+  const username = normalizeUsername(input.username);
+  const secret = samePassword(input.password);
+  const recoveryKey = crypto.generate_recovery_key();
+  const password = new crypto.CredentialSetup(secret, false);
+  const recovery = new crypto.CredentialSetup(recoveryKey, true);
+  const started = await authStep(ClientWireOp.StartRegister, username, {
+    opaque_message: password.message,
+    opaque_recovery_message: recovery.message,
+    email: input.email,
+  });
+
+  await afterPaint();
+  const account = crypto.create_account(started.auth.tenant_id, username, serverNow());
+  const passwordDone = password.finish(account, started.auth.opaque_message);
+  await afterPaint();
+  const recoveryDone = recovery.finish(account, started.auth.opaque_recovery_message);
+  try {
+    await callServer({
+      op: ClientWireOp.FinishRegister,
+      caller_username: username,
+      auth: {
+        opaque_message: passwordDone.record,
+        opaque_recovery_message: recoveryDone.record,
+        email: input.email,
+        display_name: input.displayName,
+        public_keys: account.public_keys(),
+        password_vault: passwordDone.vault,
+        recovery_vault: recoveryDone.vault,
+      },
+    });
+  } catch (err) {
+    if (!(err instanceof ClientError) || !err.isOffline) throw err;
+    // Ответ мог потеряться уже после создания аккаунта: тогда обычный вход удастся
+    await login(username, input.password);
+    return recoveryKey;
+  }
+  await openSession(await SecureSession.startNew(username, account));
+  return recoveryKey;
+}
+
+interface ProvenLogin {
+  username: string;
+  account: Account;
+  resetTicket: Uint8Array;
+}
+
+/** Доказывает серверу знание секрета, не показывая его, и открывает сейф с ключами. */
+async function prove(identifier: string, secret: string, isRecovery: boolean): Promise<ProvenLogin> {
+  const crypto = await loadCrypto();
+  const credential = isRecovery ? CredentialKind.RecoveryKey : CredentialKind.Password;
+  const flow = new crypto.LoginFlow(secret, isRecovery);
+  try {
+    const started = await authStep(ClientWireOp.StartLogin, identifier, {
+      credential,
+      opaque_message: flow.message,
+    });
+    await afterPaint();
+    let proof: Uint8Array;
+    try {
+      proof = flow.prove(started.auth.opaque_message);
+    } catch {
+      const what = isRecovery ? "ключ восстановления" : "пароль";
+      throw new ClientError(`Неверный логин или ${what}`);
+    }
+    const done = await authStep(ClientWireOp.FinishLogin, identifier, {
+      credential,
+      login_id: started.auth.login_id,
+      opaque_message: proof,
+    });
+    const owner = decodeMessage<{ username: string }>(PUBLIC_KEYS_SCHEMA, done.public_keys);
+    if (owner.username !== done.username) throw new ClientError("Сервер прислал чужие ключи");
+    return {
+      username: done.username,
+      account: flow.open_account(done.public_keys, done.auth.vault),
+      resetTicket: done.auth.login_id,
+    };
+  } finally {
+    flow.free();
+  }
+}
+
+/** Вход по имени или почте. Возвращает имя аккаунта. */
+export async function login(identifier: string, password: string): Promise<string> {
+  const proven = await prove(identifier.trim(), samePassword(password), false);
+  await openSession(await SecureSession.start(proven.username, proven.account, NO_DATA));
+  return proven.username;
+}
+
+/** Вход по ключу восстановления и новый пароль. Старые сеансы при этом закрываются. */
+export async function recover(
+  identifier: string,
+  recoveryKey: string,
+  newPassword: string,
+): Promise<string> {
+  const crypto = await loadCrypto();
+  const { username, account, resetTicket } = await prove(identifier.trim(), recoveryKey, true);
+  const setup = new crypto.CredentialSetup(samePassword(newPassword), false);
+  const started = await authStep(ClientWireOp.StartPasswordReset, username, {
+    login_id: resetTicket,
+    opaque_message: setup.message,
+  });
+  await afterPaint();
+  const done = setup.finish(account, started.auth.opaque_message);
+  await callServer({
+    op: ClientWireOp.FinishPasswordReset,
+    caller_username: username,
+    auth: { login_id: resetTicket, opaque_message: done.record, password_vault: done.vault },
+  });
+  await openSession(await SecureSession.start(username, account, NO_DATA));
+  return username;
+}
+
+/** Продолжает сеанс после перезагрузки страницы ключами с этого устройства. */
+export async function restoreSession(): Promise<RestoreResult> {
+  const resp = await callClientWireProtobuf({ op: ClientWireOp.GetState });
+  if (resp.is_offline) return { status: "offline" };
+  if (!resp.ok || !resp.username) return { status: "signed-out" };
+  const saved = await loadDeviceState(resp.username);
+  if (!saved) {
+    // Без ключей переписку не прочитать: нужен вход по паролю
+    await endServerSession().catch(() => undefined);
+    return { status: "signed-out" };
+  }
+  try {
+    const crypto = await loadCrypto();
+    const account = crypto.Account.restore(saved.master_secret, saved.public_keys);
+    setCurrentSession(await SecureSession.start(resp.username, account, saved.private_data));
+    return { status: "signed-in", username: resp.username };
+  } catch (err) {
+    if (err instanceof ClientError && err.isOffline) return { status: "offline" };
+    await wipeDeviceState(resp.username);
+    return { status: "signed-out" };
+  }
+}
+
+/** Cookie `HttpOnly`, поэтому удалить ее может только сервер. */
+async function endServerSession(): Promise<void> {
+  const res = await fetch("/api/auth/logout", { method: "POST" });
+  if (!res.ok) throw new Error(`logout failed: ${res.status}`);
+}
+
+/** Стирает ключи с устройства. Вызывается и тогда, когда сеанс закрыл сервер. */
+export async function forgetKeys(): Promise<void> {
+  let username: string | undefined;
+  try {
+    username = currentSession().username;
+  } catch {
+    // Сеанс еще не открыт: стираем все, что осталось на устройстве
+  }
+  setCurrentSession(null);
+  await wipeDeviceState(username);
+}
+
+export async function signOut(): Promise<void> {
+  await endServerSession();
+  await forgetKeys();
+}

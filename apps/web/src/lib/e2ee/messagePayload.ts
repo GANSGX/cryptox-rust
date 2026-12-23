@@ -1,0 +1,114 @@
+import { ClientError } from "../errors";
+import {
+  PAYLOAD_SCHEMA,
+  type AttachmentPayload,
+  type MessagePayload,
+  type VoicePayload,
+} from "../proto/payloadSchema";
+import { decodeMessage, encodeMessage } from "../proto/protoTable";
+import type { ClientDecryptedMessageItem } from "../proto/wireTypes";
+import { fromHex } from "../bytes";
+
+/** Предел сервера 64 КБ на зашифрованное сообщение, здесь с запасом на служебные данные. */
+const MAX_PAYLOAD_BYTES = 60_000;
+const MAX_REPLY_CHARS = 200;
+const MEDIA_ID_PATTERN = /^[0-9a-f]{32}$/;
+const ATTACHMENT_KINDS = new Set(["photo", "video", "audio", "document"]);
+const GENERIC_MIME = "application/octet-stream";
+
+/** Содержимое сообщения без сведений, которые добавляет сервер. */
+export type MessageContent = Partial<ClientDecryptedMessageItem>;
+
+/**
+ * Тип файла назначил собеседник. Страница или рисунок SVG открылись бы как часть сайта,
+ * поэтому такие типы заменяются на безопасный.
+ */
+function safeMime(raw: string, family: string): string {
+  const mime = raw.trim().toLowerCase();
+  const isSafe = /^[a-z]+\/[\w.+-]+(;\s*codecs=[\w.,"+-]+)?$/.test(mime) && !mime.includes("svg");
+  return isSafe && mime.startsWith(`${family}/`) ? mime : GENERIC_MIME;
+}
+
+function voiceFields(voice: VoicePayload): MessageContent {
+  return {
+    voice_media_id: voice.media_id,
+    voice_media_key: voice.media_key,
+    voice_duration_ms: voice.duration_ms,
+    voice_mime_type: safeMime(voice.mime_type, "audio"),
+    voice_total_chunks: voice.total_chunks,
+    voice_total_bytes: voice.total_bytes,
+    voice_waveform: voice.waveform,
+  };
+}
+
+function attachmentFields(file: AttachmentPayload): MessageContent {
+  const kind = ATTACHMENT_KINDS.has(file.kind) ? file.kind : "document";
+  return {
+    attachment_media_id: file.media_id,
+    attachment_media_key: file.media_key,
+    attachment_kind: kind,
+    attachment_file_name: file.file_name,
+    attachment_mime_type: safeMime(file.mime_type, kind === "photo" ? "image" : kind),
+    attachment_total_bytes: file.total_bytes,
+    attachment_total_chunks: file.total_chunks,
+    attachment_width: file.width,
+    attachment_height: file.height,
+    attachment_duration_ms: file.duration_ms,
+    attachment_thumb_jpeg: file.thumb_jpeg,
+  };
+}
+
+export function decodePayload(bytes: Uint8Array): MessageContent {
+  const payload = decodeMessage<MessagePayload>(PAYLOAD_SCHEMA, bytes);
+  const { voice, attachment } = payload;
+  return {
+    decrypted_text: payload.text,
+    reply_to_message_id: payload.reply_to_message_id,
+    reply_to_sender: payload.reply_to_sender,
+    reply_to_text: payload.reply_to_text,
+    ...(voice && MEDIA_ID_PATTERN.test(voice.media_id) ? voiceFields(voice) : {}),
+    ...(attachment && MEDIA_ID_PATTERN.test(attachment.media_id)
+      ? attachmentFields(attachment)
+      : {}),
+  };
+}
+
+export function encodePayload(content: MessageContent): Uint8Array {
+  const bytes = encodeMessage(PAYLOAD_SCHEMA, {
+    text: content.decrypted_text,
+    reply_to_message_id: content.reply_to_message_id,
+    reply_to_sender: content.reply_to_sender,
+    reply_to_text: content.reply_to_text?.slice(0, MAX_REPLY_CHARS),
+    voice: content.voice_media_id && {
+      media_id: content.voice_media_id,
+      media_key: content.voice_media_key,
+      duration_ms: content.voice_duration_ms,
+      mime_type: content.voice_mime_type,
+      total_chunks: content.voice_total_chunks,
+      total_bytes: content.voice_total_bytes,
+      waveform: content.voice_waveform,
+    },
+    attachment: content.attachment_media_id && {
+      media_id: content.attachment_media_id,
+      media_key: content.attachment_media_key,
+      kind: content.attachment_kind,
+      file_name: content.attachment_file_name,
+      mime_type: content.attachment_mime_type,
+      total_bytes: content.attachment_total_bytes,
+      total_chunks: content.attachment_total_chunks,
+      width: content.attachment_width,
+      height: content.attachment_height,
+      duration_ms: content.attachment_duration_ms,
+      thumb_jpeg: content.attachment_thumb_jpeg,
+    },
+  });
+  if (bytes.length > MAX_PAYLOAD_BYTES) {
+    throw new ClientError("Сообщение слишком длинное, отправьте его частями или файлом");
+  }
+  return bytes;
+}
+
+/** Номера вложений подряд. По ним сервер удаляет файлы вместе с сообщением. */
+export function mediaIdsOf(content: MessageContent): Uint8Array {
+  return fromHex(`${content.voice_media_id ?? ""}${content.attachment_media_id ?? ""}`);
+}

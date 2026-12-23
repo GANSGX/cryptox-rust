@@ -1,95 +1,94 @@
 export const ClientWireOp = {
   Unspecified: 0,
-  Login: 1,
-  Register: 2,
-  SsoLogin: 3,
-  RecoverPassword: 4,
-  GetState: 5,
-  SearchDirectory: 6,
-  SendChatMessage: 7,
-  FetchChatHistory: 8,
-  MarkChatRead: 9,
-  CloudSyncNewDevice: 10,
-  CheckUsername: 11,
-  EditChatMessage: 12,
-  DeleteChatMessage: 13,
-  SearchChatMessages: 14,
-  UploadVoiceChunk: 15,
-  FetchVoiceChunks: 16,
-  DiscardVoiceUpload: 17,
-  PublishKeyPackages: 18,
-  ClaimKeyPackages: 19,
-  SendSealed: 20,
-  FetchSealed: 21,
+  StartLogin: 1,
+  FinishLogin: 2,
+  StartRegister: 3,
+  FinishRegister: 4,
+  StartPasswordReset: 5,
+  FinishPasswordReset: 6,
+  CheckUsername: 7,
+  SsoLogin: 8,
+  GetState: 20,
+  SearchDirectory: 21,
+  FetchChatKeys: 22,
+  PublishChatKey: 23,
+  SendChatMessage: 24,
+  FetchChatHistory: 25,
+  MarkChatRead: 26,
+  EditChatMessage: 27,
+  DeleteChatMessage: 28,
+  UploadMediaChunk: 29,
+  FetchMediaChunks: 30,
+  DiscardMediaUpload: 31,
+  FetchPrivateData: 32,
+  StorePrivateData: 33,
 } as const;
 
 export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
 
+/** Чем человек подтверждает вход. */
+export const CredentialKind = { Password: 0, RecoveryKey: 1 } as const;
+
 export type AttachmentKind = "photo" | "video" | "document" | "audio";
+
+export interface AuthRequest {
+  credential?: number;
+  login_id?: Uint8Array;
+  opaque_message?: Uint8Array;
+  opaque_recovery_message?: Uint8Array;
+  email?: string;
+  display_name?: string;
+  public_keys?: Uint8Array;
+  password_vault?: Uint8Array;
+  recovery_vault?: Uint8Array;
+}
+
+export interface AuthResponse {
+  login_id: Uint8Array;
+  opaque_message: Uint8Array;
+  opaque_recovery_message: Uint8Array;
+  tenant_id: Uint8Array;
+  vault: Uint8Array;
+}
 
 export interface ClientWireRequest {
   op: ClientWireOpCode;
   caller_username?: string;
   peer_username?: string;
-  email?: string;
-  display_name?: string;
-  password?: string;
-  recovery_key?: string;
-  domain?: string;
+  auth?: AuthRequest;
   search_query?: string;
-  plaintext_message?: string;
-  target_message_id_short?: string;
-  reply_to_message_id_short?: string;
-  reply_to_sender?: string;
-  reply_to_text?: string;
+  envelope?: Uint8Array;
+  chat_key?: Uint8Array;
+  target_message_id?: string;
   delete_for_everyone?: boolean;
+  before_message_id?: string;
   date_from_ms?: number;
   date_to_ms?: number;
-  before_message_id_short?: string;
   limit?: number;
-  voice_media_id?: string;
-  voice_chunk_index?: number;
-  voice_total_chunks?: number;
-  voice_chunk_data?: Uint8Array;
-  voice_duration_ms?: number;
-  voice_mime_type?: string;
-  voice_total_bytes?: number;
-  voice_waveform?: Uint8Array;
-  attachment_media_id?: string;
-  attachment_kind?: AttachmentKind;
-  attachment_file_name?: string;
-  attachment_mime_type?: string;
-  attachment_total_bytes?: number;
-  attachment_total_chunks?: number;
-  attachment_width?: number;
-  attachment_height?: number;
-  attachment_duration_ms?: number;
-  attachment_thumb_jpeg?: Uint8Array;
-  device_id?: Uint8Array;
-  key_packages?: Uint8Array[];
-  last_resort_key_package?: Uint8Array;
-  sealed_deliveries?: SealedDelivery[];
-  acknowledged_sequence?: number;
+  media_id?: string;
+  chunk_index?: number;
+  chunk_data?: Uint8Array;
+  private_data?: Uint8Array;
+  include_keys?: boolean;
+  after_epoch?: number;
 }
 
-/** Конверт для одного устройства получателя. */
-export interface SealedDelivery {
-  recipient_username: string;
-  recipient_device_id: Uint8Array;
-  payload: Uint8Array;
+/** Зашифрованное сообщение, каким его хранит сервер. */
+export interface StoredMessage {
+  envelope: Uint8Array;
+  is_read_by_peer: boolean;
 }
 
-/** Конверт из почтового ящика этого устройства. */
-export interface SealedItem {
-  sequence: number;
-  sender_username: string;
-  timestamp_ms: number;
-  payload: Uint8Array;
-}
-
-export interface DeviceKeyPackage {
-  device_id: Uint8Array;
-  key_package: Uint8Array;
+/** Карточка чата, какой ее присылает сервер. */
+export interface WireDirectoryPeer {
+  username: string;
+  display_name: string;
+  is_online: boolean;
+  last_seen_ms: number;
+  unread_count: number;
+  last_message?: StoredMessage;
+  last_message_key: Uint8Array;
+  public_keys: Uint8Array;
 }
 
 export interface ClientDirectoryPeer {
@@ -102,24 +101,30 @@ export interface ClientDirectoryPeer {
   unread_count: number;
 }
 
+/** Расшифрованное на этом устройстве сообщение. */
 export interface ClientDecryptedMessageItem {
   sender_username: string;
-  ratchet_step: number;
-  message_id_short: string;
+  message_id: string;
   timestamp_ms: number;
   is_read_by_peer: boolean;
   decrypted_text: string;
-  reply_to_message_id_short: string;
+  reply_to_message_id: string;
   reply_to_sender: string;
   reply_to_text: string;
   is_edited: boolean;
+  /** Конверт с сервера: нужен, чтобы заменить сообщение правкой. */
+  envelope?: Uint8Array;
+  /** Сообщение не прошло проверку или зашифровано недоступным ключом. */
+  is_undecryptable?: boolean;
   voice_media_id?: string;
+  voice_media_key?: Uint8Array;
   voice_duration_ms?: number;
   voice_mime_type?: string;
   voice_total_chunks?: number;
   voice_total_bytes?: number;
   voice_waveform?: Uint8Array;
   attachment_media_id?: string;
+  attachment_media_key?: Uint8Array;
   attachment_kind?: string;
   attachment_file_name?: string;
   attachment_mime_type?: string;
@@ -136,21 +141,18 @@ export interface ClientWireResponse {
   is_offline: boolean;
   ok: boolean;
   error_message: string;
+  server_time_ms: number;
   username: string;
   display_name: string;
-  recovery_key: string;
-  ratchet_step: number;
-  peers: ClientDirectoryPeer[];
-  messages: ClientDecryptedMessageItem[];
+  auth?: AuthResponse;
+  peers: WireDirectoryPeer[];
+  messages: StoredMessage[];
   has_more: boolean;
-  next_before_message_id_short: string;
-  voice_media_id: string;
-  voice_chunks: Uint8Array[];
-  voice_total_chunks: number;
-  device_key_packages: DeviceKeyPackage[];
-  sealed_items: SealedItem[];
-  key_packages_left: number;
-  is_device_known: boolean;
+  next_before_message_id: string;
+  chat_keys: Uint8Array[];
+  media_chunks: Uint8Array[];
+  private_data: Uint8Array;
+  public_keys: Uint8Array;
 }
 
 export interface ClientWireWsEvent {
