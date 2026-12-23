@@ -1,0 +1,23 @@
+[package]
+name = "cryptox-e2ee-wasm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Обёртка cryptox-e2ee для браузера"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cryptox-e2ee = { path = "../cryptox-e2ee", features = ["browser"] }
+wasm-bindgen = "0.2.130"
+
+# `wasm_bindgen` сам создает код границы с `unsafe`, поэтому здесь действует `deny` вместо
+# общего `forbid`. Своего `unsafe` в крейте нет.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
