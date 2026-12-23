@@ -12,7 +12,9 @@
 mod account_table;
 mod aead;
 mod chat_key_table;
+mod chat_table;
 mod group_commit;
+mod hidden_table;
 mod key_log_table;
 mod key_ring;
 mod media_table;
@@ -25,6 +27,7 @@ mod tables;
 mod watermark_table;
 
 pub use key_ring::{add_root_key, retire_other_root_keys};
+pub use media_table::{ChunkOutcome, MediaId, NewChunk, StoredMedia};
 pub use message_table::HistoryRange;
 pub use secret_table::{SecretName, ServiceKey};
 pub use session_table::PersistedSession;
@@ -40,8 +43,9 @@ use std::{
     },
 };
 use tables::{
-    ACCOUNTS_TABLE, CHAT_KEYS_TABLE, KEY_LOG_TABLE, MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE,
-    READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE, SESSIONS_TABLE, VOICE_CHUNKS_TABLE,
+    ACCOUNTS_TABLE, CHAT_KEYS_TABLE, CHATS_TABLE, HIDDEN_MESSAGES_TABLE, KEY_LOG_TABLE,
+    MEDIA_CHUNKS_TABLE, MEDIA_TABLE, MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE,
+    READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE, SESSIONS_TABLE,
 };
 use thiserror::Error;
 
@@ -94,8 +98,8 @@ pub struct EncryptedStorageEngine {
     max_l1_entries: usize,
     /// L1 Hot Cache для водоразделов прочтения по `[u8; 48]`.
     l1_watermark_cache: DashMap<[u8; 48], ReadReceiptWatermarkProto>,
-    /// L1 Hot Cache для горячих аудио-чанков голосовых по `[u8; 36]`.
-    l1_voice_chunk_cache: DashMap<[u8; 36], Arc<Vec<u8>>>,
+    /// Недавние фрагменты файлов.
+    l1_media_cache: DashMap<[u8; 36], Arc<Vec<u8>>>,
     /// Метрики попаданий в L1 и чтений с L2 диска.
     l1_hits: AtomicU64,
     l2_reads: AtomicU64,
@@ -119,15 +123,22 @@ impl EncryptedStorageEngine {
             MESSAGES_TIMELINE_TABLE,
             ACCOUNTS_TABLE,
             READ_WATERMARKS_TABLE,
+            CHATS_TABLE,
         ] {
             txn.open_table(table).map_err(redb_err)?;
         }
-        for table in [CHAT_KEYS_TABLE, VOICE_CHUNKS_TABLE] {
+        for table in [CHAT_KEYS_TABLE, MEDIA_CHUNKS_TABLE] {
             txn.open_table(table).map_err(redb_err)?;
         }
-        for table in [PRIVATE_DATA_TABLE, SESSIONS_TABLE, SERVER_SECRETS_TABLE] {
+        for table in [
+            PRIVATE_DATA_TABLE,
+            SESSIONS_TABLE,
+            SERVER_SECRETS_TABLE,
+            MEDIA_TABLE,
+        ] {
             txn.open_table(table).map_err(redb_err)?;
         }
+        txn.open_table(HIDDEN_MESSAGES_TABLE).map_err(redb_err)?;
         txn.open_table(KEY_LOG_TABLE).map_err(redb_err)?;
         txn.commit().map_err(redb_err)?;
         let data_key = key_ring::load_or_create(&db, root_key)?;
@@ -139,7 +150,7 @@ impl EncryptedStorageEngine {
             data_key,
             max_l1_entries: cap,
             l1_watermark_cache: DashMap::with_capacity(cap.min(16_384)),
-            l1_voice_chunk_cache: DashMap::with_capacity(cap.min(2_048)),
+            l1_media_cache: DashMap::with_capacity(cap.min(2_048)),
             l1_hits: AtomicU64::new(0),
             l2_reads: AtomicU64::new(0),
             group_commits: AtomicU64::new(0),
@@ -161,6 +172,6 @@ impl EncryptedStorageEngine {
     /// и проверки того, что L2 диск прозрачно восстанавливает любые данные).
     pub fn evict_all_l1_caches(&self) {
         self.l1_watermark_cache.clear();
-        self.l1_voice_chunk_cache.clear();
+        self.l1_media_cache.clear();
     }
 }

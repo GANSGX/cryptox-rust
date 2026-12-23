@@ -29,11 +29,6 @@ pub struct PersistedUserAccountProto {
     pub recovery_record: Vec<u8>,
     #[prost(message, optional, tag = "10")]
     pub recovery_vault: Option<EncryptedVaultBlob>,
-    #[prost(string, repeated, tag = "11")]
-    pub deleted_for_me_message_ids: Vec<String>,
-    /// Имена собеседников, с которыми есть переписка.
-    #[prost(string, repeated, tag = "12")]
-    pub chat_partners: Vec<String>,
     /// Прежние открытые ключи, от старых к новым.
     #[prost(message, repeated, tag = "13")]
     pub previous_keys: Vec<PublicKeyBundle>,

@@ -24,8 +24,18 @@ pub(crate) const ACCOUNTS_TABLE: TableDefinition<[u8; 48], &[u8]> =
 
 /// Фрагменты голосовых и файлов:
 /// `[16B TenantId || 16B MediaId || 4B номер (big-endian)] -> SealedRecord`.
-pub(crate) const VOICE_CHUNKS_TABLE: TableDefinition<[u8; 36], &[u8]> =
-    TableDefinition::new("voice_chunks_v1");
+pub(crate) const MEDIA_CHUNKS_TABLE: TableDefinition<[u8; 36], &[u8]> =
+    TableDefinition::new("media_chunks_v1");
+
+/// Карточки файлов: владелец, размер и приложен ли файл. `[16B TenantId || 16B MediaId]`.
+pub(crate) const MEDIA_TABLE: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("media_v1");
+
+/// Удалено только у себя: `[16B TenantId || 16B ChannelId || 16B MessageId || 16B UserId]`.
+pub(crate) const HIDDEN_MESSAGES_TABLE: TableDefinition<[u8; 64], &[u8]> =
+    TableDefinition::new("hidden_messages_v1");
+
+/// Списки чатов: `[16B TenantId || 16B UserId || 16B UserId собеседника]`.
+pub(crate) const CHATS_TABLE: TableDefinition<[u8; 48], &[u8]> = TableDefinition::new("chats_v1");
 
 /// Сессии входа. Ключ: `BLAKE3` от токена, сам токен на диск не попадает.
 pub(crate) const SESSIONS_TABLE: TableDefinition<[u8; 32], &[u8]> =

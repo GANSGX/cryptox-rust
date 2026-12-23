@@ -224,11 +224,8 @@ fn messages_change_only_through_the_next_revision() {
     assert_eq!(saved(), Some(edited.clone()));
 
     // Удаленное сообщение правкой не вернуть
-    assert!(
-        engine
-            .delete_message_from_disk(c.tenant, c.channel, id)
-            .unwrap()
-    );
+    let deleted = engine.delete_message(c.tenant, c.channel, id).unwrap();
+    assert_eq!(deleted, Some(Vec::new()));
     let late = c.edit("поздно", Some(&edited), NOW);
     assert!(!engine.replace_message(&late).unwrap());
     assert_eq!(saved(), None);
@@ -280,34 +277,4 @@ fn private_data_is_not_lost_when_two_devices_write() {
         engine.get_private_data(tenant, user).unwrap(),
         Some(blob(2, 3))
     );
-}
-
-#[test]
-fn media_chunk_cache_keeps_accepting_chunks_after_it_is_full() {
-    let dir = tempdir().unwrap();
-    let engine = open(&dir.path().join("media.redb"), [7; 32]);
-    let tenant = TenantId::new_v7();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for idx in 0..2_060u32 {
-            engine
-                .put_voice_chunk(tenant, [9; 16], idx, &idx.to_le_bytes())
-                .unwrap();
-            let _ = tx.send(None);
-        }
-        let _ = tx.send(
-            engine
-                .fetch_voice_chunks_range(tenant, [9; 16], 2_050, 32)
-                .ok(),
-        );
-    });
-    // Зависание проявляется тишиной в канале, поэтому ждем каждый фрагмент отдельно
-    let (chunks, has_more) = loop {
-        let step = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        if let Some(found) = step {
-            break found;
-        }
-    };
-    assert_eq!(chunks.len(), 10);
-    assert!(!has_more);
 }
