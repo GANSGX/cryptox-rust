@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-  type ClientDirectoryPeer,
-} from "../../lib/protoWire";
+import { fetchChats, searchPeople } from "../../lib/chatApi";
+import type { ClientDecryptedMessageItem, ClientDirectoryPeer } from "../../lib/protoWire";
 import { formatMessageSummaryLabel, type PeerChatSummary } from "./chatFormatters";
 import { isPendingId } from "./messageList";
 
@@ -35,7 +31,7 @@ function mergeChats(known: PeersByName, chats: ClientDirectoryPeer[]): PeersByNa
     const shown = known[peer.username]?.last_message;
     const isStillSending =
       shown !== undefined &&
-      isPendingId(shown.message_id_short) &&
+      isPendingId(shown.message_id) &&
       shown.timestamp_ms > lastActivityMs(peer);
     next[peer.username] = isStillSending ? { ...peer, last_message: shown } : peer;
   }
@@ -50,27 +46,26 @@ export function useChatList(activeUsername: string, selectedPeer: string, search
   const refreshTimerRef = useRef<number | undefined>(undefined);
   const query = searchQuery.trim().replace(/^@/, "");
 
-  const requestPeers = useCallback(
-    (search: string) =>
-      callClientWireProtobuf({
-        op: ClientWireOp.SearchDirectory,
-        caller_username: activeUsername,
-        search_query: search,
-      }),
-    [activeUsername],
-  );
+  const refreshSeqRef = useRef(0);
 
   const refreshChats = useCallback(async () => {
-    const resp = await requestPeers("");
-    if (resp.ok) {
-      setPeers((prev) => mergeChats(prev, resp.peers));
+    refreshSeqRef.current += 1;
+    const seq = refreshSeqRef.current;
+    try {
+      const chats = await fetchChats();
+      // Медленный старый ответ не должен затереть более новый
+      if (seq !== refreshSeqRef.current) return;
+      setPeers((prev) => mergeChats(prev, chats));
       setChatNames((prev) => {
-        const listed = resp.peers.map((p) => p.username);
+        const listed = chats.map((p) => p.username);
         return [...listed, ...prev.filter((name) => !listed.includes(name))];
       });
+    } catch {
+      // Список обновится со следующим событием или после восстановления связи
+    } finally {
+      setIsLoaded(true);
     }
-    setIsLoaded(true);
-  }, [requestPeers]);
+  }, []);
 
   const scheduleRefresh = useCallback(() => {
     window.clearTimeout(refreshTimerRef.current);
@@ -89,16 +84,16 @@ export function useChatList(activeUsername: string, selectedPeer: string, search
     }
     let isStale = false;
     const timer = window.setTimeout(async () => {
-      const resp = await requestPeers(query);
-      if (isStale || !resp.ok) return;
-      setPeers((prev) => mergeFound(prev, resp.peers));
-      setFoundNames(resp.peers.map((p) => p.username));
+      const found = await searchPeople(query).catch(() => null);
+      if (isStale || !found) return;
+      setPeers((prev) => mergeFound(prev, found));
+      setFoundNames(found.map((p) => p.username));
     }, SEARCH_DELAY_MS);
     return () => {
       isStale = true;
       window.clearTimeout(timer);
     };
-  }, [query, requestPeers]);
+  }, [query]);
 
   const updatePeer = useCallback((name: string, change: Partial<ClientDirectoryPeer>) => {
     setPeers((prev) => (prev[name] ? { ...prev, [name]: { ...prev[name], ...change } } : prev));

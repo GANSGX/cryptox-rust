@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
+  callClientWireProtobuf,
+  ClientWireOp,
   decodeWsProtoEvent,
   encodeWsProtoEvent,
   type ClientWireWsEvent,
 } from "../../lib/protoWire";
-import { fetchSessionUsername } from "../../lib/session";
 
 const MIN_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
@@ -52,7 +53,7 @@ export function useRealtimeSocket(handlers: RealtimeSocketHandlers) {
       socket.onclose = () => {
         if (!isAlive) return;
         // Отказ в рукопожатии не виден из JS, поэтому истекшую сессию выявляет обычный запрос
-        void fetchSessionUsername();
+        void callClientWireProtobuf({ op: ClientWireOp.GetState });
         reconnectTimer = window.setTimeout(connect, reconnectDelayMs(failures));
         failures += 1;
       };

@@ -4,6 +4,7 @@ import { Copy, Pencil, Reply, Trash2 } from "lucide-react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
 import { type MessageContextMenuState } from "./chatFormatters";
+import { isPendingId } from "./messageList";
 
 export interface MessageOverlaysProps {
   isDark: boolean;
@@ -100,7 +101,8 @@ export const MessageOverlays: React.FC<MessageOverlaysProps> = ({
 
           {contextMenu.message.sender_username === activeUsername &&
             !contextMenu.message.voice_media_id &&
-            !contextMenu.message.message_id_short.startsWith("opt-") && (
+            !isPendingId(contextMenu.message.message_id) &&
+            !contextMenu.message.is_undecryptable && (
               <button
                 type="button"
                 onClick={() => onStartEdit(contextMenu.message)}

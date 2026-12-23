@@ -55,7 +55,7 @@ export interface ChatMessageFeedProps {
  * Свое появляется еще до ответа сервера, поэтому подтвержденная копия уже не анимируется.
  */
 function isFresh(msg: ClientDecryptedMessageItem, isMine: boolean): boolean {
-  if (isMine) return isPendingId(msg.message_id_short);
+  if (isMine) return isPendingId(msg.message_id);
   return Date.now() - msg.timestamp_ms < 5_000;
 }
 
@@ -127,13 +127,13 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
           const isFirstInGroup = showDateSeparator || !isGroupedWithAdjacent(prevMsg, m);
           const isLastInGroup = !isGroupedWithAdjacent(m, nextMsg);
           const bubbleShape = getBubbleShapeClasses(isMine, isFirstInGroup, isLastInGroup);
-          const isHighlighted = highlightedMessageId === m.message_id_short;
+          const isHighlighted = highlightedMessageId === m.message_id;
           const isPhotoBubble = Boolean(
             m.attachment_media_id && m.attachment_kind === "photo",
           );
 
           return (
-            <React.Fragment key={m.message_id_short}>
+            <React.Fragment key={m.message_id}>
               {showDateSeparator && (
                 <div className="my-3.5 flex items-center justify-center select-none">
                   <span
@@ -150,7 +150,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
               )}
 
               <motion.div
-                data-msg-short={m.message_id_short}
+                data-msg-short={m.message_id}
                 initial={isFresh(m, isMine) ? { opacity: 0, y: 6, scale: 0.985 } : false}
                 animate={
                   isHighlighted
@@ -181,7 +181,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                         type="button"
                         onClick={(ev) => {
                           ev.stopPropagation();
-                          onClickQuotedMessage(m.reply_to_message_id_short);
+                          onClickQuotedMessage(m.reply_to_message_id);
                         }}
                         className={cn(
                           "mb-1.5 flex w-full flex-col rounded-r-lg border-l-2 py-1 pr-2.5 pl-2.5 text-left transition-colors cursor-pointer",
@@ -244,7 +244,6 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                   {m.attachment_media_id && (
                     <AttachmentBubbleContent
                       message={m}
-                      activeUsername={activeUsername}
                       peerUsername={selectedPeer}
                       isMine={isMine}
                       isDark={isDark}
@@ -301,7 +300,9 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
 
                   {!m.attachment_media_id && !m.voice_media_id && (
                     <div className="text-[15.5px] leading-[1.35] whitespace-pre-wrap break-words">
-                      <span>{m.decrypted_text}</span>
+                      <span className={cn(m.is_undecryptable && "italic opacity-70")}>
+                        {m.decrypted_text}
+                      </span>
                       <span
                         className={cn(
                           "float-right mt-2 ml-2.5 inline-flex translate-y-[2px] select-none items-center gap-1 text-[11.5px] leading-none",

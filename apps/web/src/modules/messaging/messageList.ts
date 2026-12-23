@@ -1,4 +1,6 @@
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
+import { sameBytes } from "../../lib/bytes";
+import { serverNow } from "../../lib/serverClock";
 import { formatMessageSummaryLabel } from "./chatFormatters";
 
 const PENDING_PREFIX = "opt-";
@@ -9,11 +11,11 @@ export function isPendingId(id: string): boolean {
   return id.startsWith(PENDING_PREFIX);
 }
 
-const isPending = (m: ClientDecryptedMessageItem) => isPendingId(m.message_id_short);
+const isPending = (m: ClientDecryptedMessageItem) => isPendingId(m.message_id);
 
 export function replyFields(reply: ClientDecryptedMessageItem | null) {
   return {
-    reply_to_message_id_short: reply?.message_id_short ?? "",
+    reply_to_message_id: reply?.message_id ?? "",
     reply_to_sender: reply?.sender_username ?? "",
     reply_to_text: reply ? formatMessageSummaryLabel(reply) : "",
   };
@@ -24,12 +26,11 @@ export function createPendingMessage(
   reply: ClientDecryptedMessageItem | null,
   content: Partial<ClientDecryptedMessageItem>,
 ): ClientDecryptedMessageItem {
-  const nowMs = Date.now();
+  const nowMs = serverNow();
   pendingCounter += 1;
   return {
     sender_username: sender,
-    ratchet_step: nowMs,
-    message_id_short: `${PENDING_PREFIX}${nowMs}-${pendingCounter}`,
+    message_id: `${PENDING_PREFIX}${nowMs}-${pendingCounter}`,
     timestamp_ms: nowMs,
     is_read_by_peer: false,
     decrypted_text: "",
@@ -58,7 +59,7 @@ function reuseUnchanged(
   const isSame =
     previous !== undefined &&
     previous.decrypted_text === next.decrypted_text &&
-    previous.is_edited === next.is_edited &&
+    sameBytes(previous.envelope, next.envelope) &&
     previous.is_read_by_peer === next.is_read_by_peer;
   return isSame ? previous : next;
 }
@@ -77,22 +78,22 @@ export function mergeFreshPages(
   confirmedIds: ReadonlySet<string>,
 ): { messages: ClientDecryptedMessageItem[]; keptOlder: boolean } {
   const sent = shown.filter((m) => !isPending(m));
-  const known = new Map(sent.map((m) => [m.message_id_short, m]));
+  const known = new Map(sent.map((m) => [m.message_id, m]));
 
   // За время обрыва могло прийти больше страницы: тогда старую часть нельзя склеить без пропуска
-  const newestShown = sent.at(-1)?.message_id_short ?? "";
-  const oldestFresh = fresh.messages[0]?.message_id_short ?? "";
+  const newestShown = sent.at(-1)?.message_id ?? "";
+  const oldestFresh = fresh.messages[0]?.message_id ?? "";
   const hasGap = Boolean(oldestFresh) && newestShown < oldestFresh;
   const older =
     fresh.olderCursor && !hasGap
-      ? sent.filter((m) => m.message_id_short < fresh.olderCursor)
+      ? sent.filter((m) => m.message_id < fresh.olderCursor)
       : [];
 
   const justArrived = fresh.messages.filter(
-    (m) => m.sender_username === me && !known.has(m.message_id_short),
+    (m) => m.sender_username === me && !known.has(m.message_id),
   );
   const pending = shown.filter((m) => {
-    if (!isPending(m) || confirmedIds.has(m.message_id_short)) return false;
+    if (!isPending(m) || confirmedIds.has(m.message_id)) return false;
     const match = justArrived.findIndex((a) => hasSameContent(a, m));
     if (match < 0) return true;
     justArrived.splice(match, 1);
@@ -110,7 +111,7 @@ export function mergeFreshPages(
   return {
     messages: [
       ...olderWithReceipts,
-      ...fresh.messages.map((m) => reuseUnchanged(known.get(m.message_id_short), m)),
+      ...fresh.messages.map((m) => reuseUnchanged(known.get(m.message_id), m)),
       ...pending,
     ],
     keptOlder: older.length > 0,
@@ -121,6 +122,6 @@ export function prependOlder(
   shown: ClientDecryptedMessageItem[],
   older: ClientDecryptedMessageItem[],
 ): ClientDecryptedMessageItem[] {
-  const known = new Set(shown.map((m) => m.message_id_short));
-  return [...older.filter((m) => !known.has(m.message_id_short)), ...shown];
+  const known = new Set(shown.map((m) => m.message_id));
+  return [...older.filter((m) => !known.has(m.message_id)), ...shown];
 }

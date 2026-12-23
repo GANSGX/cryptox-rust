@@ -1,9 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-} from "../../lib/protoWire";
+import { fetchHistory, type HistoryPage } from "../../lib/chatApi";
+import { errorText } from "../../lib/errors";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { isPendingId, mergeFreshPages, prependOlder } from "./messageList";
 
 const PAGE_SIZE = 60;
@@ -49,16 +47,17 @@ export function useChatHistory(
     [],
   );
 
+  /** Страница истории или `null`, если она не загрузилась: об этом человек уже предупрежден. */
   const fetchPage = useCallback(
-    (peer: string, before: string, limit: number) =>
-      callClientWireProtobuf({
-        op: ClientWireOp.FetchChatHistory,
-        caller_username: activeUsername,
-        peer_username: peer,
-        before_message_id_short: before,
-        limit,
-      }),
-    [activeUsername],
+    async (peer: string, before: string, limit: number): Promise<HistoryPage | null> => {
+      try {
+        return await fetchHistory(peer, { before, limit });
+      } catch (err) {
+        if (peer === peerRef.current) onError(errorText(err, "Не удалось загрузить сообщения"));
+        return null;
+      }
+    },
+    [onError],
   );
 
   /**
@@ -71,19 +70,16 @@ export function useChatHistory(
       requestSeqRef.current += 1;
       const seq = requestSeqRef.current;
       const shown = feedRef.current.peer === peer ? feedRef.current.messages : EMPTY;
-      const oldestShown = shown.find((m) => !isPendingId(m.message_id_short));
+      const oldestShown = shown.find((m) => !isPendingId(m.message_id));
 
       let collected = EMPTY;
       let cursor = "";
       for (let page = 0; page < MAX_PAGES; page += 1) {
-        const resp = await fetchPage(peer, cursor, wholeFeed ? MAX_PAGE_SIZE : PAGE_SIZE);
-        if (!resp.ok) {
-          if (peer === peerRef.current) onError(resp.error_message);
-          return null;
-        }
-        collected = [...resp.messages, ...collected];
-        cursor = resp.next_before_message_id_short;
-        const isCovered = !oldestShown || cursor <= oldestShown.message_id_short;
+        const loaded = await fetchPage(peer, cursor, wholeFeed ? MAX_PAGE_SIZE : PAGE_SIZE);
+        if (!loaded) return null;
+        collected = [...loaded.messages, ...collected];
+        cursor = loaded.olderCursor;
+        const isCovered = !oldestShown || cursor <= oldestShown.message_id;
         if (!cursor || !wholeFeed || isCovered) break;
       }
       // Медленный старый ответ не должен затереть более новый
@@ -105,7 +101,7 @@ export function useChatHistory(
       });
       return collected.at(-1) ?? null;
     },
-    [activeUsername, fetchPage, onError, updateFeed],
+    [activeUsername, fetchPage, updateFeed],
   );
 
   /** Догружает старые страницы: одну либо все до сообщения `untilId`. */
@@ -118,13 +114,10 @@ export function useChatHistory(
         let collected = EMPTY;
         let cursor = olderCursor;
         for (let page = 0; page < MAX_PAGES; page += 1) {
-          const resp = await fetchPage(peer, cursor, untilId ? MAX_PAGE_SIZE : PAGE_SIZE);
-          if (!resp.ok) {
-            onError(resp.error_message);
-            break;
-          }
-          collected = [...resp.messages, ...collected];
-          cursor = resp.next_before_message_id_short;
+          const loaded = await fetchPage(peer, cursor, untilId ? MAX_PAGE_SIZE : PAGE_SIZE);
+          if (!loaded) break;
+          collected = [...loaded.messages, ...collected];
+          cursor = loaded.olderCursor;
           if (!cursor || !untilId || cursor <= untilId) break;
         }
         updateFeed(peer, (current) => ({
@@ -136,7 +129,7 @@ export function useChatHistory(
         isLoadingOlderRef.current = false;
       }
     },
-    [fetchPage, onError, updateFeed],
+    [fetchPage, updateFeed],
   );
 
   const appendPending = useCallback(
@@ -152,7 +145,7 @@ export function useChatHistory(
     (peer: string, id: string) =>
       updateFeed(peer, (current) => ({
         ...current,
-        messages: current.messages.filter((m) => m.message_id_short !== id),
+        messages: current.messages.filter((m) => m.message_id !== id),
       })),
     [updateFeed],
   );
@@ -162,7 +155,7 @@ export function useChatHistory(
       updateFeed(peer, (current) => ({
         ...current,
         messages: current.messages.map((m) =>
-          m.message_id_short === id ? { ...m, decrypted_text: text, is_edited: true } : m,
+          m.message_id === id ? { ...m, decrypted_text: text, is_edited: true } : m,
         ),
       })),
     [updateFeed],

@@ -121,8 +121,8 @@ export function useChatScrollController({
   useLayoutEffect(() => {
     const el = messagesContainerRef.current;
     if (!el) return;
-    const firstId = messages[0]?.message_id_short ?? "";
-    const lastId = messages.at(-1)?.message_id_short ?? "";
+    const firstId = messages[0]?.message_id ?? "";
+    const lastId = messages.at(-1)?.message_id ?? "";
     const before = feedEdgeRef.current;
     if (before.firstId && firstId !== before.firstId && lastId === before.lastId) {
       el.scrollTop += el.scrollHeight - before.height;
@@ -151,7 +151,7 @@ export function useChatScrollController({
     const currLen = messages.length;
     const lastMsg = currLen > 0 ? messages[currLen - 1] : undefined;
     const currLastKey = lastMsg
-      ? lastMsg.message_id_short
+      ? lastMsg.message_id
       : "";
     const prevLastKey = prevLastMsgKeyRef.current;
 

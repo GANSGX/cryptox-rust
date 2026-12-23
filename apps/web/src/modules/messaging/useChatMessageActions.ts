@@ -1,9 +1,7 @@
 import React, { useRef, useState } from "react";
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-} from "../../lib/protoWire";
+import { deleteMessage, editMessage, sendMessage } from "../../lib/chatApi";
+import { errorText } from "../../lib/errors";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { type MessageContextMenuState } from "./chatFormatters";
 import { createPendingMessage, isPendingId, replyFields } from "./messageList";
 import type { ChatSync } from "./useRealtimeChatSync";
@@ -95,7 +93,7 @@ export function useChatMessageActions({
   const handleStartEdit = (msg: ClientDecryptedMessageItem) => {
     setContextMenu(null);
     if (msg.sender_username !== activeUsername || msg.voice_media_id) return;
-    if (isPendingId(msg.message_id_short)) return;
+    if (isPendingId(msg.message_id) || msg.is_undecryptable) return;
     setReplyingToMessage(null);
     setEditingMessage(msg);
     setMessageInput(msg.decrypted_text);
@@ -109,27 +107,22 @@ export function useChatMessageActions({
     const peer = selectedPeer;
     if (!msg || !peer) return;
 
-    if (replyingToMessage?.message_id_short === msg.message_id_short) {
+    if (replyingToMessage?.message_id === msg.message_id) {
       setReplyingToMessage(null);
     }
-    if (editingMessage?.message_id_short === msg.message_id_short) {
+    if (editingMessage?.message_id === msg.message_id) {
       cancelEditing();
     }
     if (msg.voice_media_id && msg.voice_media_id === playingVoiceMediaId) {
       onCloseVoicePlayer();
     }
 
-    sync.history.removeMessage(peer, msg.message_id_short);
-    if (isPendingId(msg.message_id_short)) return;
-    const resp = await callClientWireProtobuf({
-      op: ClientWireOp.DeleteChatMessage,
-      caller_username: activeUsername,
-      peer_username: peer,
-      target_message_id_short: msg.message_id_short,
-      delete_for_everyone: forEveryone,
-    });
-    if (!resp.ok) {
-      onError(resp.error_message);
+    sync.history.removeMessage(peer, msg.message_id);
+    if (isPendingId(msg.message_id)) return;
+    try {
+      await deleteMessage(peer, msg.message_id, forEveryone);
+    } catch (err) {
+      onError(errorText(err, "Не удалось удалить сообщение"));
       // Сообщение осталось на сервере: возвращаем его в ленту
       void sync.history.loadLatest(peer, true);
     }
@@ -146,16 +139,15 @@ export function useChatMessageActions({
   const submitEdit = async (peer: string, target: ClientDecryptedMessageItem, text: string) => {
     cancelEditing();
     if (text === target.decrypted_text) return;
-    sync.history.replaceText(peer, target.message_id_short, text);
-    const resp = await callClientWireProtobuf({
-      op: ClientWireOp.EditChatMessage,
-      caller_username: activeUsername,
-      peer_username: peer,
-      target_message_id_short: target.message_id_short,
-      plaintext_message: text,
-    });
-    if (resp.ok) return;
-    onError(resp.error_message);
+    // После неудачной правки в ленте уже свежая версия: менять надо ее, а не прежнюю
+    const shown = sync.history.messages.find((m) => m.message_id === target.message_id);
+    sync.history.replaceText(peer, target.message_id, text);
+    try {
+      await editMessage(peer, shown ?? target, text);
+      return;
+    } catch (err) {
+      onError(errorText(err, "Не удалось изменить сообщение"));
+    }
     if (selectedPeerRef.current === peer) {
       setEditingMessage(target);
       setMessageInput(text);
@@ -170,19 +162,14 @@ export function useChatMessageActions({
     delete draftsRef.current[peer];
     setReplyingToMessage(null);
     sync.sending.beginSending(peer, pending);
-    const resp = await callClientWireProtobuf({
-      op: ClientWireOp.SendChatMessage,
-      caller_username: activeUsername,
-      peer_username: peer,
-      plaintext_message: text,
-      ...replyFields(reply),
-    });
-    if (resp.ok) {
-      sync.sending.finishSending(peer, pending.message_id_short);
-      return;
+    try {
+      await sendMessage(peer, { decrypted_text: text, ...replyFields(reply) });
+      sync.sending.finishSending(peer, pending.message_id);
+    } catch (err) {
+      const reason = errorText(err, "Не удалось отправить сообщение");
+      sync.sending.failSending(peer, pending.message_id, reason);
+      restoreInput(peer, text);
     }
-    sync.sending.failSending(peer, pending.message_id_short, resp.error_message);
-    restoreInput(peer, text);
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {

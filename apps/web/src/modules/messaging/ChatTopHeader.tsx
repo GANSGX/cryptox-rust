@@ -1,6 +1,6 @@
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Search } from "lucide-react";
+import { Search, Shield, ShieldCheck } from "lucide-react";
 import {
   type ClientDecryptedMessageItem,
   type ClientDirectoryPeer,
@@ -40,6 +40,9 @@ export interface ChatTopHeaderProps {
   hasPrevVoiceTrack: boolean;
   hasNextVoiceTrack: boolean;
   resolveSenderDisplayName: (uname: string) => string;
+  isPeerVerified: boolean;
+  /** Не задано, пока ключи чата не загружены. */
+  onOpenSafetyCode?: () => void;
   onOpenChatSearch: () => void;
   onCloseChatSearch: () => void;
   onChangeSearchQuery: (q: string) => void;
@@ -103,6 +106,8 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
   hasPrevVoiceTrack,
   hasNextVoiceTrack,
   resolveSenderDisplayName,
+  isPeerVerified,
+  onOpenSafetyCode,
   onOpenChatSearch,
   onCloseChatSearch,
   onChangeSearchQuery,
@@ -123,6 +128,7 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
   onSeekPlayingVoice,
   onCloseVoicePlayer,
 }) => {
+  const SafetyIcon = isPeerVerified ? ShieldCheck : Shield;
   const headerIconTone = isDark
     ? "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
     : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900";
@@ -136,7 +142,7 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
             isDark={isDark}
             trackKey={
               activePlayingVoiceMessage.voice_media_id ||
-              activePlayingVoiceMessage.message_id_short
+              activePlayingVoiceMessage.message_id
             }
             senderDisplayName={resolveSenderDisplayName(
               activePlayingVoiceMessage.sender_username
@@ -251,6 +257,20 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1 pr-1">
+                  {onOpenSafetyCode && (
+                    <button
+                      type="button"
+                      onClick={onOpenSafetyCode}
+                      aria-label="Код безопасности"
+                      title="Код безопасности"
+                      className={cn(
+                        "flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer",
+                        isPeerVerified ? "text-emerald-400" : headerIconTone,
+                      )}
+                    >
+                      <SafetyIcon className="h-5 w-5" />
+                    </button>
+                  )}
                   <motion.button
                     type="button"
                     whileHover={{ scale: 1.08 }}

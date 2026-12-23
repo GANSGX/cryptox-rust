@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-  type ClientWireWsEvent,
-} from "../../lib/protoWire";
+import { markChatRead } from "../../lib/chatApi";
+import { forgetScanned } from "../../lib/chatSearch";
+import type { ClientDecryptedMessageItem, ClientWireWsEvent } from "../../lib/protoWire";
 import { useChatHistory } from "./useChatHistory";
 import { useChatList } from "./useChatList";
 import { usePeerActivity } from "./usePeerActivity";
@@ -36,11 +33,8 @@ export function useRealtimeChatSync(
       const isIncoming = last !== null && last.sender_username !== activeUsername;
       if (!isIncoming || document.visibilityState !== "visible") return;
       markReadLocally(peer);
-      await callClientWireProtobuf({
-        op: ClientWireOp.MarkChatRead,
-        caller_username: activeUsername,
-        peer_username: peer,
-      });
+      // Не удалось отметить сейчас: отметка повторится при следующем обновлении чата
+      await markChatRead(peer).catch(() => undefined);
       scheduleRefresh();
     },
     [activeUsername, loadLatest, markReadLocally, scheduleRefresh],
@@ -57,11 +51,13 @@ export function useRealtimeChatSync(
         });
         break;
       case "new_message":
+        forgetScanned(other);
         activity.clearActivity(event.sender);
         if (isOpenChat) void syncOpenChat(other);
         scheduleRefresh();
         break;
       case "message_changed":
+        forgetScanned(other);
         if (isOpenChat) void syncOpenChat(other, true);
         scheduleRefresh();
         break;
@@ -81,6 +77,7 @@ export function useRealtimeChatSync(
   const sendSignal = useRealtimeSocket({
     onEvent: handleEvent,
     onReconnected: () => {
+      forgetScanned(selectedPeerRef.current);
       scheduleRefresh();
       void syncOpenChat(selectedPeerRef.current, true);
     },
