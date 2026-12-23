@@ -31,19 +31,20 @@ fn is_expired(session: &PersistedSession, now_ms: u64) -> bool {
 #[derive(Default)]
 pub struct SessionRegistry {
     sessions: DashMap<SessionKey, SessionRecord>,
+    /// `None` только в тестах самого реестра.
     disk: Option<(TenantId, Arc<EncryptedStorageEngine>)>,
 }
 
 impl SessionRegistry {
-    /// Загружает действующие сессии с диска. Без хранилища реестр живет только в памяти.
+    /// Загружает действующие сессии с диска.
     pub fn open(
         tenant_id: TenantId,
-        storage: Option<Arc<EncryptedStorageEngine>>,
+        storage: Arc<EncryptedStorageEngine>,
         now_ms: u64,
     ) -> Result<Self, String> {
         let registry = Self {
             sessions: DashMap::new(),
-            disk: storage.map(|s| (tenant_id, s)),
+            disk: Some((tenant_id, storage)),
         };
         if let Some((tenant, storage)) = &registry.disk {
             let saved = storage

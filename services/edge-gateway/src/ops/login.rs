@@ -1,0 +1,190 @@
+//! Вход и сброс пароля по ключу восстановления.
+//!
+//! Пароль и ключ восстановления остаются на устройстве. После входа по ключу восстановления
+//! сервер выдает не сессию, а разрешение задать новый пароль.
+
+use super::{OpResult, PublicOutcome, account_response, ok_response};
+use crate::state::{GatewayState, NewPassword, ResetTicket};
+use auth_vault_svc::AuthVaultError;
+use cryptox_proto::{
+    AuthRequestProto, AuthResponseProto, ClientWireRequestProto, ClientWireResponseProto,
+    CredentialKind,
+};
+use rand_core::{OsRng, RngCore};
+
+/// Одинаковый ответ для неизвестного логина и неверного пароля, чтобы по нему нельзя было
+/// искать аккаунты.
+const BAD_PASSWORD: &str = "Неверный логин или пароль";
+const BAD_RECOVERY_KEY: &str = "Неверный логин или ключ восстановления";
+const MAX_LOGIN_BYTES: usize = 254;
+const RESET_TICKET_TTL_MS: u64 = 10 * 60 * 1000;
+
+fn auth_fields(req: &ClientWireRequestProto) -> Result<&AuthRequestProto, String> {
+    req.auth
+        .as_ref()
+        .ok_or_else(|| "Некорректный запрос входа".to_string())
+}
+
+const fn bad_credentials(kind: CredentialKind) -> &'static str {
+    match kind {
+        CredentialKind::Password => BAD_PASSWORD,
+        CredentialKind::RecoveryKey => BAD_RECOVERY_KEY,
+    }
+}
+
+fn login_error(kind: CredentialKind, e: AuthVaultError) -> String {
+    match e {
+        AuthVaultError::InvalidCredentials | AuthVaultError::UserNotFound => {
+            bad_credentials(kind).to_string()
+        }
+        AuthVaultError::AccountTemporarilyLocked { .. } => {
+            "Слишком много неудачных попыток. Попробуйте через 5 минут".to_string()
+        }
+        AuthVaultError::LoginNotFound => "Вход занял слишком много времени, повторите".to_string(),
+        other => {
+            tracing::warn!(error = %other, "вход не выполнен");
+            "Вход временно недоступен, попробуйте позже".to_string()
+        }
+    }
+}
+
+pub fn start(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
+    let auth = auth_fields(req)?;
+    let kind = auth.credential();
+    if req.caller_username.len() > MAX_LOGIN_BYTES {
+        return Err(bad_credentials(kind).to_string());
+    }
+    let username = state.resolve_identifier(&req.caller_username);
+    let started = state
+        .gateway
+        .auth_service()
+        .start_login(
+            state.tenant_id,
+            &username,
+            kind,
+            &auth.opaque_message,
+            GatewayState::now_ms(),
+        )
+        .map_err(|e| login_error(kind, e))?;
+    Ok(ClientWireResponseProto {
+        auth: Some(AuthResponseProto {
+            login_id: started.login_id.to_vec(),
+            opaque_message: started.message,
+            ..AuthResponseProto::default()
+        }),
+        ..ok_response()
+    })
+}
+
+pub fn finish(state: &GatewayState, req: &ClientWireRequestProto) -> Result<PublicOutcome, String> {
+    let auth = auth_fields(req)?;
+    let now_ms = GatewayState::now_ms();
+    let done = state
+        .gateway
+        .auth_service()
+        .finish_login(&auth.login_id, &auth.opaque_message, now_ms)
+        .map_err(|e| login_error(auth.credential(), e))?;
+    let account = state
+        .account(&done.username)
+        .ok_or(bad_credentials(done.kind))?;
+    if let Err(e) = state.publish_to_directory(&account) {
+        tracing::warn!(error = %e, "аккаунт не добавлен в поиск");
+    }
+
+    let (vault, login_id, signed_in) = match done.kind {
+        CredentialKind::Password => (
+            account.read(|record| record.password_vault.clone()),
+            Vec::new(),
+            Some(done.username),
+        ),
+        CredentialKind::RecoveryKey => (
+            account.read(|record| record.recovery_vault.clone()),
+            issue_ticket(state, done.username, now_ms),
+            None,
+        ),
+    };
+    Ok(PublicOutcome {
+        response: ClientWireResponseProto {
+            auth: Some(AuthResponseProto {
+                login_id,
+                vault,
+                ..AuthResponseProto::default()
+            }),
+            ..account_response(&account)
+        },
+        signed_in,
+    })
+}
+
+fn issue_ticket(state: &GatewayState, username: String, now_ms: u64) -> Vec<u8> {
+    let mut id = [0u8; 32];
+    OsRng.fill_bytes(&mut id);
+    state.reset_tickets.insert(
+        id,
+        ResetTicket {
+            username,
+            expires_at_ms: now_ms.saturating_add(RESET_TICKET_TTL_MS),
+        },
+    );
+    id.to_vec()
+}
+
+fn ticket_id(auth: &AuthRequestProto) -> Result<[u8; 32], String> {
+    auth.login_id
+        .as_slice()
+        .try_into()
+        .map_err(|_| expired_ticket())
+}
+
+fn expired_ticket() -> String {
+    "Время на смену пароля истекло, введите ключ восстановления еще раз".to_string()
+}
+
+pub fn start_reset(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
+    let auth = auth_fields(req)?;
+    let username = state
+        .reset_tickets
+        .get(&ticket_id(auth)?)
+        .filter(|ticket| GatewayState::now_ms() < ticket.expires_at_ms)
+        .map(|ticket| ticket.username.clone())
+        .ok_or_else(expired_ticket)?;
+    let kind = CredentialKind::Password;
+    let opaque_message = state
+        .gateway
+        .auth_service()
+        .start_enrollment(&username, kind, &auth.opaque_message)
+        .map_err(|e| login_error(kind, e))?;
+    Ok(ClientWireResponseProto {
+        auth: Some(AuthResponseProto {
+            opaque_message,
+            ..AuthResponseProto::default()
+        }),
+        ..ok_response()
+    })
+}
+
+pub fn finish_reset(
+    state: &GatewayState,
+    req: ClientWireRequestProto,
+) -> Result<PublicOutcome, String> {
+    let auth = req.auth.ok_or("Некорректный запрос входа")?;
+    let vault = auth.password_vault.clone().ok_or("Нет нового сейфа")?;
+    // Разрешение одноразовое
+    let (_, ticket) = state
+        .reset_tickets
+        .remove(&ticket_id(&auth)?)
+        .filter(|(_, ticket)| GatewayState::now_ms() < ticket.expires_at_ms)
+        .ok_or_else(expired_ticket)?;
+    let account = state.account(&ticket.username).ok_or_else(expired_ticket)?;
+    let password = NewPassword {
+        record: auth.opaque_message,
+        vault,
+    };
+    state.set_password(&account, password)?;
+    // Тот, кто знал старый пароль, теряет доступ на всех устройствах
+    state.sessions.revoke_user(&account.username);
+    Ok(PublicOutcome {
+        response: account_response(&account),
+        signed_in: Some(ticket.username),
+    })
+}

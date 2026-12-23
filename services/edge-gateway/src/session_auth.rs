@@ -5,7 +5,7 @@
 
 use crate::{
     session_registry::{SESSION_ABSOLUTE_TTL_MS, SessionKey, SessionRegistry},
-    state::{ClientDeviceEnclave, GatewayState},
+    state::GatewayState,
 };
 use axum::{
     Json,
@@ -13,13 +13,10 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
-use cryptox_proto::SignedSessionToken;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 pub const SESSION_COOKIE: &str = "cryptox_session";
 pub const SESSION_REQUIRED_MESSAGE: &str = "Сессия истекла, войдите снова";
-/// Внутренний токен сервисов продлевается, когда до его истечения остается меньше часа.
-const SERVICE_TOKEN_REFRESH_MARGIN_MS: u64 = 60 * 60 * 1000;
 
 fn session_key_from_headers(headers: &HeaderMap) -> Option<SessionKey> {
     headers
@@ -83,7 +80,7 @@ impl AuthSession {
         let key = session_key_from_headers(headers)?;
         let now_ms = GatewayState::now_ms();
         let username = state.sessions.resolve(&key, now_ms)?;
-        if !state.client_enclaves.contains_key(&username) {
+        if !state.accounts.contains_key(&username) {
             return None;
         }
         state.refresh_service_token(&username, now_ms);
@@ -113,14 +110,6 @@ impl FromRequestParts<Arc<GatewayState>> for AuthSession {
     }
 }
 
-/// Ответ на попытку действовать от чужого имени.
-pub fn foreign_account_response() -> (StatusCode, Json<serde_json::Value>) {
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({ "error": "Нет доступа к чужому аккаунту" })),
-    )
-}
-
 /// `POST /api/auth/logout`: завершает текущую сессию.
 pub async fn api_auth_logout(
     State(state): State<Arc<GatewayState>>,
@@ -135,39 +124,4 @@ pub async fn api_auth_logout(
     let mut resp = StatusCode::NO_CONTENT.into_response();
     set_session_cookie(&mut resp, &headers, None);
     resp
-}
-
-impl ClientDeviceEnclave {
-    /// Текущий внутренний токен для вызовов сервисов.
-    #[must_use]
-    pub fn active_token(&self) -> SignedSessionToken {
-        self.service_token
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-impl GatewayState {
-    /// Продлевает 24-часовой внутренний токен, иначе через сутки работы сервера чаты перестают открываться.
-    pub fn refresh_service_token(&self, username: &str, now_ms: u64) {
-        let Some(enclave) = self.enclave(username) else {
-            return;
-        };
-        let deadline = now_ms.saturating_add(SERVICE_TOKEN_REFRESH_MARGIN_MS);
-        if enclave.active_token().expires_at_ms > deadline {
-            return;
-        }
-        if let Ok(token) = self.gateway.auth_service().mint_restored_session_token(
-            self.tenant_id,
-            enclave.identity.user_id(),
-            enclave.identity.device_id(),
-            now_ms,
-        ) {
-            *enclave
-                .service_token
-                .write()
-                .unwrap_or_else(PoisonError::into_inner) = token;
-        }
-    }
 }

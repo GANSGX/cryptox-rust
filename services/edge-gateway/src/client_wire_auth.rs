@@ -4,7 +4,7 @@
 //! подставляется из сессии, поэтому подделать его в теле запроса нельзя.
 
 use crate::{
-    ops::{error_response, execute, run_blocking},
+    ops::{error_response, execute, execute_public, run_blocking},
     rate_limit::ClientAddr,
     session_auth::{AuthSession, SESSION_REQUIRED_MESSAGE, is_same_origin, set_session_cookie},
     state::GatewayState,
@@ -19,58 +19,42 @@ use cryptox_proto::{ClientWireOp, ClientWireRequestProto, ClientWireResponseProt
 use prost::Message;
 use std::sync::Arc;
 
-fn is_public_op(op: Option<ClientWireOp>) -> bool {
+/// Операции, которые можно использовать для перебора или массовой регистрации. Завершение входа
+/// сюда не входит: оно возможно только после посчитанного начала.
+const fn is_limited(op: ClientWireOp) -> bool {
     matches!(
         op,
-        Some(
-            ClientWireOp::Login
-                | ClientWireOp::Register
-                | ClientWireOp::SsoLogin
-                | ClientWireOp::RecoverPassword
-                | ClientWireOp::CheckUsername
-        )
+        ClientWireOp::StartLogin
+            | ClientWireOp::StartRegister
+            | ClientWireOp::FinishRegister
+            | ClientWireOp::SsoLogin
     )
 }
 
-/// Выполняет операцию входа и при успехе открывает новую сессию.
-pub async fn run_public_op(
+/// Выполняет операцию входа. Второе значение: токен новой сессии.
+async fn run_public_op(
     state: &Arc<GatewayState>,
     addr: ClientAddr,
+    op: ClientWireOp,
     req: ClientWireRequestProto,
 ) -> (ClientWireResponseProto, Option<String>) {
-    let op = ClientWireOp::try_from_proto(req.op);
-    let is_lookup = op == Some(ClientWireOp::CheckUsername);
-    // Проверка имени идет на каждое нажатие клавиши и дешевая, поэтому в лимит не входит
-    if !is_lookup && !addr.may_attempt(state) {
-        return (
-            error_response("Слишком много попыток. Подождите минуту"),
-            None,
-        );
+    if is_limited(op) && !addr.may_attempt(state) {
+        let busy = error_response("Слишком много попыток. Подождите минуту");
+        return (busy, None);
     }
-    let permit = if is_lookup {
-        None
-    } else {
-        Arc::clone(&state.password_slots).acquire_owned().await.ok()
-    };
-    let done = run_blocking(state, move |state| {
-        let _permit = permit;
-        let resp = execute(state, &req);
-        if !resp.ok || is_lookup {
-            return (resp, None);
-        }
-        if op == Some(ClientWireOp::RecoverPassword) {
-            // Тот, кто знал старый пароль, теряет доступ на всех устройствах
-            state.sessions.revoke_user(&resp.username);
-        }
-        let token = state.sessions.issue(&resp.username, GatewayState::now_ms());
-        (resp, Some(token))
+    run_blocking(state, move |state| {
+        let outcome = execute_public(state, req);
+        let token = outcome
+            .signed_in
+            .map(|username| state.sessions.issue(&username, GatewayState::now_ms()));
+        (outcome.response, token)
     })
-    .await;
-    done.unwrap_or_else(|e| (error_response(e), None))
+    .await
+    .unwrap_or_else(|e| (error_response(e), None))
 }
 
 /// Выполняет операцию вошедшего пользователя.
-pub async fn run_session_op(
+async fn run_session_op(
     state: &Arc<GatewayState>,
     session: AuthSession,
     mut req: ClientWireRequestProto,
@@ -109,8 +93,8 @@ pub async fn api_client_wire_protobuf(
         );
     };
 
-    if is_public_op(ClientWireOp::try_from_proto(req.op)) {
-        let (body, token) = run_public_op(&state, addr, req).await;
+    if let Some(op) = ClientWireOp::try_from_proto(req.op).filter(|op| op.is_public()) {
+        let (body, token) = run_public_op(&state, addr, op, req).await;
         let mut resp = proto_response(StatusCode::OK, &body);
         if let Some(token) = token {
             set_session_cookie(&mut resp, &headers, Some(&token));

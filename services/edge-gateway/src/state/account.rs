@@ -1,0 +1,86 @@
+//! Аккаунт в памяти сервера. Закрытых ключей здесь нет, они есть только у владельца.
+
+use super::GatewayState;
+use cryptox_proto::{
+    DeviceId, PersistedUserAccountProto, PublicKeyBundle, SignedSessionToken, UserId,
+};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
+
+/// Внутренний токен сервисов продлевается, когда до его истечения остается меньше часа.
+const SERVICE_TOKEN_REFRESH_MARGIN_MS: u64 = 60 * 60 * 1000;
+
+pub struct Account {
+    pub username: String,
+    pub display_name: String,
+    pub user_id: UserId,
+    pub keys: PublicKeyBundle,
+    /// Внутренний 24-часовой токен. Читать через `active_token()`.
+    service_token: RwLock<SignedSessionToken>,
+    /// То же, что лежит на диске. Меняется через `GatewayState::update_account`.
+    record: Mutex<PersistedUserAccountProto>,
+}
+
+impl Account {
+    pub(super) fn new(
+        record: PersistedUserAccountProto,
+        token: SignedSessionToken,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            username: record.username.clone(),
+            display_name: record.display_name.clone(),
+            user_id: UserId::from_slice(&record.user_id).map_err(|e| e.to_string())?,
+            keys: record.public_key_bundle.clone().ok_or("запись неполная")?,
+            service_token: RwLock::new(token),
+            record: Mutex::new(record),
+        })
+    }
+
+    pub(super) fn lock_record(&self) -> MutexGuard<'_, PersistedUserAccountProto> {
+        self.record.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Читает запись аккаунта. Внутри нельзя обращаться к ней повторно.
+    pub fn read<T>(&self, f: impl FnOnce(&PersistedUserAccountProto) -> T) -> T {
+        f(&self.lock_record())
+    }
+
+    /// Люди, с которыми у пользователя есть переписка.
+    #[must_use]
+    pub fn chat_partners(&self) -> Vec<String> {
+        self.read(|record| record.chat_partners.clone())
+    }
+
+    /// Текущий внутренний токен для вызовов сервисов.
+    #[must_use]
+    pub fn active_token(&self) -> SignedSessionToken {
+        self.service_token
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl GatewayState {
+    /// Продлевает 24-часовой внутренний токен, иначе через сутки работы сервера чаты
+    /// перестают открываться.
+    pub fn refresh_service_token(&self, username: &str, now_ms: u64) {
+        let Some(account) = self.account(username) else {
+            return;
+        };
+        let deadline = now_ms.saturating_add(SERVICE_TOKEN_REFRESH_MARGIN_MS);
+        if account.active_token().expires_at_ms > deadline {
+            return;
+        }
+        if let Ok(token) = self.gateway.auth_service().mint_session_token(
+            self.tenant_id,
+            account.user_id,
+            DeviceId::new_v7(),
+            now_ms,
+        ) {
+            *account
+                .service_token
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = token;
+        }
+    }
+}
