@@ -27,7 +27,7 @@ pub struct VerifiedSessionClaims {
 #[derive(Clone)]
 pub struct AutonomousTokenVerifier {
     issuer_verifying_key: VerifyingKey,
-    pub(crate) revoked_users: Arc<DashSet<(TenantId, UserId)>>,
+    revoked_users: Arc<DashSet<(TenantId, UserId)>>,
     revoked_tokens: Arc<DashSet<TokenId>>,
     verified_digest_cache: Arc<DashMap<[u8; 32], VerifiedSessionClaims>>,
 }
@@ -129,6 +129,10 @@ impl AutonomousTokenVerifier {
         }
         self.verified_digest_cache.insert(token_digest, claims);
         Ok(claims)
+    }
+
+    pub(crate) fn is_user_revoked(&self, tenant_id: TenantId, user_id: UserId) -> bool {
+        self.revoked_users.contains(&(tenant_id, user_id))
     }
 
     #[inline]

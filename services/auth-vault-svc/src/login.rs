@@ -1,215 +1,188 @@
-//! Вход по одноразовому вызову с защитой от перебора и повтора.
+//! Вход в два шага.
+//!
+//! Попыткой считается каждое начало входа. Подбирающий пароль узнает результат у себя и второй
+//! шаг не отправляет, поэтому считать только неудачные завершения бесполезно.
 
 use crate::{
-    ACCOUNT_LOCKOUT_DURATION_MS, AuthVaultError, AuthVaultService, DEFAULT_SESSION_TOKEN_TTL_MS,
-    LOGIN_CHALLENGE_TTL_MS, MAX_FAILED_LOGIN_ATTEMPTS, MAX_PENDING_CHALLENGES,
-    PendingLoginChallenge,
+    ACCOUNT_LOCKOUT_DURATION_MS, ATTEMPT_WINDOW_MS, AuthVaultError, AuthVaultService, LOGIN_TTL_MS,
+    MAX_FAILED_LOGIN_ATTEMPTS, MAX_PENDING_LOGINS,
 };
-use cryptox_proto::{
-    ChallengeId, DeviceId, EncryptedVaultBlob, LoginChallengeResponse, LoginVerifyRequest,
-    SignedSessionToken, TenantId, TokenId, UserId,
+use cryptox_e2ee::password::{LOGIN_CONTEXT, OpaqueSuite, credential_id};
+use cryptox_proto::{CredentialKind, TenantId, UserId};
+use opaque_ke::{
+    CredentialFinalization, CredentialRequest, Identifiers, ServerLogin, ServerLoginParameters,
+    ServerRegistration,
 };
-use ed25519_dalek::{Signature, Signer, Verifier};
 use rand_core::{OsRng, RngCore};
 
+pub const LOGIN_ID_LEN: usize = 32;
+
+pub(crate) struct PendingLogin {
+    state: ServerLogin<OpaqueSuite>,
+    /// `None` для неизвестного пользователя: такой вход никогда не завершится успехом.
+    user_id: Option<UserId>,
+    tenant_id: TenantId,
+    username: String,
+    kind: CredentialKind,
+    expires_at_ms: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Attempts {
+    count: u32,
+    window_start_ms: u64,
+    locked_until_ms: u64,
+}
+
+pub struct StartedLogin {
+    pub login_id: [u8; LOGIN_ID_LEN],
+    pub message: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct FinishedLogin {
+    pub tenant_id: TenantId,
+    pub user_id: UserId,
+    pub username: String,
+    pub kind: CredentialKind,
+}
+
+fn parameters() -> ServerLoginParameters<'static, 'static> {
+    ServerLoginParameters {
+        context: Some(LOGIN_CONTEXT),
+        identifiers: Identifiers::default(),
+    }
+}
+
 impl AuthVaultService {
-    /// Очищает протухшие одноразовые челленджи входа (TTL Garbage Collector для защиты от OOM DoS).
-    pub fn prune_expired_challenges(&self, now_ms: u64) -> usize {
-        let before = self.pending_challenges.len();
-        self.pending_challenges
-            .retain(|_, v| now_ms < v.challenge_resp.expires_at_ms);
-        before.saturating_sub(self.pending_challenges.len())
+    /// Удаляет устаревшие входы и счетчики попыток.
+    pub fn prune_expired(&self, now_ms: u64) {
+        self.pending.retain(|_, login| now_ms < login.expires_at_ms);
+        self.attempts.retain(|_, a| {
+            now_ms < a.locked_until_ms
+                || now_ms.saturating_sub(a.window_start_ms) < ATTEMPT_WINDOW_MS
+        });
     }
 
-    /// Шаг 1 входа на новом устройстве: выдает одноразовый криптографический вызов (`LoginChallengeResponse`)
-    /// и параметры `Argon2id` облачного сейфа сотрудника.
-    pub fn issue_login_challenge(
+    fn count_attempt(&self, key: (TenantId, Vec<u8>), now_ms: u64) -> Result<(), AuthVaultError> {
+        let mut attempts = self.attempts.entry(key).or_default();
+        if now_ms < attempts.locked_until_ms {
+            return Err(AuthVaultError::AccountTemporarilyLocked {
+                locked_until_ms: attempts.locked_until_ms,
+            });
+        }
+        if now_ms.saturating_sub(attempts.window_start_ms) >= ATTEMPT_WINDOW_MS {
+            *attempts = Attempts {
+                window_start_ms: now_ms,
+                ..Attempts::default()
+            };
+        }
+        if attempts.count >= MAX_FAILED_LOGIN_ATTEMPTS {
+            let locked_until_ms = now_ms.saturating_add(ACCOUNT_LOCKOUT_DURATION_MS);
+            *attempts = Attempts {
+                locked_until_ms,
+                window_start_ms: now_ms,
+                count: 0,
+            };
+            return Err(AuthVaultError::AccountTemporarilyLocked { locked_until_ms });
+        }
+        attempts.count += 1;
+        Ok(())
+    }
+
+    pub fn start_login(
         &self,
         tenant_id: TenantId,
         username: &str,
+        kind: CredentialKind,
+        request: &[u8],
         now_ms: u64,
-    ) -> Result<LoginChallengeResponse, AuthVaultError> {
+    ) -> Result<StartedLogin, AuthVaultError> {
         self.check_available()?;
-
-        let norm_username = Self::validate_username(username)?;
-        let user_id = *self
-            .username_index
-            .get(&(tenant_id, norm_username))
-            .ok_or(AuthVaultError::UserNotFound)?;
-
-        // Проверяем, не заблокирован ли аккаунт из-за серии атак брутфорса (OWASP ASVS V2)
-        if let Some(bf) = self.brute_force_tracker.get(&(tenant_id, user_id))
-            && now_ms < bf.locked_until_ms
-        {
-            return Err(AuthVaultError::AccountTemporarilyLocked {
-                locked_until_ms: bf.locked_until_ms,
-            });
-        }
-
-        // Защита от OOM DoS через флуд челленджами: при достижении потолка запускаем TTL-очистку
-        if self.pending_challenges.len() >= MAX_PENDING_CHALLENGES {
-            let _ = self.prune_expired_challenges(now_ms);
-            if self.pending_challenges.len() >= MAX_PENDING_CHALLENGES {
-                return Err(AuthVaultError::TooManyPendingChallenges);
+        let request = CredentialRequest::<OpaqueSuite>::deserialize(request)
+            .map_err(|_| AuthVaultError::InvalidCredentials)?;
+        if self.pending.len() >= MAX_PENDING_LOGINS || self.attempts.len() >= MAX_PENDING_LOGINS {
+            self.prune_expired(now_ms);
+            if self.pending.len() >= MAX_PENDING_LOGINS {
+                return Err(AuthVaultError::TooManyPendingLogins);
             }
         }
+        let key = (tenant_id, username.to_string());
+        let credential = credential_id(kind, username);
+        self.count_attempt((tenant_id, credential.clone()), now_ms)?;
 
-        let account = self
-            .accounts_by_id
-            .get(&(tenant_id, user_id))
-            .ok_or(AuthVaultError::UserNotFound)?;
+        let known = self.accounts.get(&key).and_then(|account| {
+            let record = match kind {
+                CredentialKind::Password => &account.password_record,
+                CredentialKind::RecoveryKey => &account.recovery_record,
+            };
+            ServerRegistration::<OpaqueSuite>::deserialize(record)
+                .ok()
+                .map(|record| (record, account.user_id))
+        });
+        let (record, user_id) = known.unzip();
+        let started = ServerLogin::start(
+            &mut OsRng,
+            &self.opaque_setup(),
+            record,
+            request,
+            &credential,
+            parameters(),
+        )
+        .map_err(|_| AuthVaultError::InvalidCredentials)?;
 
-        let challenge_id = ChallengeId::new_v7();
-        let mut nonce = vec![0u8; 32];
-        OsRng.fill_bytes(&mut nonce);
-
-        let resp = LoginChallengeResponse {
-            challenge_id: challenge_id.to_vec(),
-            tenant_id: tenant_id.to_vec(),
-            user_id: user_id.to_vec(),
-            argon2_salt: account.auth_argon2_salt.clone(),
-            argon2_m_cost_kib: account.auth_m_cost_kib,
-            argon2_t_cost: account.auth_t_cost,
-            argon2_p_cost: account.auth_p_cost,
-            challenge_nonce: nonce,
-            expires_at_ms: now_ms.saturating_add(LOGIN_CHALLENGE_TTL_MS),
-        };
-
-        self.pending_challenges.insert(
-            challenge_id,
-            PendingLoginChallenge {
-                challenge_resp: resp.clone(),
+        let mut login_id = [0u8; LOGIN_ID_LEN];
+        OsRng.fill_bytes(&mut login_id);
+        self.pending.insert(
+            login_id,
+            PendingLogin {
+                state: started.state,
+                user_id,
+                tenant_id,
+                username: key.1,
+                kind,
+                expires_at_ms: now_ms.saturating_add(LOGIN_TTL_MS),
             },
         );
-
-        Ok(resp)
+        Ok(StartedLogin {
+            login_id,
+            message: started.message.serialize().to_vec(),
+        })
     }
 
-    /// Шаг 2 входа на новом устройстве: атомарно сжигает одноразовый челлендж (защита от Replay Attack),
-    /// проверяет подпись `Ed25519` и возвращает `{ SignedSessionToken, EncryptedVaultBlob }`.
-    pub fn verify_login_and_fetch_vault(
+    /// Проверяет доказательство. Номер входа одноразовый.
+    pub fn finish_login(
         &self,
-        req: &LoginVerifyRequest,
+        login_id: &[u8],
+        proof: &[u8],
         now_ms: u64,
-    ) -> Result<(SignedSessionToken, EncryptedVaultBlob), AuthVaultError> {
+    ) -> Result<FinishedLogin, AuthVaultError> {
         self.check_available()?;
-
-        let challenge_id = ChallengeId::from_slice(&req.challenge_id)?;
-        let tenant_id = TenantId::from_slice(&req.tenant_id)?;
-        let user_id = UserId::from_slice(&req.user_id)?;
-        let device_id = DeviceId::from_slice(&req.device_id)?;
-
-        // Атомарное извлечение челленджа: повторный запрос с тем же challenge_id гарантированно получит None!
-        let (_, pending) = self
-            .pending_challenges
-            .remove(&challenge_id)
-            .ok_or(AuthVaultError::ChallengeNotFoundOrReplayed)?;
-
-        if now_ms >= pending.challenge_resp.expires_at_ms {
-            return Err(AuthVaultError::ChallengeExpired);
-        }
-        if pending.challenge_resp.tenant_id != req.tenant_id
-            || pending.challenge_resp.user_id != req.user_id
-        {
-            return Err(AuthVaultError::UnauthorizedAccess);
-        }
-
-        let account = self
-            .accounts_by_id
-            .get(&(tenant_id, user_id))
-            .ok_or(AuthVaultError::UserNotFound)?;
-
-        if let Some(bf) = self.brute_force_tracker.get(&(tenant_id, user_id))
-            && now_ms < bf.locked_until_ms
-        {
-            return Err(AuthVaultError::AccountTemporarilyLocked {
-                locked_until_ms: bf.locked_until_ms,
-            });
-        }
-
-        if self
-            .verifier
-            .revoked_users
-            .contains(&(account.tenant_id, account.user_id))
-        {
-            return Err(AuthVaultError::SessionRevoked);
-        }
-
-        let sig_bytes: [u8; 64] = req
-            .challenge_signature
-            .as_slice()
+        let login_id: [u8; LOGIN_ID_LEN] = login_id
             .try_into()
+            .map_err(|_| AuthVaultError::LoginNotFound)?;
+        let (_, login) = self
+            .pending
+            .remove(&login_id)
+            .filter(|(_, login)| now_ms < login.expires_at_ms)
+            .ok_or(AuthVaultError::LoginNotFound)?;
+        let proof = CredentialFinalization::<OpaqueSuite>::deserialize(proof)
             .map_err(|_| AuthVaultError::InvalidCredentials)?;
-        let signature = Signature::from_bytes(&sig_bytes);
-
-        let transcript = pending
-            .challenge_resp
-            .canonical_challenge_transcript(device_id);
-        if account
-            .auth_verifying_key
-            .verify(&transcript, &signature)
-            .is_err()
-        {
-            // Фиксируем неудачную попытку входа для защиты от брутфорса (OWASP ASVS V2)
-            let mut bf = self
-                .brute_force_tracker
-                .entry((tenant_id, user_id))
-                .or_default();
-            bf.failed_attempts = bf.failed_attempts.saturating_add(1);
-            if bf.failed_attempts >= MAX_FAILED_LOGIN_ATTEMPTS {
-                bf.locked_until_ms = now_ms.saturating_add(ACCOUNT_LOCKOUT_DURATION_MS);
-                return Err(AuthVaultError::AccountTemporarilyLocked {
-                    locked_until_ms: bf.locked_until_ms,
-                });
-            }
-            return Err(AuthVaultError::InvalidCredentials);
-        }
-
-        // При успешном входе сбрасываем счетчик ошибок брутфорса
-        self.brute_force_tracker.remove(&(tenant_id, user_id));
-
-        let token = self.mint_session_token(tenant_id, user_id, device_id, now_ms);
-        Ok((token, account.vault_blob.clone()))
-    }
-
-    /// Выпускает подписанный `SignedSessionToken` (`Ed25519`).
-    pub(crate) fn mint_session_token(
-        &self,
-        tenant_id: TenantId,
-        user_id: UserId,
-        device_id: DeviceId,
-        now_ms: u64,
-    ) -> SignedSessionToken {
-        let token_id = TokenId::new_v7();
-        let mut token = SignedSessionToken {
-            token_id: token_id.to_vec(),
-            tenant_id: tenant_id.to_vec(),
-            user_id: user_id.to_vec(),
-            device_id: device_id.to_vec(),
-            issued_at_ms: now_ms,
-            expires_at_ms: now_ms.saturating_add(DEFAULT_SESSION_TOKEN_TTL_MS),
-            ed25519_signature: Vec::new(),
-        };
-        let signing_bytes = token.canonical_signing_bytes();
-        let sig: Signature = self.issuer_signing_key.sign(&signing_bytes);
-        token.ed25519_signature = sig.to_bytes().to_vec();
-        token
-    }
-
-    /// Выпускает сессионный токен при восстановлении зарегистрированного аккаунта с зашифрованного диска `redb` при старте сервера.
-    pub fn mint_restored_session_token(
-        &self,
-        tenant_id: TenantId,
-        user_id: UserId,
-        device_id: DeviceId,
-        now_ms: u64,
-    ) -> Result<SignedSessionToken, AuthVaultError> {
-        if !self.accounts_by_id.contains_key(&(tenant_id, user_id)) {
-            return Err(AuthVaultError::UserNotFound);
-        }
-        if self.verifier.revoked_users.contains(&(tenant_id, user_id)) {
+        login
+            .state
+            .finish(proof, parameters())
+            .map_err(|_| AuthVaultError::InvalidCredentials)?;
+        let user_id = login.user_id.ok_or(AuthVaultError::InvalidCredentials)?;
+        if self.verifier.is_user_revoked(login.tenant_id, user_id) {
             return Err(AuthVaultError::SessionRevoked);
         }
-        Ok(self.mint_session_token(tenant_id, user_id, device_id, now_ms))
+        self.attempts
+            .remove(&(login.tenant_id, credential_id(login.kind, &login.username)));
+        Ok(FinishedLogin {
+            tenant_id: login.tenant_id,
+            user_id,
+            username: login.username,
+            kind: login.kind,
+        })
     }
 }

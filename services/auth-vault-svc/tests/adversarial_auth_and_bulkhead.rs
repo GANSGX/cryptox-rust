@@ -1,319 +1,255 @@
-//! Боевые тесты Этапа 2 (`services/auth-vault-svc`):
-//! - Zero-Knowledge регистрация и вход по одноразовому челленджу;
-//! - Отражение Replay-атаки (повторная отправка перехваченного пакета входа);
-//! - Отражение атаки отката версии сейфа (`Vault Rollback Attack`) и попытки перезаписи чужого сейфа;
-//! - **Chaos / Bulkhead Isolation Test**: при полном отключении `auth-vault-svc` шлюз (`AutonomousTokenVerifier`)
-//!   продолжает проверять токены активных сотрудников со 100% успехом;
-//! - `proptest` фаззинг сессионных токенов.
+//! Вход, блокировка перебора и независимость токенов от работы сервиса.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use auth_vault_svc::{AuthVaultError, AuthVaultService};
-use cryptox_core::{Argon2Profile, CloudKeyVault, UserIdentity};
+use auth_vault_svc::{
+    ACCOUNT_LOCKOUT_DURATION_MS, AuthVaultError, AuthVaultService, FinishedLogin, LOGIN_TTL_MS,
+    MAX_FAILED_LOGIN_ATTEMPTS,
+};
+use cryptox_e2ee::{
+    AccountKeys,
+    password::{Enrollment, Login},
+};
 use cryptox_proto::{
-    CipherSuiteId, DeviceId, EncryptionPolicy, RegisterUserRequest, TenantId, UserId,
+    CredentialKind, DeviceId, RegisterUserRequest, SignedSessionToken, TenantId, UserId,
 };
 use proptest::prelude::*;
+use std::sync::LazyLock;
 
-fn register_test_employee(
+const NOW: u64 = 1_790_000_000_000;
+const PASSWORD: &str = "StrongPass#907";
+const RECOVERY: &str = "CX-ABCD-EFGH-JKLM-NPQR";
+
+fn enroll(
     svc: &AuthVaultService,
-    tenant_id: TenantId,
-    username: &str,
-    password: &[u8],
-) -> (UserId, UserIdentity) {
-    let user_id = UserId::new_v7();
-    let device_id = DeviceId::new_v7();
-    let profile = Argon2Profile::interactive_fast();
-
-    let identity = UserIdentity::generate(
-        tenant_id,
-        user_id,
-        device_id,
-        CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-        1,
-    );
-    let public_bundle = identity.export_public_bundle().expect("bundle");
-    let initial_vault =
-        CloudKeyVault::seal_to_cloud_blob(&identity, &[], password, 1, profile).expect("vault");
-
-    let auth_vk =
-        CloudKeyVault::derive_auth_verifying_key(password, &initial_vault.argon2_salt, profile)
-            .expect("auth vk");
-
-    svc.register_user(RegisterUserRequest {
-        tenant_id: tenant_id.to_vec(),
-        user_id: user_id.to_vec(),
-        username: username.to_string(),
-        auth_verifying_key: auth_vk.to_vec(),
-        public_key_bundle: Some(public_bundle),
-        initial_vault_blob: Some(initial_vault),
-    })
-    .expect("register user");
-
-    (user_id, identity)
+    keys: &AccountKeys,
+    kind: CredentialKind,
+    secret: &str,
+) -> Vec<u8> {
+    let (enrollment, request) = Enrollment::start(kind, secret).unwrap();
+    let username = &keys.public().username;
+    let reply = svc.start_enrollment(username, kind, &request).unwrap();
+    enrollment.finish(keys, &reply).unwrap().record
 }
 
+fn register(svc: &AuthVaultService, tenant: TenantId, username: &str) -> (AccountKeys, UserId) {
+    let keys = AccountKeys::generate(tenant, username, NOW);
+    let request = RegisterUserRequest {
+        public_key_bundle: Some(keys.public().clone()),
+        password_record: enroll(svc, &keys, CredentialKind::Password, PASSWORD),
+        recovery_record: enroll(svc, &keys, CredentialKind::RecoveryKey, RECOVERY),
+    };
+    let (_, user_id) = svc.register_user(&request).unwrap();
+    assert_eq!(
+        svc.register_user(&request).err(),
+        Some(AuthVaultError::UserAlreadyExists)
+    );
+    (keys, user_id)
+}
+
+struct Proof {
+    login_id: [u8; 32],
+    message: Vec<u8>,
+}
+
+/// Первый шаг. `None` в доказательстве: устройство само обнаружило неверный пароль.
+fn begin(
+    svc: &AuthVaultService,
+    tenant: TenantId,
+    username: &str,
+    (kind, secret): (CredentialKind, &str),
+    now_ms: u64,
+) -> Result<Option<Proof>, AuthVaultError> {
+    let (login, request) = Login::start(kind, secret).unwrap();
+    let started = svc.start_login(tenant, username, kind, &request, now_ms)?;
+    Ok(login
+        .finish(&started.message)
+        .ok()
+        .map(|(_, message)| Proof {
+            login_id: started.login_id,
+            message,
+        }))
+}
+
+fn finish(
+    svc: &AuthVaultService,
+    proof: &Proof,
+    now_ms: u64,
+) -> Result<FinishedLogin, AuthVaultError> {
+    svc.finish_login(&proof.login_id, &proof.message, now_ms)
+}
+
+const WITH_PASSWORD: (CredentialKind, &str) = (CredentialKind::Password, PASSWORD);
+const WRONG: (CredentialKind, &str) = (CredentialKind::Password, "WrongPass#907");
+
 #[test]
-fn test_zero_knowledge_register_login_and_replay_attack_blocked() {
+fn login_is_single_use_expires_and_needs_the_password() {
     let svc = AuthVaultService::new();
     let tenant = TenantId::new_v7();
-    let password = b"UltraSecretCorpPass!2026";
-    let now_ms = 1_700_000_000_000;
+    let (_, user_id) = register(&svc, tenant, "anna");
+    assert!(begin(&svc, tenant, "anna", WRONG, NOW).unwrap().is_none());
+    // Неизвестный пользователь получает ответ, неотличимый от неверного пароля
+    let ghost = begin(&svc, tenant, "ghost", WITH_PASSWORD, NOW).unwrap();
+    assert!(ghost.is_none());
 
-    let (alice_id, _alice_laptop1) = register_test_employee(&svc, tenant, "alice_ceo", password);
+    let proof = begin(&svc, tenant, "anna", WITH_PASSWORD, NOW)
+        .unwrap()
+        .unwrap();
+    let done = finish(&svc, &proof, NOW + 1).unwrap();
+    assert_eq!((done.user_id, done.username.as_str()), (user_id, "anna"));
+    let gone = Some(AuthVaultError::LoginNotFound);
+    assert_eq!(finish(&svc, &proof, NOW + 2).err(), gone, "повтор");
 
-    // Повторная регистрация того же @username внутри одной компании блокируется
-    let dup_challenge = svc.register_user(RegisterUserRequest {
-        tenant_id: tenant.to_vec(),
-        user_id: UserId::new_v7().to_vec(),
-        username: "ALICE_CEO".to_string(),
-        auth_verifying_key: vec![0u8; 32],
-        public_key_bundle: None,
-        initial_vault_blob: None,
-    });
-    assert!(dup_challenge.is_err());
-
-    // 1. Вход с нового устройства (Macbook #2): запрашиваем одноразовый челлендж
-    let challenge = svc
-        .issue_login_challenge(tenant, "alice_ceo", now_ms)
-        .expect("issue challenge");
-
-    // 2. Атака подбора пароля: хакер подписывает челлендж неверным паролем
-    let bad_verify_req =
-        CloudKeyVault::sign_login_challenge(&challenge, b"WrongPassword", DeviceId::new_v7())
-            .expect("sign bad");
+    let late = begin(&svc, tenant, "anna", WITH_PASSWORD, NOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(finish(&svc, &late, NOW + LOGIN_TTL_MS).err(), gone);
+    let mut broken = begin(&svc, tenant, "anna", WITH_PASSWORD, NOW)
+        .unwrap()
+        .unwrap();
+    broken.message[0] ^= 1;
     assert_eq!(
-        svc.verify_login_and_fetch_vault(&bad_verify_req, now_ms + 100)
-            .err(),
+        finish(&svc, &broken, NOW).err(),
         Some(AuthVaultError::InvalidCredentials)
     );
+}
 
-    // Поскольку одноразовый челлендж сгорел при первой попытке, запрашиваем новый для легитимного входа
-    let challenge_2 = svc
-        .issue_login_challenge(tenant, "alice_ceo", now_ms + 200)
-        .expect("issue challenge 2");
-    let macbook_2 = DeviceId::new_v7();
-    let valid_verify_req =
-        CloudKeyVault::sign_login_challenge(&challenge_2, password, macbook_2).expect("sign valid");
+#[test]
+fn guessing_locks_only_the_attacked_credential() {
+    let svc = AuthVaultService::new();
+    let tenant = TenantId::new_v7();
+    register(&svc, tenant, "anna");
+    register(&svc, tenant, "boris");
+    for _ in 0..MAX_FAILED_LOGIN_ATTEMPTS {
+        assert!(begin(&svc, tenant, "anna", WRONG, NOW).unwrap().is_none());
+    }
+    assert!(matches!(
+        begin(&svc, tenant, "anna", WITH_PASSWORD, NOW).err(),
+        Some(AuthVaultError::AccountTemporarilyLocked { .. })
+    ));
+    let recovery = (CredentialKind::RecoveryKey, RECOVERY);
+    let proof = begin(&svc, tenant, "anna", recovery, NOW).unwrap().unwrap();
+    assert!(finish(&svc, &proof, NOW).is_ok());
+    assert!(begin(&svc, tenant, "boris", WITH_PASSWORD, NOW).is_ok());
 
-    let (token, fetched_vault) = svc
-        .verify_login_and_fetch_vault(&valid_verify_req, now_ms + 300)
-        .expect("valid login");
+    let later = NOW + ACCOUNT_LOCKOUT_DURATION_MS + 1;
+    svc.prune_expired(later);
+    let proof = begin(&svc, tenant, "anna", WITH_PASSWORD, later)
+        .unwrap()
+        .unwrap();
+    assert!(finish(&svc, &proof, later).is_ok());
+}
 
-    // 3. АТАКА ПОВТОРА (REPLAY ATTACK): Хакер перехватил `valid_verify_req` в сети и шлет его повторно
-    let replay_attempt = svc.verify_login_and_fetch_vault(&valid_verify_req, now_ms + 301);
-    assert_eq!(
-        replay_attempt.err(),
-        Some(AuthVaultError::ChallengeNotFoundOrReplayed),
-        "Повторное использование одноразового челленджа обязано блокироваться!"
+#[test]
+fn the_server_secret_and_a_new_password_survive_a_restart() {
+    let svc = AuthVaultService::new();
+    let tenant = TenantId::new_v7();
+    let (keys, _) = register(&svc, tenant, "anna");
+    let new = (CredentialKind::Password, "OtherPass#806");
+    let record = enroll(&svc, &keys, new.0, new.1);
+    assert!(AuthVaultService::validate_record(&record).is_ok());
+    assert!(AuthVaultService::validate_record(b"junk").is_err());
+    svc.replace_password(tenant, "anna", &record).unwrap();
+    assert!(
+        begin(&svc, tenant, "anna", WITH_PASSWORD, NOW)
+            .unwrap()
+            .is_none()
     );
 
-    // 4. Проверяем, что скачанный сейф открывается на Macbook #2
-    let (restored_alice, _) = CloudKeyVault::unlock_from_cloud_blob(
-        &fetched_vault,
-        password,
-        macbook_2,
-        EncryptionPolicy::StrictZeroKnowledge,
-        None,
-    )
-    .expect("unlock fetched vault");
-    assert_eq!(restored_alice.user_id(), alice_id);
+    let restarted = AuthVaultService::new();
+    assert!(restarted.restore_opaque_setup(b"junk").is_err());
+    restarted
+        .restore_opaque_setup(&svc.export_opaque_setup())
+        .unwrap();
+    restarted
+        .register_user(&RegisterUserRequest {
+            public_key_bundle: Some(keys.public().clone()),
+            password_record: record.clone(),
+            recovery_record: record,
+        })
+        .unwrap();
+    let proof = begin(&restarted, tenant, "anna", new, NOW)
+        .unwrap()
+        .unwrap();
+    assert!(finish(&restarted, &proof, NOW).is_ok());
+}
 
-    // Проверяем выданный сессионный токен
+#[test]
+fn keys_signed_by_someone_else_are_not_registered() {
+    let svc = AuthVaultService::new();
+    let keys = AccountKeys::generate(TenantId::new_v7(), "anna", NOW);
+    let record = enroll(&svc, &keys, CredentialKind::Password, PASSWORD);
+    let mut forged = keys.public().clone();
+    forged.username = "boris".to_string();
+    let result = svc.register_user(&RegisterUserRequest {
+        public_key_bundle: Some(forged),
+        password_record: record.clone(),
+        recovery_record: record,
+    });
+    assert!(matches!(result, Err(AuthVaultError::Keys(_))));
+}
+
+#[test]
+fn tokens_are_verified_while_the_service_is_down() {
+    let svc = AuthVaultService::new();
     let verifier = svc.export_autonomous_verifier();
-    let claims = verifier
-        .verify_token(&token, now_ms + 500)
-        .expect("verify token");
-    assert_eq!(claims.user_id, alice_id);
-    assert_eq!(claims.tenant_id, tenant);
-}
-
-#[test]
-fn test_vault_version_rollback_and_cross_user_overwrite_attacks_blocked() {
-    let svc = AuthVaultService::new();
     let tenant = TenantId::new_v7();
-    let now_ms = 1_700_000_000_000;
-    let profile = Argon2Profile::interactive_fast();
+    let (_, anna) = register(&svc, tenant, "anna");
+    let (_, boris) = register(&svc, tenant, "boris");
+    let mint = |user| {
+        svc.mint_session_token(tenant, user, DeviceId::new_v7(), NOW)
+            .unwrap()
+    };
+    let (anna_token, boris_token) = (mint(anna), mint(boris));
 
-    let (_alice_id, alice_identity) =
-        register_test_employee(&svc, tenant, "alice_fin", b"AlicePass#1");
-    let (_mallory_id, mallory_identity) =
-        register_test_employee(&svc, tenant, "mallory_insider", b"MalloryPass#2");
-
-    // Логиним Алису и Мэллори
-    let ch_a = svc
-        .issue_login_challenge(tenant, "alice_fin", now_ms)
-        .expect("ch a");
-    let req_a = CloudKeyVault::sign_login_challenge(&ch_a, b"AlicePass#1", DeviceId::new_v7())
-        .expect("sign a");
-    let (alice_token, _) = svc
-        .verify_login_and_fetch_vault(&req_a, now_ms + 10)
-        .expect("login a");
-
-    let ch_m = svc
-        .issue_login_challenge(tenant, "mallory_insider", now_ms)
-        .expect("ch m");
-    let req_m = CloudKeyVault::sign_login_challenge(&ch_m, b"MalloryPass#2", DeviceId::new_v7())
-        .expect("sign m");
-    let (mallory_token, _) = svc
-        .verify_login_and_fetch_vault(&req_m, now_ms + 10)
-        .expect("login m");
-
-    // 1. Легитимное обновление сейфа Алисы до версии 2
-    let vault_v2 =
-        CloudKeyVault::seal_to_cloud_blob(&alice_identity, &[], b"AlicePass#1", 2, profile)
-            .expect("seal v2");
-    assert_eq!(
-        svc.push_vault_update(&alice_token, vault_v2.clone(), now_ms + 20),
-        Ok(2)
-    );
-
-    // 2. АТАКА ОТКАТА ВЕРСИИ (Vault Rollback Attack): попытка залить старую версию v1 или повторно v2
-    let vault_v1 =
-        CloudKeyVault::seal_to_cloud_blob(&alice_identity, &[], b"AlicePass#1", 1, profile)
-            .expect("seal v1");
-    assert_eq!(
-        svc.push_vault_update(&alice_token, vault_v1, now_ms + 30)
-            .err(),
-        Some(AuthVaultError::VaultVersionRollback {
-            current: 2,
-            attempted: 1
-        })
-    );
-    assert_eq!(
-        svc.push_vault_update(&alice_token, vault_v2, now_ms + 35)
-            .err(),
-        Some(AuthVaultError::VaultVersionRollback {
-            current: 2,
-            attempted: 2
-        })
-    );
-
-    // 3. АТАКА ПЕРЕЗАПИСИ ЧУЖОГО СЕЙФА: Мэллори со своим токеном пытается перезаписать сейф Алисы (версией 3)
-    let mut forged_alice_v3 =
-        CloudKeyVault::seal_to_cloud_blob(&mallory_identity, &[], b"MalloryPass#2", 3, profile)
-            .expect("seal v3");
-    forged_alice_v3.user_id = alice_identity.user_id().to_vec();
-
-    assert_eq!(
-        svc.push_vault_update(&mallory_token, forged_alice_v3, now_ms + 40)
-            .err(),
-        Some(AuthVaultError::UnauthorizedAccess)
-    );
-}
-
-#[test]
-fn test_chaos_bulkhead_auth_service_crash_does_not_drop_active_chat_sessions() {
-    let svc = AuthVaultService::new();
-    // Экспортируем автономный верификатор на наш сетевой шлюз `edge-gateway`
-    let gateway_verifier = svc.export_autonomous_verifier();
-
-    let tenant = TenantId::new_v7();
-    let now_ms = 1_700_000_000_000;
-
-    let (alice_id, _) = register_test_employee(&svc, tenant, "alice_dev", b"Pass12345!");
-    let (bob_id, _) = register_test_employee(&svc, tenant, "bob_sre", b"Pass67890!");
-
-    let ch_a = svc
-        .issue_login_challenge(tenant, "alice_dev", now_ms)
-        .expect("ch a");
-    let (alice_token, _) = svc
-        .verify_login_and_fetch_vault(
-            &CloudKeyVault::sign_login_challenge(&ch_a, b"Pass12345!", DeviceId::new_v7())
-                .expect("sign"),
-            now_ms + 5,
-        )
-        .expect("login a");
-
-    let ch_b = svc
-        .issue_login_challenge(tenant, "bob_sre", now_ms)
-        .expect("ch b");
-    let (bob_token, _) = svc
-        .verify_login_and_fetch_vault(
-            &CloudKeyVault::sign_login_challenge(&ch_b, b"Pass67890!", DeviceId::new_v7())
-                .expect("sign"),
-            now_ms + 5,
-        )
-        .expect("login b");
-
-    // 💥 CHAOS INJECTION: Микросервис `auth-vault-svc` ПАДАЕТ!
     svc.set_simulated_outage(true);
-
-    // Новые логины во время аварии `auth-vault-svc` ожидаемо возвращают ServiceUnavailable:
     assert_eq!(
-        svc.issue_login_challenge(tenant, "alice_dev", now_ms + 100)
-            .err(),
+        begin(&svc, tenant, "anna", WITH_PASSWORD, NOW).err(),
         Some(AuthVaultError::ServiceUnavailable)
     );
-
-    // 🛡️ BULKHEAD PROOF: Несмотря на то, что `auth-vault-svc` мертв, шлюз `edge-gateway`
-    // через `AutonomousTokenVerifier` продолжает проверять токены Алисы и Боба со 100% успехом!
-    let verified_a = gateway_verifier
-        .verify_token(&alice_token, now_ms + 1000)
-        .expect("gateway verifies alice while auth-svc is DOWN");
-    let verified_b = gateway_verifier
-        .verify_token(&bob_token, now_ms + 1000)
-        .expect("gateway verifies bob while auth-svc is DOWN");
-
-    assert_eq!(verified_a.user_id, alice_id);
-    assert_eq!(verified_b.user_id, bob_id);
-
-    // И даже во время падения `auth-vault-svc` команда мгновенного увольнения Боба на шлюзе
-    // моментально отсекает его сессию:
-    gateway_verifier.revoke_user(tenant, bob_id);
+    let claims = verifier.verify_token(&anna_token, NOW + 1).unwrap();
+    assert_eq!((claims.user_id, claims.tenant_id), (anna, tenant));
+    assert!(verifier.verify_token(&boris_token, NOW + 1).is_ok());
+    verifier.revoke_user(tenant, boris);
     assert_eq!(
-        gateway_verifier
-            .verify_token(&bob_token, now_ms + 1001)
-            .err(),
+        verifier.verify_token(&boris_token, NOW + 2).err(),
         Some(AuthVaultError::SessionRevoked)
     );
-    // А Алиса продолжает работать без единого сбоя:
-    assert!(
-        gateway_verifier
-            .verify_token(&alice_token, now_ms + 1001)
-            .is_ok()
-    );
+    assert!(verifier.verify_token(&anna_token, NOW + 2).is_ok());
 }
+
+/// Один аккаунт на все прогоны: установка пароля намеренно медленная.
+static ISSUED: LazyLock<(AuthVaultService, SignedSessionToken)> = LazyLock::new(|| {
+    let svc = AuthVaultService::new();
+    let tenant = TenantId::new_v7();
+    let (_, user) = register(&svc, tenant, "prop_user");
+    let token = svc
+        .mint_session_token(tenant, user, DeviceId::new_v7(), NOW)
+        .unwrap();
+    (svc, token)
+});
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
-    fn proptest_any_token_tampering_is_rejected_by_autonomous_verifier(
+    fn any_token_tampering_is_rejected(
         flip_idx in 0..64_usize,
         flip_mask in 1..=255_u8,
         time_extension_ms in 1..1_000_000_u64,
     ) {
-        let svc = AuthVaultService::new();
+        let (svc, token) = &*ISSUED;
         let verifier = svc.export_autonomous_verifier();
-        let tenant = TenantId::new_v7();
-        let now_ms = 1_700_000_000_000;
+        prop_assert!(verifier.verify_token(token, NOW + 10).is_ok());
+        let rejected = Some(AuthVaultError::InvalidCredentials);
 
-        let _ = register_test_employee(&svc, tenant, "prop_user", b"SecretPass");
-        let ch = svc.issue_login_challenge(tenant, "prop_user", now_ms).expect("ch");
-        let (valid_token, _) = svc.verify_login_and_fetch_vault(
-            &CloudKeyVault::sign_login_challenge(&ch, b"SecretPass", DeviceId::new_v7()).expect("sign"),
-            now_ms + 1,
-        ).expect("login");
+        let mut longer = token.clone();
+        longer.expires_at_ms += time_extension_ms;
+        prop_assert_eq!(verifier.verify_token(&longer, NOW + 10).err(), rejected);
 
-        // 1. Оригинальный токен валиден
-        prop_assert!(verifier.verify_token(&valid_token, now_ms + 10).is_ok());
-
-        // 2. Попытка продлить срок действия токена (`expires_at_ms`) без приватного ключа сервера -> ОТКАЗ!
-        let mut forged_expiry = valid_token.clone();
-        forged_expiry.expires_at_ms += time_extension_ms;
-        prop_assert_eq!(
-            verifier.verify_token(&forged_expiry, now_ms + 10).err(),
-            Some(AuthVaultError::InvalidCredentials)
-        );
-
-        // 3. Мутация 1 байта подписи Ed25519 -> ОТКАЗ!
-        let mut forged_sig = valid_token;
-        let idx = flip_idx % forged_sig.ed25519_signature.len();
-        forged_sig.ed25519_signature[idx] ^= flip_mask;
-        prop_assert_eq!(
-            verifier.verify_token(&forged_sig, now_ms + 10).err(),
-            Some(AuthVaultError::InvalidCredentials)
-        );
+        let mut forged = token.clone();
+        forged.ed25519_signature[flip_idx] ^= flip_mask;
+        let rejected = Some(AuthVaultError::InvalidCredentials);
+        prop_assert_eq!(verifier.verify_token(&forged, NOW + 10).err(), rejected);
     }
 }

@@ -3,14 +3,44 @@
 //! Проверяет производительность `auth-vault-svc` и `AutonomousTokenVerifier` на масштабе 100 000 сотрудников:
 //! 1. Холодная криптографическая проверка подписи `Ed25519` новых токенов.
 //! 2. Горячая автономная проверка 1 000 000 пакетов с активными токенами на шлюзе (`AutonomousTokenVerifier` BLAKE3 + DashMap).
-//! 3. Выдача 500 000 зашифрованных облачных сейфов (`pull_vault`) при утреннем шторме синхронизации устройств.
+//! 3. Ответы на первый шаг входа `OPAQUE`: это вся работа сервера, `Argon2id` считает устройство.
 
 use auth_vault_svc::AuthVaultService;
-use cryptox_core::{Argon2Profile, CloudKeyVault, UserIdentity};
-use cryptox_proto::{
-    CipherSuiteId, DeviceId, RegisterUserRequest, SignedSessionToken, TenantId, UserId,
+use cryptox_e2ee::{
+    AccountKeys,
+    password::{Enrollment, Login},
 };
+use cryptox_proto::{CredentialKind, DeviceId, RegisterUserRequest, SignedSessionToken, TenantId};
 use std::time::Instant;
+
+/// Запись входа одна на всех: настоящая установка пароля намеренно медленная.
+#[allow(clippy::expect_used)]
+fn shared_record(auth: &AuthVaultService, keys: &AccountKeys) -> Vec<u8> {
+    let kind = CredentialKind::Password;
+    let (enrollment, request) = Enrollment::start(kind, "BenchPass#907").expect("start");
+    let reply = auth
+        .start_enrollment(&keys.public().username, kind, &request)
+        .expect("reply");
+    enrollment.finish(keys, &reply).expect("finish").record
+}
+
+#[allow(clippy::expect_used)]
+fn onboard(
+    auth: &AuthVaultService,
+    keys: &AccountKeys,
+    record: &[u8],
+    now_ms: u64,
+) -> SignedSessionToken {
+    let (tenant, user) = auth
+        .register_user(&RegisterUserRequest {
+            public_key_bundle: Some(keys.public().clone()),
+            password_record: record.to_vec(),
+            recovery_record: record.to_vec(),
+        })
+        .expect("register");
+    auth.mint_session_token(tenant, user, DeviceId::new_v7(), now_ms)
+        .expect("token")
+}
 
 #[allow(clippy::expect_used)]
 fn main() {
@@ -19,61 +49,21 @@ fn main() {
     println!("==================================================================");
 
     let svc = AuthVaultService::new();
-    let gateway_verifier = svc.export_autonomous_verifier();
     let tenant = TenantId::new_v7();
     let now_ms = 1_700_000_000_000;
-    let fast_profile = Argon2Profile {
-        m_cost_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
-    };
-
     // Подготавливаем пул зарегистрированных сотрудников и их активных сессионных токенов
     let pool_size: usize = 2_000;
     let mut active_tokens: Vec<SignedSessionToken> = Vec::with_capacity(pool_size);
 
     let start_prep = Instant::now();
+    let sample = AccountKeys::generate(tenant, "sample", now_ms);
+    let record = shared_record(&svc, &sample);
     for i in 0..pool_size {
-        let user_id = UserId::new_v7();
-        let device_id = DeviceId::new_v7();
-        let username = format!("emp_{i:06}");
-        let password = b"EnterpriseBenchmarkPassword";
-
-        let identity = UserIdentity::generate(
-            tenant,
-            user_id,
-            device_id,
-            CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-            1,
-        );
-        let bundle = identity.export_public_bundle().expect("bundle");
-        let vault = CloudKeyVault::seal_to_cloud_blob(&identity, &[], password, 1, fast_profile)
-            .expect("vault");
-        let auth_vk =
-            CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, fast_profile)
-                .expect("auth vk");
-
-        svc.register_user(RegisterUserRequest {
-            tenant_id: tenant.to_vec(),
-            user_id: user_id.to_vec(),
-            username: username.clone(),
-            auth_verifying_key: auth_vk.to_vec(),
-            public_key_bundle: Some(bundle),
-            initial_vault_blob: Some(vault),
-        })
-        .expect("register");
-
-        let ch = svc
-            .issue_login_challenge(tenant, &username, now_ms)
-            .expect("ch");
-        let req = CloudKeyVault::sign_login_challenge(&ch, password, device_id).expect("sign");
-        let (tok, _) = svc
-            .verify_login_and_fetch_vault(&req, now_ms + 1)
-            .expect("login");
-        active_tokens.push(tok);
+        let keys = AccountKeys::generate(tenant, &format!("emp_{i:06}"), now_ms);
+        active_tokens.push(onboard(&svc, &keys, &record, now_ms));
     }
     println!(
-        "\n[0] Подготовка {} сотрудников (Zero-Knowledge Register + Challenge-Response Login): {:.2} сек",
+        "\n[0] Подготовка {} сотрудников (ключи, проверка подписи и выдача токена): {:.2} сек",
         pool_size,
         start_prep.elapsed().as_secs_f64()
     );
@@ -135,30 +125,24 @@ fn main() {
     );
 
     // ------------------------------------------------------------------
-    // ТЕСТ 3: Утренний шторм облачной синхронизации (500 000 выдач EncryptedVaultBlob)
+    // ТЕСТ 3: Первый шаг входа. У каждого имени свой счетчик попыток
     // ------------------------------------------------------------------
     svc.set_simulated_outage(false);
-    // Прогреваем кэш внутреннего верификатора
-    for tok in &active_tokens {
-        let _ = gateway_verifier.verify_token(tok, now_ms + 30);
+    let kind = CredentialKind::Password;
+    let (_, request) = Login::start(kind, "BenchPass#907").expect("login");
+    let start_login = Instant::now();
+    for i in 0..pool_size {
+        let name = format!("emp_{i:06}");
+        let started = svc
+            .start_login(tenant, &name, kind, &request, now_ms)
+            .expect("start login");
+        std::hint::black_box(started);
     }
-
-    let pull_iters: usize = 500_000;
-    let start_pull = Instant::now();
-    for i in 0..pull_iters {
-        let tok = &active_tokens[i % pool_size];
-        let vault_blob = svc.pull_vault(tok, now_ms + 30).expect("pull vault");
-        std::hint::black_box(vault_blob);
-    }
-    let elapsed_pull = start_pull.elapsed();
-    let pull_rps = (pull_iters as f64) / elapsed_pull.as_secs_f64();
-    let pull_us = (elapsed_pull.as_micros() as f64) / (pull_iters as f64);
-
-    println!("\n[3] Утренний шторм синхронизации сейфов ключей (pull_vault — 500 000 запросов):");
+    let elapsed = start_login.elapsed();
+    println!("\n[3] Первый шаг входа OPAQUE ({pool_size} пользователей):");
     println!(
-        "    • Пропускная способность:  {:.0} выдач сейфов/сек (на 1 ядро)",
-        pull_rps
+        "    • Пропускная способность:  {:.0} входов/сек (на 1 ядро)",
+        (pool_size as f64) / elapsed.as_secs_f64()
     );
-    println!("    • Средняя задержка:        {:.2} мкс", pull_us);
     println!("==================================================================");
 }
