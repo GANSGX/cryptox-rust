@@ -16,7 +16,7 @@ impl EncryptedStorageEngine {
         let blind_key = self.compute_blind_username_key(tenant_id, &account.username)?;
         let raw_proto = Zeroizing::new(account.encode_to_vec());
         let sealed =
-            self.seal_disk_record(tenant_id, b"table:accounts_v1:", &blind_key, &raw_proto)?;
+            self.seal_disk_record(tenant_id, b"table:accounts_v2:", &blind_key, &raw_proto)?;
 
         let write_txn = self.db.begin_write().map_err(redb_err)?;
         {
@@ -51,7 +51,7 @@ impl EncryptedStorageEngine {
             let (k_guard, v_guard) = item.map_err(redb_err)?;
             let k_val = k_guard.value();
             let raw =
-                self.open_disk_record(tenant_id, b"table:accounts_v1:", &k_val, v_guard.value())?;
+                self.open_disk_record(tenant_id, b"table:accounts_v2:", &k_val, v_guard.value())?;
             let acc = PersistedUserAccountProto::decode(raw.as_slice())
                 .map_err(|_| StorageError::DiskTamperDetected)?;
             accounts.push(acc);

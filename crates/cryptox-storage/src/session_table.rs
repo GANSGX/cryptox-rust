@@ -5,7 +5,7 @@ use cryptox_proto::TenantId;
 use prost::Message;
 use redb::ReadableTable;
 
-const TABLE_TAG: &[u8] = b"table:sessions_v1:";
+const TABLE_TAG: &[u8] = b"table:sessions_v2:";
 
 #[derive(Clone, PartialEq, Eq, Message)]
 pub struct PersistedSession {

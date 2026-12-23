@@ -3,12 +3,8 @@
 //! Замеряет реальную производительность зашифрованного дискового движка `cryptox-storage` (`redb` + `AES-256-GCM` + `AAD`):
 //! 1. Пакетная запись с шифрованием на физический SSD (`Group Commit`: 50 000 сообщений пачками по 2 500).
 //! 2. Курсорное чтение истории из 48-байтного составного B+Tree индекса на диске (`fetch_channel_history_from_disk`).
-//! 3. Скорость поиска по Слепому Индексу `@username` (L1 RAM Cache Hit vs L2 Encrypted Disk Read).
 
-use cryptox_core::{ChatSession, UserIdentity, XChaCha20Poly1305Provider};
-use cryptox_proto::{
-    CipherSuiteId, DeviceId, DirectoryEntryProto, EncryptionPolicy, MessageId, TenantId, UserId,
-};
+use cryptox_proto::{ChannelId, EncryptedEnvelope, MessageId, NONCE_LEN, TenantId, UserId};
 use cryptox_storage::EncryptedStorageEngine;
 use std::time::Instant;
 use tempfile::tempdir;
@@ -16,7 +12,7 @@ use tempfile::tempdir;
 #[allow(clippy::expect_used)]
 fn main() {
     println!("==================================================================");
-    println!("🚀 CRYPTOX-RUST: НАГРУЗОЧНЫЙ СТЕНД ЭТАПА 6 (ENCRYPTED DISK + L1/L2 CACHE)");
+    println!("🚀 CRYPTOX-RUST: НАГРУЗОЧНЫЙ СТЕНД ЭТАПА 6 (ENCRYPTED DISK)");
     println!("==================================================================");
 
     let dir = tempdir().expect("tempdir");
@@ -27,38 +23,21 @@ fn main() {
         .expect("open storage");
 
     let tenant = TenantId::new_v7();
-    let alice = UserIdentity::generate(
-        tenant,
-        UserId::new_v7(),
-        DeviceId::new_v7(),
-        CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-        1,
-    );
-    let bob = UserIdentity::generate(
-        tenant,
-        UserId::new_v7(),
-        DeviceId::new_v7(),
-        CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-        1,
-    );
-    let bob_bundle = bob.export_public_bundle().expect("b bundle");
-
-    let mut chat = ChatSession::establish_direct(
-        &alice,
-        &bob_bundle,
-        EncryptionPolicy::StrictZeroKnowledge,
-        None,
-    )
-    .expect("chat");
-    let channel_id = chat.channel_id();
-
-    let template_env = chat
-        .encrypt_message(
-            &alice,
-            &XChaCha20Poly1305Provider,
-            b"Persistent double-encrypted enterprise message stored in 48-byte B+Tree index",
-        )
-        .expect("encrypt");
+    let (alice, bob) = (UserId::new_v7(), UserId::new_v7());
+    let channel_id = ChannelId::deterministic_direct(tenant, alice, bob);
+    // Содержимое диску безразлично: берется конверт обычного размера
+    let template_env = EncryptedEnvelope {
+        protocol_version: 2,
+        tenant_id: tenant.to_vec(),
+        channel_id: channel_id.to_vec(),
+        message_id: MessageId::new_v7().to_vec(),
+        sender_user_id: alice.to_vec(),
+        key_epoch: 1,
+        nonce: vec![1; NONCE_LEN],
+        ciphertext: vec![2; 144],
+        ed25519_signature: vec![3; 64],
+        ..EncryptedEnvelope::default()
+    };
 
     // ------------------------------------------------------------------
     // ТЕСТ 1: Group Commit запись 50 000 зашифрованных сообщений на физический диск
@@ -131,51 +110,5 @@ fn main() {
         page_us
     );
 
-    // ------------------------------------------------------------------
-    // ТЕСТ 3: Поиск по Слепому Индексу `@username` (L1 Cache vs L2 Disk после Eviction)
-    // ------------------------------------------------------------------
-    let sample_entry = DirectoryEntryProto {
-        tenant_id: tenant.to_vec(),
-        user_id: bob.user_id().to_vec(),
-        username: "bob_blind_indexed".to_string(),
-        display_name: "Bob Blind Indexed".to_string(),
-        public_key_bundle: Some(bob_bundle),
-        transparency_log_hash: vec![0x22; 32],
-        transparency_seq: 1,
-    };
-    engine
-        .put_directory_entries_batch(&[sample_entry])
-        .expect("put blind entry");
-
-    let l1_iters: usize = 500_000;
-    let start_l1 = Instant::now();
-    for _ in 0..l1_iters {
-        let hit = engine
-            .get_directory_entry_by_username(tenant, "@bob_blind_indexed")
-            .expect("l1 hit");
-        std::hint::black_box(hit);
-    }
-    let elapsed_l1 = start_l1.elapsed();
-    let l1_rps = (l1_iters as f64) / elapsed_l1.as_secs_f64();
-
-    // Теперь принудительно вытесняем L1 кэш и замеряем холодное чтение слепого индекса с L2 диска
-    let l2_iters: usize = 20_000;
-    let start_l2 = Instant::now();
-    for _ in 0..l2_iters {
-        engine.evict_all_l1_caches();
-        let disk_hit = engine
-            .get_directory_entry_by_username(tenant, "@bob_blind_indexed")
-            .expect("l2 disk hit");
-        std::hint::black_box(disk_hit);
-    }
-    let elapsed_l2 = start_l2.elapsed();
-    let l2_rps = (l2_iters as f64) / elapsed_l2.as_secs_f64();
-
-    println!("\n[3] Поиск по Слепому Крипто-Индексу `BLAKE3(BlindKey, @username)`:");
-    println!("    • Скорость из L1 RAM-кэша: {:.0} поисков/сек", l1_rps);
-    println!(
-        "    • Скорость холодного чтения с L2 диска + AES-256-GCM: {:.0} поисков/сек",
-        l2_rps
-    );
     println!("==================================================================");
 }

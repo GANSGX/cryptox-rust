@@ -20,7 +20,7 @@ dashmap.workspace = true
 redb.workspace = true
 
 [dev-dependencies]
-cryptox-core = { path = "../cryptox-core" }
+cryptox-e2ee = { path = "../cryptox-e2ee" }
 proptest.workspace = true
 tempfile = "3.14"
 
