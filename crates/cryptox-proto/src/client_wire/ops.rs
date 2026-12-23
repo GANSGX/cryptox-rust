@@ -26,6 +26,8 @@ pub enum ClientWireOp {
     DiscardMediaUpload = 31,
     FetchPrivateData = 32,
     StorePrivateData = 33,
+    FetchKeyLog = 34,
+    AuditKeyLog = 35,
 }
 
 impl ClientWireOp {

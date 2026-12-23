@@ -5,8 +5,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 
 /// Карточка сотрудника в корпоративном справочнике (`user-directory-svc`), возвращаемая
-/// при поиске по `@username`. Содержит проверенный `PublicKeyBundle` для мгновенного старта E2EE-чата
-/// и 32-байтный хеш журнала прозрачности ключей (`transparency_log_hash`, IETF Key Transparency).
+/// при поиске по `@username`.
 #[derive(Clone, PartialEq, Eq, Message, Serialize, Deserialize)]
 pub struct DirectoryEntryProto {
     #[prost(bytes = "vec", tag = "1")]
@@ -19,12 +18,6 @@ pub struct DirectoryEntryProto {
     pub display_name: String,
     #[prost(message, optional, tag = "5")]
     pub public_key_bundle: Option<PublicKeyBundle>,
-    /// Криптографический хеш записи в цепочке Key Transparency организации (32 байта BLAKE3).
-    #[prost(bytes = "vec", tag = "6")]
-    pub transparency_log_hash: Vec<u8>,
-    /// Порядковый номер записи в аудит-реестре ключей организации.
-    #[prost(uint64, tag = "7")]
-    pub transparency_seq: u64,
 }
 
 /// Бинарный ответ поиска сотрудников по префиксу `@username` (`SearchUsersResponse`).
@@ -32,9 +25,6 @@ pub struct DirectoryEntryProto {
 pub struct SearchUsersResponse {
     #[prost(message, repeated, tag = "1")]
     pub entries: Vec<DirectoryEntryProto>,
-    /// Текущая вершина (Root Hash) дерева/цепочки Key Transparency организации.
-    #[prost(bytes = "vec", tag = "2")]
-    pub tenant_transparency_head: Vec<u8>,
 }
 
 /// Подтверждение доставки/сохранения слепого конверта от `messaging-svc` (`SendMessageAckProto`).

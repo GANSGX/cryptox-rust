@@ -8,6 +8,7 @@ mod client_wire;
 mod envelope;
 mod error;
 mod ids;
+mod key_log;
 mod keys;
 mod persisted;
 mod rpc;
@@ -18,6 +19,7 @@ pub use client_wire::*;
 pub use envelope::*;
 pub use error::*;
 pub use ids::*;
+pub use key_log::*;
 pub use keys::*;
 pub use persisted::*;
 pub use rpc::*;
@@ -79,6 +81,9 @@ mod tests {
             let _ = PublicKeyBundle::from_wire_bytes(&random_bytes);
             let _ = EncryptedVaultBlob::from_wire_bytes(&random_bytes);
             let _ = ChatKeyProto::from_wire_bytes(&random_bytes);
+            let _ = PublicKeyChainProto::from_wire_bytes(&random_bytes);
+            let _ = KeyLogProofProto::from_wire_bytes(&random_bytes);
+            let _ = KeyLogAuditProto::from_wire_bytes(&random_bytes);
         }
     }
 }

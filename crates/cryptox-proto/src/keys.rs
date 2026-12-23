@@ -33,6 +33,22 @@ pub struct PublicKeyBundle {
     pub key_version: u64,
     #[prost(bytes = "vec", tag = "7")]
     pub self_signature: Vec<u8>,
+    /// Подпись предыдущими ключами: замену подтверждает сам владелец. У первых ключей пусто.
+    #[prost(bytes = "vec", tag = "8")]
+    pub handover_signature: Vec<u8>,
+}
+
+/// Все ключи аккаунта по порядку версий. Последние действуют, прежними проверяется история.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct PublicKeyChainProto {
+    #[prost(message, repeated, tag = "1")]
+    pub versions: Vec<PublicKeyBundle>,
+}
+
+impl PublicKeyChainProto {
+    pub fn from_wire_bytes(bytes: &[u8]) -> Result<Self, ProtoError> {
+        decode_limited(bytes)
+    }
 }
 
 impl PublicKeyBundle {
@@ -49,6 +65,14 @@ impl PublicKeyBundle {
         ] {
             push_field(&mut buf, field);
         }
+        buf
+    }
+
+    /// Это подписывают прежние ключи, когда передают аккаунт новым.
+    #[must_use]
+    pub fn canonical_handover_bytes(&self) -> Vec<u8> {
+        let mut buf = b"cryptox.account-keys.handover.v1".to_vec();
+        push_field(&mut buf, &self.canonical_signing_bytes());
         buf
     }
 

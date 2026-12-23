@@ -16,6 +16,9 @@ pub struct MessagePayloadProto {
     pub voice: Option<VoicePayloadProto>,
     #[prost(message, optional, tag = "6")]
     pub attachment: Option<AttachmentPayloadProto>,
+    /// Каким журнал ключей видит отправитель.
+    #[prost(message, optional, tag = "7")]
+    pub key_log: Option<crate::KeyLogViewProto>,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]

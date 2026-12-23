@@ -47,6 +47,15 @@ pub struct ClientWireRequestProto {
     /// Прислать ключи чата с номерами больше этого.
     #[prost(uint32, tag = "19")]
     pub after_epoch: u32,
+    /// Размер журнала ключей, который помнит устройство.
+    #[prost(uint64, tag = "20")]
+    pub known_log_size: u64,
+    /// Размер журнала, который видел собеседник.
+    #[prost(uint64, tag = "21")]
+    pub peer_log_size: u64,
+    /// С какого состояния журнала проверять.
+    #[prost(uint64, tag = "22")]
+    pub log_epoch: u64,
 }
 
 /// Поля входа, регистрации и сброса пароля. Сообщения `OPAQUE` не раскрывают пароль.
@@ -73,4 +82,7 @@ pub struct AuthRequestProto {
     pub password_vault: Option<EncryptedVaultBlob>,
     #[prost(message, optional, tag = "9")]
     pub recovery_vault: Option<EncryptedVaultBlob>,
+    /// Прежний главный секрет, запертый новым. Нужен при смене ключей аккаунта.
+    #[prost(message, optional, tag = "10")]
+    pub previous_master: Option<EncryptedVaultBlob>,
 }

@@ -1,6 +1,9 @@
 //! Ответ сервера и событие реального времени.
 
-use crate::{ChatKeyProto, EncryptedEnvelope, EncryptedVaultBlob, PublicKeyBundle};
+use crate::{
+    ChatKeyProto, EncryptedEnvelope, EncryptedVaultBlob, KeyLogAuditProto, KeyLogProofProto,
+    PublicKeyChainProto,
+};
 use prost::Message;
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -34,7 +37,14 @@ pub struct ClientWireResponseProto {
     pub private_data: Option<EncryptedVaultBlob>,
     /// Ключи собеседника. В ответах про сам аккаунт: ключи его владельца.
     #[prost(message, optional, tag = "14")]
-    pub public_keys: Option<PublicKeyBundle>,
+    pub public_keys: Option<PublicKeyChainProto>,
+    #[prost(message, optional, tag = "15")]
+    pub key_log: Option<KeyLogProofProto>,
+    #[prost(message, optional, tag = "16")]
+    pub key_log_audit: Option<KeyLogAuditProto>,
+    /// Запрос отклонен, потому что у кого-то из участников чата сменились ключи.
+    #[prost(bool, tag = "17")]
+    pub keys_outdated: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -51,6 +61,15 @@ pub struct AuthResponseProto {
     /// Сейф, который открывается подтвержденным способом входа.
     #[prost(message, optional, tag = "5")]
     pub vault: Option<EncryptedVaultBlob>,
+    /// Прежние главные секреты, от старых к новым. Каждый заперт следующим.
+    #[prost(message, optional, tag = "6")]
+    pub previous_masters: Option<PreviousMastersProto>,
+}
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct PreviousMastersProto {
+    #[prost(message, repeated, tag = "1")]
+    pub vaults: Vec<EncryptedVaultBlob>,
 }
 
 /// Сообщение из истории.
@@ -81,7 +100,7 @@ pub struct ClientDirectoryPeerProto {
     #[prost(message, optional, tag = "7")]
     pub last_message_key: Option<ChatKeyProto>,
     #[prost(message, optional, tag = "8")]
-    pub public_keys: Option<PublicKeyBundle>,
+    pub public_keys: Option<PublicKeyChainProto>,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]

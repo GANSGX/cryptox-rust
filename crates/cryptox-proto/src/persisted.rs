@@ -34,4 +34,10 @@ pub struct PersistedUserAccountProto {
     /// Имена собеседников, с которыми есть переписка.
     #[prost(string, repeated, tag = "12")]
     pub chat_partners: Vec<String>,
+    /// Прежние открытые ключи, от старых к новым.
+    #[prost(message, repeated, tag = "13")]
+    pub previous_keys: Vec<PublicKeyBundle>,
+    /// Прежние главные секреты: каждый заперт следующим.
+    #[prost(message, repeated, tag = "14")]
+    pub previous_masters: Vec<EncryptedVaultBlob>,
 }
