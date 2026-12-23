@@ -4,7 +4,9 @@
 //! 1. Пакетная запись с шифрованием на физический SSD (`Group Commit`: 50 000 сообщений пачками по 2 500).
 //! 2. Курсорное чтение истории из 48-байтного составного B+Tree индекса на диске (`fetch_channel_history_from_disk`).
 
-use cryptox_proto::{ChannelId, EncryptedEnvelope, MessageId, NONCE_LEN, TenantId, UserId};
+use cryptox_proto::{
+    ChannelId, EncryptedEnvelope, MessageId, NONCE_LEN, PROTOCOL_VERSION_V1, TenantId, UserId,
+};
 use cryptox_storage::EncryptedStorageEngine;
 use std::time::Instant;
 use tempfile::tempdir;
@@ -27,7 +29,7 @@ fn main() {
     let channel_id = ChannelId::deterministic_direct(tenant, alice, bob);
     // Содержимое диску безразлично: берется конверт обычного размера
     let template_env = EncryptedEnvelope {
-        protocol_version: 2,
+        protocol_version: PROTOCOL_VERSION_V1,
         tenant_id: tenant.to_vec(),
         channel_id: channel_id.to_vec(),
         message_id: MessageId::new_v7().to_vec(),
