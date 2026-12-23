@@ -192,14 +192,9 @@ fn test_cold_reboot_persistence_and_48_byte_composite_cursor_pagination() {
             .commit_messages_batch(&batch)
             .expect("group commit 15 messages");
 
-        let vault = CloudKeyVault::seal_to_cloud_blob(
-            &alice,
-            &[&alice_chat],
-            b"RebootPass",
-            1,
-            fast_argon,
-        )
-        .expect("vault");
+        let vault =
+            CloudKeyVault::seal_to_cloud_blob(&alice, &[&alice_chat], b"RebootPass", 1, fast_argon)
+                .expect("vault");
         engine.put_vault_blob(&vault).expect("put vault");
 
         let wm = ReadReceiptWatermarkProto {
@@ -285,14 +280,49 @@ fn test_cold_reboot_persistence_and_48_byte_composite_cursor_pagination() {
             .expect("open with wrong key");
 
     // 1) Слепой индекс с чужим ключом даже не совпадет по хешу (возвращает None):
-    assert!(attacker_engine
-        .get_directory_entry_by_username(tenant, "alice_persistent")
-        .expect("blind lookup")
-        .is_none());
+    assert!(
+        attacker_engine
+            .get_directory_entry_by_username(tenant, "alice_persistent")
+            .expect("blind lookup")
+            .is_none()
+    );
 
     // 2) А прямое чтение таблицы сообщений или сейфа по TenantId мгновенно ловит `DiskTamperDetected`!
     let tamper_err = attacker_engine
         .fetch_channel_history_from_disk(tenant, channel_id, None, 10)
         .err();
     assert!(matches!(tamper_err, Some(StorageError::DiskTamperDetected)));
+}
+
+#[test]
+fn media_chunk_cache_keeps_accepting_chunks_after_it_is_full() {
+    let dir = tempdir().expect("tempdir");
+    let engine = EncryptedStorageEngine::open_or_create(dir.path().join("media.redb"), [7; 32], 64)
+        .expect("open");
+    let tenant = TenantId::new_v7();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for idx in 0..2_060u32 {
+            engine
+                .put_voice_chunk(tenant, [9; 16], idx, &idx.to_le_bytes())
+                .expect("put chunk");
+            let _ = tx.send(None);
+        }
+        let _ = tx.send(
+            engine
+                .fetch_voice_chunks_range(tenant, [9; 16], 2_050, 32)
+                .ok(),
+        );
+    });
+    // Зависание проявляется тишиной в канале, поэтому ждем каждый чанк отдельно
+    let (chunks, has_more) = loop {
+        let step = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("запись чанков зависла");
+        if let Some(found) = step {
+            break found;
+        }
+    };
+    assert_eq!(chunks.len(), 10);
+    assert!(!has_more);
 }

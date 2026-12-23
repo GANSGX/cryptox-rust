@@ -85,12 +85,18 @@ fn main() {
     }
     let elapsed_write = start_write.elapsed();
     let write_rps = (total_msgs as f64) / elapsed_write.as_secs_f64();
-    let file_size_mb = (std::fs::metadata(&db_path).expect("meta").len() as f64) / (1024.0 * 1024.0);
+    let file_size_mb =
+        (std::fs::metadata(&db_path).expect("meta").len() as f64) / (1024.0 * 1024.0);
 
-    println!("\n[1] Дисковый ACID Group Commit (50 000 сообщений + AES-256-GCM At-Rest + redb B+Tree fsync):");
+    println!(
+        "\n[1] Дисковый ACID Group Commit (50 000 сообщений + AES-256-GCM At-Rest + redb B+Tree fsync):"
+    );
     println!("    • Записано на SSD:         {total_msgs} сообщений (пачками по {batch_size})");
     println!("    • Размер файла БД на SSD:  {:.2} МБ", file_size_mb);
-    println!("    • Скорость записи на диск: {:.0} зашифрованных записей/сек", write_rps);
+    println!(
+        "    • Скорость записи на диск: {:.0} зашифрованных записей/сек",
+        write_rps
+    );
 
     // ------------------------------------------------------------------
     // ТЕСТ 2: Курсорное чтение и дешифрование истории напрямую с диска (48-байтный B+Tree Range)
@@ -109,10 +115,21 @@ fn main() {
     let msgs_read_sec = ((page_reads * 20) as f64) / elapsed_disk_read.as_secs_f64();
     let page_us = (elapsed_disk_read.as_micros() as f64) / (page_reads as f64);
 
-    println!("\n[2] Курсорное чтение истории с диска по 48-байтному ключу [Tenant||Channel||UUIDv7] (20 сообщ/стр):");
-    println!("    • Прочитано с диска:       {page_reads} страниц ({} расшифрованных с диска конвертов)", page_reads * 20);
-    println!("    • Скорость чтения с диска: {:.0} страниц/сек ({:.0} конвертов/сек!)", pages_sec, msgs_read_sec);
-    println!("    • Задержка на страницу:    {:.2} мкс (0 OFFSET, O(log N) B+Tree seek)", page_us);
+    println!(
+        "\n[2] Курсорное чтение истории с диска по 48-байтному ключу [Tenant||Channel||UUIDv7] (20 сообщ/стр):"
+    );
+    println!(
+        "    • Прочитано с диска:       {page_reads} страниц ({} расшифрованных с диска конвертов)",
+        page_reads * 20
+    );
+    println!(
+        "    • Скорость чтения с диска: {:.0} страниц/сек ({:.0} конвертов/сек!)",
+        pages_sec, msgs_read_sec
+    );
+    println!(
+        "    • Задержка на страницу:    {:.2} мкс (0 OFFSET, O(log N) B+Tree seek)",
+        page_us
+    );
 
     // ------------------------------------------------------------------
     // ТЕСТ 3: Поиск по Слепому Индексу `@username` (L1 Cache vs L2 Disk после Eviction)
@@ -156,6 +173,9 @@ fn main() {
 
     println!("\n[3] Поиск по Слепому Крипто-Индексу `BLAKE3(BlindKey, @username)`:");
     println!("    • Скорость из L1 RAM-кэша: {:.0} поисков/сек", l1_rps);
-    println!("    • Скорость холодного чтения с L2 диска + AES-256-GCM: {:.0} поисков/сек", l2_rps);
+    println!(
+        "    • Скорость холодного чтения с L2 диска + AES-256-GCM: {:.0} поисков/сек",
+        l2_rps
+    );
     println!("==================================================================");
 }

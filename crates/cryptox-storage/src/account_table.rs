@@ -1,0 +1,63 @@
+//! Аккаунты пользователей.
+
+use crate::tables::ACCOUNTS_TABLE;
+use crate::{EncryptedStorageEngine, StorageError, redb_err};
+use cryptox_proto::{PersistedUserAccountProto, TenantId};
+use prost::Message;
+use std::sync::atomic::Ordering;
+use zeroize::Zeroizing;
+
+impl EncryptedStorageEngine {
+    pub fn put_user_account(
+        &self,
+        account: &PersistedUserAccountProto,
+    ) -> Result<(), StorageError> {
+        let tenant_id = TenantId::from_slice(&account.tenant_id)?;
+        let blind_key = self.compute_blind_username_key(tenant_id, &account.username)?;
+        let raw_proto = Zeroizing::new(account.encode_to_vec());
+        let sealed =
+            self.seal_disk_record(tenant_id, b"table:accounts_v1:", &blind_key, &raw_proto)?;
+
+        let write_txn = self.db.begin_write().map_err(redb_err)?;
+        {
+            let mut table = write_txn.open_table(ACCOUNTS_TABLE).map_err(redb_err)?;
+            table
+                .insert(blind_key, sealed.as_slice())
+                .map_err(redb_err)?;
+        }
+        write_txn.commit().map_err(redb_err)?;
+
+        self.group_commits.fetch_add(1, Ordering::Relaxed);
+        self.records_written.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn load_all_user_accounts(
+        &self,
+        tenant_id: TenantId,
+    ) -> Result<Vec<PersistedUserAccountProto>, StorageError> {
+        let read_txn = self.db.begin_read().map_err(redb_err)?;
+        let table = read_txn.open_table(ACCOUNTS_TABLE).map_err(redb_err)?;
+
+        let mut lower_bound = [0u8; 48];
+        lower_bound[..16].copy_from_slice(tenant_id.as_bytes());
+        let mut upper_bound = [0xFFu8; 48];
+        upper_bound[..16].copy_from_slice(tenant_id.as_bytes());
+
+        let mut accounts = Vec::new();
+        let range_iter = table.range(lower_bound..=upper_bound).map_err(redb_err)?;
+
+        for item in range_iter {
+            let (k_guard, v_guard) = item.map_err(redb_err)?;
+            let k_val = k_guard.value();
+            let raw =
+                self.open_disk_record(tenant_id, b"table:accounts_v1:", &k_val, v_guard.value())?;
+            let acc = PersistedUserAccountProto::decode(raw.as_slice())
+                .map_err(|_| StorageError::DiskTamperDetected)?;
+            accounts.push(acc);
+        }
+        self.l2_reads
+            .fetch_add(accounts.len() as u64, Ordering::Relaxed);
+        Ok(accounts)
+    }
+}
