@@ -30,3 +30,12 @@ pub(crate) const VOICE_CHUNKS_TABLE: TableDefinition<[u8; 36], &[u8]> =
 /// Сессии входа. Ключ: `BLAKE3` от токена, сам токен на диск не попадает.
 pub(crate) const SESSIONS_TABLE: TableDefinition<[u8; 32], &[u8]> =
     TableDefinition::new("sessions_v1");
+
+/// Пакеты ключей: `[16B TenantId || 32B BlindHash(username) || 16B DeviceId || 8B номер] -> SealedRecord`.
+/// Номер 0 занят запасным многоразовым пакетом.
+pub(crate) const KEY_PACKAGES_TABLE: TableDefinition<[u8; 72], &[u8]> =
+    TableDefinition::new("key_packages_v1");
+
+/// Почтовые ящики устройств, ключ устроен так же. Номер 0 хранит последний выданный номер.
+pub(crate) const SEALED_MAILBOX_TABLE: TableDefinition<[u8; 72], &[u8]> =
+    TableDefinition::new("sealed_mailbox_v1");

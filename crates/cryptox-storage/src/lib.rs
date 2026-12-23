@@ -18,14 +18,17 @@
 mod account_table;
 mod directory_table;
 mod group_commit;
+mod key_package_table;
 mod media_table;
 mod message_table;
 mod record_crypto;
+mod sealed_mailbox;
 mod session_table;
 mod tables;
 mod vault_table;
 mod watermark_table;
 
+pub use key_package_table::DeviceId16;
 pub use session_table::PersistedSession;
 
 use cryptox_proto::{
@@ -41,8 +44,9 @@ use std::{
     },
 };
 use tables::{
-    ACCOUNTS_TABLE, BLIND_USERNAME_TABLE, MESSAGES_TIMELINE_TABLE, READ_WATERMARKS_TABLE,
-    SESSIONS_TABLE, VAULT_BLOBS_TABLE, VOICE_CHUNKS_TABLE,
+    ACCOUNTS_TABLE, BLIND_USERNAME_TABLE, KEY_PACKAGES_TABLE, MESSAGES_TIMELINE_TABLE,
+    READ_WATERMARKS_TABLE, SEALED_MAILBOX_TABLE, SESSIONS_TABLE, VAULT_BLOBS_TABLE,
+    VOICE_CHUNKS_TABLE,
 };
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -61,6 +65,9 @@ pub enum StorageError {
 
     #[error("ОБНАРУЖЕНА ПОДМЕНА ИЛИ ПОВРЕЖДЕНИЕ ДАННЫХ НА ДИСКЕ (Disk Tamper / AEAD AAD Failure)")]
     DiskTamperDetected,
+
+    #[error("превышен предел: {0}")]
+    LimitReached(&'static str),
 
     #[error("некорректный поисковый ключ: {0}")]
     InvalidKey(&'static str),
@@ -124,6 +131,10 @@ impl EncryptedStorageEngine {
             write_txn.open_table(ACCOUNTS_TABLE).map_err(redb_err)?;
             write_txn.open_table(VOICE_CHUNKS_TABLE).map_err(redb_err)?;
             write_txn.open_table(SESSIONS_TABLE).map_err(redb_err)?;
+            write_txn.open_table(KEY_PACKAGES_TABLE).map_err(redb_err)?;
+            write_txn
+                .open_table(SEALED_MAILBOX_TABLE)
+                .map_err(redb_err)?;
         }
         write_txn.commit().map_err(redb_err)?;
 
