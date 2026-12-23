@@ -2,7 +2,7 @@
 
 # 🛡️ CryptoX
 
-**Модульный мессенджер со сквозным шифрованием на Rust**
+**Модульный мессенджер на Rust с шифрованием сообщений, хранилища и межсервисных каналов**
 
 [![Rust](https://img.shields.io/badge/Rust-2024_Edition-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tokio](https://img.shields.io/badge/Tokio-1.4x-1f2937?style=for-the-badge)](https://tokio.rs/)
@@ -15,7 +15,7 @@
 ![unsafe](https://img.shields.io/badge/unsafe__code-forbid-success?style=flat-square)
 ![clippy](https://img.shields.io/badge/clippy-0_warnings-success?style=flat-square)
 ![sonar](https://img.shields.io/badge/SonarQube-0_issues-success?style=flat-square)
-![tests](https://img.shields.io/badge/tests-33_passing-success?style=flat-square)
+![tests](https://img.shields.io/badge/tests-60_passing-success?style=flat-square)
 
 </div>
 
@@ -57,8 +57,8 @@ cryptox-rust/
 │   ├── messaging-svc/          Маршрутизация E2EE-конвертов, дедупликация, курсорная история по UUIDv7
 │   └── edge-gateway/           HTTP / WebSocket шлюз, RPC mesh, метрики, встроенный SPA
 └── apps/
-    └── web/                    React 19 · TypeScript · Tailwind v4 · Framer Motion · protobufjs
-        └── src/modules/        Доменные модули UI: auth, directory, search, voice, messaging
+    └── web/                    React 19 · TypeScript · Tailwind v4 · Framer Motion · pbf
+        └── src/modules/        Доменные модули UI: auth, directory, search, voice, attachments, messaging
 ```
 
 ## 🔐 Криптография
@@ -81,15 +81,15 @@ cryptox-rust/
 <td valign="top" width="50%">
 
 **Ядро и бэкенд**
-- E2EE личные чаты с симметричным рэтчетом
-- Zero-Knowledge вход и регистрация
+- Личные чаты, сообщения шифруются симметричным рэтчетом (сейчас на стороне сервера, см. «Модель доверия»)
+- Вход и регистрация с Argon2id, сессии переживают перезапуск сервера
 - Восстановление пароля через Recovery Key
 - Облачный сейф ключей и синхронизация нового устройства
 - Key Transparency Log для публичных ключей
 - Персистентная история: слияние `redb` и RAM по UUIDv7
 - Ответы, редактирование, удаление «для себя» и «для всех»
 - Поиск по переписке за `O(log N)` по диапазону UUIDv7 с курсорной пагинацией
-- Чанковое E2EE-хранилище голосовых сообщений (`voice_chunks_v1`, 32 КБ чанки, `XChaCha20-Poly1305` + `AES-256-GCM`)
+- Чанковое шифрованное хранилище голосовых сообщений (`voice_chunks_v1`, 32 КБ чанки, `XChaCha20-Poly1305` + `AES-256-GCM`)
 - Индикатор набора и записи голосового, онлайн-статусы, отметки прочтения
 - Rate limiting, Circuit Breakers, Prometheus-метрики, health-пробы
 
@@ -112,6 +112,10 @@ cryptox-rust/
 </tr>
 </table>
 
+## ⚠️ Модель доверия
+
+Сейчас ключи пользователей и Recovery Key хранятся на сервере, и он же шифрует и расшифровывает сообщения. На диске данные зашифрованы, но работающий сервер и его администратор могут прочитать переписку. Сквозного шифрования между браузерами и forward secrecy пока нет.
+
 ## 📡 Эндпоинты
 
 | Маршрут | Описание |
@@ -120,7 +124,7 @@ cryptox-rust/
 | `GET /auth` | Вход, регистрация, восстановление |
 | `GET /status` | Панель состояния сервисов и Circuit Breakers |
 | `POST /rpc/v1/client-wire` | Клиентский Protobuf-протокол (`application/x-protobuf`) |
-| `POST /rpc/v1/protobuf` | Межсервисный Protobuf RPC |
+| `POST /rpc/v1/protobuf` | Межсервисный Protobuf RPC, только при `CRYPTOX_ENABLE_DIAGNOSTICS=1` |
 | `GET /ws` | Бинарный WebSocket событий |
 | `GET /metrics` | Prometheus |
 | `GET /healthz` · `GET /readyz` | Liveness / Readiness |
@@ -136,6 +140,26 @@ cargo run --bin cryptox_server
 ```
 
 <details>
+<summary><b>Настройки и ключ базы</b></summary>
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `CRYPTOX_BIND` | `127.0.0.1:8080` | Адрес и порт |
+| `CRYPTOX_DB_PATH` | `cryptox_enterprise.redb` | Файл базы |
+| `CRYPTOX_STORAGE_KEY` | нет | Ключ базы, 64 шестнадцатеричных символа |
+| `CRYPTOX_STORAGE_KEY_FILE` | `<файл базы>.key` | Файл с ключом. Создается вместе с новой базой |
+| `CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE` | `60` | Лимит попыток входа с одного IP |
+| `CRYPTOX_TRUST_PROXY` | выключено | `1`: брать IP клиента из заголовка прокси. Включайте только за своим прокси |
+| `CRYPTOX_DEMO_ACCOUNTS` | выключено | `1`: создать демо-аккаунты |
+| `CRYPTOX_ENABLE_DIAGNOSTICS` | выключено | `1`: открыть диагностические маршруты. Не для продакшена |
+
+- Храните копию файла ключа отдельно от базы: без ключа базу не прочитать.
+- Сервер работает по HTTP. Для доступа извне поставьте перед ним обратный прокси с HTTPS: без HTTPS браузер не даст записывать голос.
+- Базы, созданные до появления файла ключа, зашифрованы постоянным ключом из старого кода (32 байта `6a`). Чтобы открыть такую базу, задайте его в `CRYPTOX_STORAGE_KEY`. Этот ключ опубликован в истории репозитория, поэтому секретным его считать нельзя.
+
+</details>
+
+<details>
 <summary><b>Пересборка фронтенда</b></summary>
 
 ```powershell
@@ -143,7 +167,6 @@ cd apps/web
 pnpm install
 pnpm exec tsc --noEmit
 pnpm build
-Copy-Item -Force dist/index.html ../../services/edge-gateway/src/auth_ui.html
 Copy-Item -Force dist/index.html ../../services/edge-gateway/src/ui.html
 ```
 
