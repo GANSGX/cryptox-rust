@@ -5,9 +5,12 @@
 mod common;
 
 use common::{device::PASSWORD, request, start, start_at, start_with};
+use cryptox_e2ee::password::Login;
 use cryptox_proto::{
-    AuthRequestProto, ClientWireOp, ClientWireRequestProto, CredentialKind, EncryptedVaultBlob,
+    AuthRequestProto, ClientWireOp, ClientWireRequestProto, ClientWireResponseProto,
+    CredentialKind, EncryptedVaultBlob,
 };
+use prost::Message;
 
 const NEW_PASSWORD: &str = "OtherPass#806";
 
@@ -134,7 +137,7 @@ async fn guessing_is_limited_and_errors_do_not_reveal_accounts() {
         assert_eq!(srv.login("anna", "WrongPass#907").await.unwrap_err(), wrong);
     }
     let locked = srv.login("anna", PASSWORD).await.unwrap_err();
-    assert!(locked.contains("через 5 минут"), "{locked}");
+    assert!(locked.contains("через 5 мин"), "{locked}");
     // Перебор пароля не мешает владельцу восстановить доступ
     srv.recover("anna", &recovery_key, NEW_PASSWORD)
         .await
@@ -148,6 +151,44 @@ async fn guessing_is_limited_and_errors_do_not_reveal_accounts() {
         }
     };
     assert!(limited.contains("много попыток"));
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_lock_the_owner_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("device.redb");
+    let srv = start_at(&db).await;
+    srv.register("anna").await;
+    srv.register("boris").await;
+    let known = srv.login_reply("anna", "").await.device_cookie().unwrap();
+    let foreign = srv.login_reply("boris", "").await.device_cookie().unwrap();
+    for _ in 0..8 {
+        assert!(srv.login("anna", "WrongPass#907").await.is_err());
+    }
+    // Метка устройства переживает перезапуск, а счетчик нет, поэтому атака повторяется
+    srv.stop().await;
+    let srv = start_at(&db).await;
+    for _ in 0..8 {
+        assert!(srv.login("anna", "WrongPass#907").await.is_err());
+    }
+    let start = |cookie: &str| {
+        let (_, message) = Login::start(CredentialKind::Password, PASSWORD).unwrap();
+        let headers = format!("Cookie: {cookie}\r\n");
+        let body = ClientWireRequestProto {
+            auth: Some(AuthRequestProto {
+                opaque_message: message,
+                ..AuthRequestProto::default()
+            }),
+            ..request(ClientWireOp::StartLogin, "anna")
+        };
+        (headers, body)
+    };
+    for (cookie, is_open) in [("", false), (&*foreign, false), (&*known, true)] {
+        let (headers, body) = start(cookie);
+        let reply = srv.proto_with(&headers, &body).await;
+        let resp = ClientWireResponseProto::decode(reply.body.as_slice()).unwrap();
+        assert_eq!(resp.ok, is_open, "{cookie}");
+    }
 }
 
 #[tokio::test]

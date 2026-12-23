@@ -6,7 +6,7 @@ mod common;
 
 use common::{
     device::{PASSWORD, to_peer},
-    request, start, start_at,
+    request, start, start_at, start_with,
 };
 use cryptox_proto::{ClientWireOp, SignedSessionToken};
 
@@ -70,10 +70,11 @@ async fn cookie_is_protected_and_logout_ends_session() {
     let reply = srv.login_reply("anna", "").await;
     assert!(reply.head.contains("HttpOnly; SameSite=Strict"));
     assert!(!reply.head.contains("Secure"));
-    let https = srv
+    // Без доверия к прокси заголовок ничего не меняет
+    let spoofed = srv
         .login_reply("anna", "X-Forwarded-Proto: https\r\n")
         .await;
-    assert!(https.head.contains("; Secure"));
+    assert!(!spoofed.head.contains("Secure"));
 
     let headers = format!("Cookie: {}\r\n", reply.cookie().unwrap());
     let me = request(ClientWireOp::GetState, "");
@@ -96,6 +97,25 @@ async fn cookie_is_protected_and_logout_ends_session() {
     );
     // Сессия на другом устройстве не затронута
     assert!(srv.proto(request(ClientWireOp::GetState, "anna")).await.ok);
+}
+
+#[tokio::test]
+async fn https_cookies_cannot_be_planted_from_an_insecure_page() {
+    const HTTPS: &str = "X-Forwarded-Proto: https\r\n";
+    let srv = start_with(|options| options.trust_proxy = true).await;
+    srv.register("anna").await;
+    let reply = srv.login_reply("anna", HTTPS).await;
+    let cookie = reply.cookie().unwrap();
+    assert!(cookie.starts_with("__Host-cryptox_session="));
+    assert!(reply.head.contains("; Secure"));
+    assert!(reply.head.contains("strict-transport-security: max-age="));
+
+    let me = request(ClientWireOp::GetState, "");
+    let sent = |cookie: &str| format!("{HTTPS}Cookie: {cookie}\r\n");
+    let ok = srv.proto_with(&sent(&cookie), &me).await;
+    assert_eq!(ok.status(), 200);
+    let planted = cookie.trim_start_matches("__Host-");
+    assert_eq!(srv.proto_with(&sent(planted), &me).await.status(), 401);
 }
 
 #[tokio::test]

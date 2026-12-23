@@ -11,6 +11,7 @@ use cryptox_proto::{
 };
 use edge_gateway::{
     router::serve,
+    secrets::ServerSecrets,
     state::{GatewayState, StateOptions, StorageOptions},
 };
 use prost::Message;
@@ -53,10 +54,20 @@ impl HttpReply {
         format!("{}{}", self.head, String::from_utf8_lossy(&self.body))
     }
 
+    /// Cookie сессии.
     pub fn cookie(&self) -> Option<String> {
+        self.cookie_named("cryptox_session=")
+    }
+
+    pub fn device_cookie(&self) -> Option<String> {
+        self.cookie_named("cryptox_device=")
+    }
+
+    fn cookie_named(&self, name: &str) -> Option<String> {
         self.head
             .lines()
-            .find_map(|l| l.strip_prefix("set-cookie: "))
+            .filter_map(|l| l.strip_prefix("set-cookie: "))
+            .find(|v| v.trim_start_matches("__Host-").starts_with(name))
             .map(|v| v.split(';').next().unwrap().to_string())
     }
 }
@@ -68,7 +79,10 @@ pub fn options(db: &Path) -> StateOptions {
         auth_attempts_per_minute: 1_000,
         ..StateOptions::new(StorageOptions {
             path: db.to_path_buf(),
-            root_key: STORAGE_KEY,
+            secrets: ServerSecrets {
+                storage_key: STORAGE_KEY.into(),
+                service_key: [0xC5; 32].into(),
+            },
         })
     }
 }
