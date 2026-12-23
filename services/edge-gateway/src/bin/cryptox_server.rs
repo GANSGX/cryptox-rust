@@ -41,7 +41,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    let ServerConfig { bind, options } = ServerConfig::load(|name| std::env::var(name).ok())?;
+    let ServerConfig {
+        bind,
+        admin_bind,
+        options,
+    } = ServerConfig::load(|name| std::env::var(name).ok())?;
     if options.diagnostics {
         tracing::warn!("включена имитация сбоев, только для разработки");
     }
@@ -58,6 +62,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!("сервер запущен: http://{bind}");
-    serve(listener, state, shutdown_signal()).await?;
+    let admin = match admin_bind {
+        Some(addr) => {
+            if !addr.ip().is_loopback() {
+                tracing::warn!("внутренний адрес {addr} должен быть закрыт от интернета");
+            }
+            let admin = tokio::net::TcpListener::bind(addr).await?;
+            tracing::info!("статус и метрики: http://{addr}/status");
+            Some(admin)
+        }
+        None => None,
+    };
+    serve(listener, admin, state, shutdown_signal()).await?;
     Ok(())
 }

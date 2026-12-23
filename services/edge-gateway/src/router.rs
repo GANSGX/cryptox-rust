@@ -28,25 +28,14 @@ const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(600);
 /// Открытые сокеты сами не закрываются, поэтому после сигнала остановки ждем ограниченное время.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
-pub fn build_app_router(state: Arc<GatewayState>) -> Router {
-    let pages = Router::new()
-        .route("/", get(web_pages::serve_messenger))
-        .route("/auth", get(web_pages::serve_messenger))
-        .route("/status", get(web_pages::serve_status))
-        .route("/e2ee.wasm", get(web_pages::serve_e2ee_module))
-        .layer(CompressionLayer::new());
-
+/// Внутренний адрес: состояние узла и метрики. Наружу его открывать нельзя.
+fn admin_router(state: Arc<GatewayState>) -> Router {
     let mut router = Router::new()
-        .merge(pages)
-        .route("/ws", get(ws_upgrade_handler))
+        .route("/status", get(web_pages::serve_status))
+        .route("/api/status/overview", get(status_api::api_status_overview))
         .route("/healthz", get(status_api::api_healthz))
         .route("/readyz", get(status_api::api_readyz))
-        .route("/metrics", get(status_api::api_prometheus_metrics))
-        .route("/rpc/v1/client-wire", post(api_client_wire_protobuf))
-        .route("/api/status/overview", get(status_api::api_status_overview))
-        .route("/api/auth/logout", post(api_auth_logout))
-        .route("/key-log/audit/{epoch}", get(api_key_log_audit));
-
+        .route("/metrics", get(status_api::api_prometheus_metrics));
     if state.diagnostics {
         router = router
             .route("/rpc/v1/protobuf", post(api_protobuf_rpc))
@@ -56,7 +45,26 @@ pub fn build_app_router(state: Arc<GatewayState>) -> Router {
             )
             .route("/api/chaos/toggle", post(diagnostics::api_chaos_toggle));
     }
+    with_common_layers(router, state)
+}
 
+fn public_router(state: Arc<GatewayState>) -> Router {
+    let pages = Router::new()
+        .route("/", get(web_pages::serve_messenger))
+        .route("/auth", get(web_pages::serve_messenger))
+        .route("/e2ee.wasm", get(web_pages::serve_e2ee_module))
+        .layer(CompressionLayer::new());
+    let router = Router::new()
+        .merge(pages)
+        .route("/ws", get(ws_upgrade_handler))
+        .route("/healthz", get(status_api::api_healthz))
+        .route("/rpc/v1/client-wire", post(api_client_wire_protobuf))
+        .route("/api/auth/logout", post(api_auth_logout))
+        .route("/key-log/audit/{epoch}", get(api_key_log_audit));
+    with_common_layers(router, state)
+}
+
+fn with_common_layers(router: Router<Arc<GatewayState>>, state: Arc<GatewayState>) -> Router {
     router
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(TimeoutLayer::with_status_code(
@@ -90,14 +98,25 @@ async fn run_maintenance(state: Weak<GatewayState>) {
     }
 }
 
-/// Обслуживает запросы до завершения `shutdown`.
+/// Обслуживает запросы до завершения `shutdown`. `admin`: внутренний адрес, если он нужен.
 pub async fn serve(
     listener: TcpListener,
+    admin: Option<TcpListener>,
     state: Arc<GatewayState>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let maintenance = tokio::spawn(run_maintenance(Arc::downgrade(&state)));
-    let app = build_app_router(state).into_make_service_with_connect_info::<SocketAddr>();
+    let admin_app = admin_router(Arc::clone(&state));
+    // Не отдельная задача: вместе с сервером остановится и отпустит базу
+    let admin = async move {
+        if let Some(listener) = admin
+            && let Err(e) = axum::serve(listener, admin_app).await
+        {
+            tracing::error!(error = %e, "внутренний адрес остановлен");
+        }
+        std::future::pending::<()>().await;
+    };
+    let app = public_router(state).into_make_service_with_connect_info::<SocketAddr>();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         shutdown.await;
@@ -105,6 +124,7 @@ pub async fn serve(
     });
     let result = tokio::select! {
         result = async { server.await } => result,
+        () = admin => Ok(()),
         () = async {
             let _ = stop_rx.await;
             tokio::time::sleep(SHUTDOWN_GRACE).await;

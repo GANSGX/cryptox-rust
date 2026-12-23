@@ -298,8 +298,6 @@
       </div>
       <div style="display:flex; align-items:center; gap:10px;">
         <button type="button" id="themeBtn" style="width:36px; height:36px; border-radius:50%; background:var(--card); border:1px solid var(--border); color:var(--text); cursor:pointer; display:flex; align-items:center; justify-content:center;" title="Сменить тему" aria-label="Сменить тему"></button>
-        <a href="/auth" class="btn-pill" style="background:var(--card); color:var(--text); border-color:var(--border);">Вход</a>
-        <a href="/" class="btn-pill">Открыть мессенджер</a>
       </div>
     </header>
 
@@ -403,10 +401,10 @@
       container.innerHTML = "";
 
       for (const svc of data.services) {
-        const info = SERVICE_NAMES_RU[svc.id] || { title: svc.name, desc: svc.description };
+        const info = SERVICE_NAMES_RU[svc.id] || { title: svc.id, desc: "" };
 
         if (!histories[svc.id]) {
-          histories[svc.id] = Array(TICKS).fill(true);
+          histories[svc.id] = [];
         }
         const hist = histories[svc.id];
         hist.push(svc.operational);
@@ -466,7 +464,6 @@
     }
     applyTheme(localStorage.getItem("cryptox_theme") || "dark");
 
-    addEvent("Все системы проверены — сервисы работают в штатном режиме");
     loadStatus();
     setInterval(loadStatus, 2000);
 

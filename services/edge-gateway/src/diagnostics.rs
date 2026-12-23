@@ -1,10 +1,10 @@
-//! Имитация сбоев. Подключаются только при `CRYPTOX_ENABLE_DIAGNOSTICS=1`.
+//! Имитация сбоев на внутреннем адресе. Подключается только при `CRYPTOX_ENABLE_DIAGNOSTICS=1`.
 
 use crate::{cluster_mesh::CircuitBreaker, state::GatewayState};
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use serde::Deserialize;
 use serde_json::json;
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 #[derive(Deserialize)]
 pub struct ChaosToggleReqDto {
@@ -27,17 +27,14 @@ pub async fn api_chaos_toggle(
     let gateway = &state.gateway;
     match req.service.as_str() {
         "auth" => {
-            state.auth_down.store(req.outage, Ordering::SeqCst);
             gateway.auth_service().set_simulated_outage(req.outage);
             set_breaker(gateway.auth_circuit_breaker(), req.outage);
         }
         "directory" => {
-            state.directory_down.store(req.outage, Ordering::SeqCst);
             gateway.directory_service().set_simulated_outage(req.outage);
             set_breaker(gateway.directory_circuit_breaker(), req.outage);
         }
         "presence" => {
-            state.presence_down.store(req.outage, Ordering::SeqCst);
             gateway.presence_service().set_simulated_outage(req.outage);
             set_breaker(gateway.presence_circuit_breaker(), req.outage);
         }

@@ -11,6 +11,8 @@ const DEFAULT_DB: &str = "cryptox_enterprise.redb";
 
 pub struct ServerConfig {
     pub bind: SocketAddr,
+    /// Внутренний адрес со статусом и метриками.
+    pub admin_bind: Option<SocketAddr>,
     pub options: StateOptions,
 }
 
@@ -70,6 +72,10 @@ impl ServerConfig {
             .trim()
             .parse()
             .map_err(|_| format!("CRYPTOX_BIND: ожидается адрес вида {DEFAULT_BIND}"))?;
+        let admin_bind = get("CRYPTOX_ADMIN_BIND")
+            .map(|raw| raw.trim().parse())
+            .transpose()
+            .map_err(|_| "CRYPTOX_ADMIN_BIND: ожидается адрес вида 127.0.0.1:9090")?;
         let paths = DataPaths::load(&lookup);
         paths.check_separation(bind)?;
         let defaults = StateOptions::new(StorageOptions {
@@ -94,6 +100,7 @@ impl ServerConfig {
         };
         Ok(Self {
             bind,
+            admin_bind,
             options: StateOptions {
                 diagnostics: flag("CRYPTOX_ENABLE_DIAGNOSTICS"),
                 trust_proxy: flag("CRYPTOX_TRUST_PROXY"),
