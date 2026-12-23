@@ -91,8 +91,8 @@ export const RecoveryKeyIssuedCard: React.FC<RecoveryKeyIssuedCardProps> = ({
           </button>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">
-          Сохраните этот ключ. Он позволяет расшифровать облачный сейф ключей и
-          сбросить пароль без участия сервера.
+          Сохраните этот ключ. С ним можно задать новый пароль и вернуть переписку.
+          Мы его не храним: если потерять и пароль, и ключ, доступ не восстановит никто.
         </p>
       </div>
 

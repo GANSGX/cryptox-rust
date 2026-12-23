@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
+import { forgetKeys, restoreSession, signOut } from "./lib/authApi";
 import { SESSION_EXPIRED_EVENT } from "./lib/protoWire";
-import { endSession, fetchSessionUsername } from "./lib/session";
 import { AuthScreen } from "./modules/auth/AuthScreen";
 import { MessengerWorkspace } from "./modules/messaging/MessengerWorkspace";
+
+const RECONNECT_MS = 2_000;
+
+/** Перезагрузка стирает из памяти вкладки ключи, расшифрованную переписку и файлы. */
+function leaveAccount(): void {
+  window.location.replace("/auth");
+}
 
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<"dark" | "light">(() => {
@@ -15,6 +22,7 @@ export const App: React.FC = () => {
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(
     () => !window.location.pathname.startsWith("/auth"),
   );
+  const [isOffline, setIsOffline] = useState(false);
 
   const showAuthScreen = useCallback(() => {
     if (window.location.pathname !== "/auth") {
@@ -26,26 +34,39 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!isCheckingSession) return;
     let cancelled = false;
-    void fetchSessionUsername().then((username) => {
+    let timer: number | undefined;
+    const check = async () => {
+      const result = await restoreSession();
       if (cancelled) return;
-      if (username) {
+      if (result.status === "offline") {
+        setIsOffline(true);
+        timer = window.setTimeout(() => void check(), RECONNECT_MS);
+        return;
+      }
+      if (result.status === "signed-in") {
         window.history.replaceState({}, "", "/");
-        setActiveUser(username);
+        setActiveUser(result.username);
       } else {
         showAuthScreen();
       }
       setIsCheckingSession(false);
-    });
+    };
+    void check();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [isCheckingSession, showAuthScreen]);
 
   useEffect(() => {
-    window.addEventListener(SESSION_EXPIRED_EVENT, showAuthScreen);
-    return () =>
-      window.removeEventListener(SESSION_EXPIRED_EVENT, showAuthScreen);
-  }, [showAuthScreen]);
+    const handleExpired = () => {
+      void forgetKeys().then(() => {
+        if (activeUser) leaveAccount();
+      });
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+  }, [activeUser]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -144,12 +165,12 @@ export const App: React.FC = () => {
 
   const handleLogout = useCallback(async () => {
     try {
-      await endSession();
-      showAuthScreen();
+      await signOut();
+      leaveAccount();
     } catch {
       window.alert("Не удалось выйти: сервер недоступен. Попробуйте ещё раз.");
     }
-  }, [showAuthScreen]);
+  }, []);
 
   if (isCheckingSession) {
     return (
@@ -157,9 +178,13 @@ export const App: React.FC = () => {
         role="status"
         aria-label="Проверка сессии"
         className={
-          theme === "dark" ? "min-h-screen bg-[#09090b]" : "min-h-screen bg-[#f3f3f6]"
+          theme === "dark"
+            ? "flex min-h-screen items-center justify-center bg-[#09090b] text-zinc-400"
+            : "flex min-h-screen items-center justify-center bg-[#f3f3f6] text-zinc-600"
         }
-      />
+      >
+        {isOffline && "Нет связи с сервером, подключаемся..."}
+      </div>
     );
   }
 

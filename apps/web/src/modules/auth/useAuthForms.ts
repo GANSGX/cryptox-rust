@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { login, normalizeUsername, recover, register } from "../../lib/authApi";
+import { errorText } from "../../lib/errors";
 import { callClientWireProtobuf, ClientWireOp } from "../../lib/protoWire";
 import {
   evaluatePasswordStrength,
@@ -35,7 +37,7 @@ export function useAuthForms(onAuthenticated: (username: string) => void) {
 
   useEffect(() => {
     if (view !== "register") return;
-    const raw = regUsername.trim().replace(/^@/, "").toLowerCase();
+    const raw = normalizeUsername(regUsername);
     if (!raw) {
       setUsernameStatus("idle");
       setUsernameHint("");
@@ -100,16 +102,9 @@ export function useAuthForms(onAuthenticated: (username: string) => void) {
 
     setLoading(true);
     try {
-      const resp = await callClientWireProtobuf({
-        op: ClientWireOp.Login,
-        caller_username: loginId.trim(),
-        password: loginPassword,
-      });
-      if (!resp.ok) {
-        setErrorMsg(resp.error_message || "Неверный логин или пароль");
-        return;
-      }
-      onAuthenticated(resp.username);
+      onAuthenticated(await login(loginId, loginPassword));
+    } catch (err) {
+      setErrorMsg(errorText(err, "Не удалось войти"));
     } finally {
       setLoading(false);
     }
@@ -146,20 +141,17 @@ export function useAuthForms(onAuthenticated: (username: string) => void) {
 
     setLoading(true);
     try {
-      const resp = await callClientWireProtobuf({
-        op: ClientWireOp.Register,
-        display_name: regName.trim(),
+      const recoveryKey = await register({
+        username: regUsername,
         email: regEmail.trim(),
-        caller_username: regUsername.trim(),
+        displayName: regName.trim(),
         password: regPassword,
       });
-      if (!resp.ok) {
-        setErrorMsg(resp.error_message || "Не удалось создать аккаунт");
-        return;
-      }
-      setRegisteredUsername(resp.username);
-      setIssuedRecoveryKey(resp.recovery_key);
+      setRegisteredUsername(normalizeUsername(regUsername));
+      setIssuedRecoveryKey(recoveryKey);
       switchAuthView("recovery-issued");
+    } catch (err) {
+      setErrorMsg(errorText(err, "Не удалось создать аккаунт"));
     } finally {
       setLoading(false);
     }
@@ -182,18 +174,11 @@ export function useAuthForms(onAuthenticated: (username: string) => void) {
 
     setLoading(true);
     try {
-      const resp = await callClientWireProtobuf({
-        op: ClientWireOp.RecoverPassword,
-        caller_username: recId.trim(),
-        recovery_key: recKey.trim(),
-        password: recNewPassword,
-      });
-      if (!resp.ok) {
-        setErrorMsg(resp.error_message || "Не удалось восстановить пароль");
-        return;
-      }
-      setSuccessMsg("Пароль обновлён, сейф ключей перешифрован");
-      window.setTimeout(() => onAuthenticated(resp.username), 800);
+      const username = await recover(recId, recKey, recNewPassword);
+      setSuccessMsg("Пароль обновлён, переписка на месте");
+      window.setTimeout(() => onAuthenticated(username), 800);
+    } catch (err) {
+      setErrorMsg(errorText(err, "Не удалось восстановить пароль"));
     } finally {
       setLoading(false);
     }
