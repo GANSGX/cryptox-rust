@@ -1,3 +1,4 @@
+import { uploadMediaChunk } from "../../lib/mediaUpload";
 import {
   ATTACHMENT_CHUNK_SIZE_BYTES,
   callClientWireProtobuf,
@@ -113,8 +114,7 @@ async function uploadOneChunk(p: UploadAttachmentParams, index: number, total: n
   const start = index * ATTACHMENT_CHUNK_SIZE_BYTES;
   const end = Math.min(p.file.size, start + ATTACHMENT_CHUNK_SIZE_BYTES);
   const data = new Uint8Array(await p.file.slice(start, end).arrayBuffer());
-  const resp = await callClientWireProtobuf({
-    op: ClientWireOp.UploadVoiceChunk,
+  await uploadMediaChunk({
     caller_username: p.activeUsername,
     peer_username: p.peerUsername,
     attachment_media_id: p.mediaId,
@@ -122,9 +122,6 @@ async function uploadOneChunk(p: UploadAttachmentParams, index: number, total: n
     voice_total_chunks: total,
     voice_chunk_data: data,
   });
-  if (!resp.ok) {
-    throw new Error(resp.error_message || "Ошибка загрузки части файла");
-  }
 }
 
 /** Чанковая загрузка: первый чанк устанавливает E2EE-сессию, остальные уходят пулом из 4 параллельных запросов. */
@@ -158,13 +155,10 @@ export async function discardAttachmentUpload(
   activeUsername: string,
   mediaId: string,
 ): Promise<void> {
-  try {
-    await callClientWireProtobuf({
-      op: ClientWireOp.DiscardVoiceUpload,
-      caller_username: activeUsername,
-      attachment_media_id: mediaId,
-    });
-  } catch {
-    // Сервер сам вычистит осиротевшие чанки при удалении сообщения
-  }
+  // Ответ не важен: брошенные части сервер со временем удалит сам
+  await callClientWireProtobuf({
+    op: ClientWireOp.DiscardVoiceUpload,
+    caller_username: activeUsername,
+    attachment_media_id: mediaId,
+  });
 }

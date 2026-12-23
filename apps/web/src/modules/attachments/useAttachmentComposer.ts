@@ -1,21 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { stageAttachmentFile, type PendingAttachment } from "./attachmentUtils";
 
 export function useAttachmentComposer(
   onSend: (att: PendingAttachment, caption: string) => void | Promise<void>,
   enabled: boolean,
+  showNotice: (message: string) => void,
 ) {
   const [queue, setQueue] = useState<PendingAttachment[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
-  const noticeTimerRef = useRef<number | undefined>(undefined);
-
-  const showNotice = useCallback((message: string) => {
-    setNotice(message);
-    window.clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3200);
-  }, []);
-
-  useEffect(() => () => window.clearTimeout(noticeTimerRef.current), []);
 
   const stageFiles = useCallback(
     async (files: File[], forceDocument = false) => {
@@ -65,8 +56,6 @@ export function useAttachmentComposer(
   return {
     current: queue[0] ?? null,
     queueLength: queue.length,
-    notice,
-    showNotice,
     stageFiles,
     confirmCurrent,
     cancelCurrent,

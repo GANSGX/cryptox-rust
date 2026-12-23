@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-} from "../../lib/protoWire";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
+import { downloadVoice } from "./voiceDownload";
 
 export function useVoicePlayback(
   activeUsername: string,
   selectedPeer: string,
-  messages: ClientDecryptedMessageItem[]
+  messages: ClientDecryptedMessageItem[],
+  onError: (message: string) => void
 ) {
   const [playingVoiceMediaId, setPlayingVoiceMediaId] = useState<string>("");
   const [isVoiceAudioPlaying, setIsVoiceAudioPlaying] =
@@ -33,6 +31,8 @@ export function useVoicePlayback(
   const voicePlaybackRateRef = useRef<1 | 1.5 | 2>(1);
   const voiceVolumeRef = useRef<number>(1);
   const isVoiceMutedRef = useRef<boolean>(false);
+  /** Растет при каждом запуске и закрытии: опоздавшая загрузка не должна заиграть. */
+  const playRequestRef = useRef<number>(0);
 
   activeUserRef.current = activeUsername;
   selectedPeerRef.current = selectedPeer;
@@ -42,6 +42,7 @@ export function useVoicePlayback(
   isVoiceMutedRef.current = isVoiceMuted;
 
   const stopPlaybackOnly = useCallback(() => {
+    playRequestRef.current += 1;
     if (voicePlaybackRafRef.current) {
       window.cancelAnimationFrame(voicePlaybackRafRef.current);
       voicePlaybackRafRef.current = 0;
@@ -53,6 +54,7 @@ export function useVoicePlayback(
   }, []);
 
   const handleCloseVoicePlayer = useCallback(() => {
+    playRequestRef.current += 1;
     if (voicePlaybackRafRef.current) {
       window.cancelAnimationFrame(voicePlaybackRafRef.current);
       voicePlaybackRafRef.current = 0;
@@ -74,6 +76,7 @@ export function useVoicePlayback(
   useEffect(() => {
     const cache = voiceBlobUrlCacheRef.current;
     return () => {
+      playRequestRef.current += 1;
       if (voicePlaybackRafRef.current) {
         window.cancelAnimationFrame(voicePlaybackRafRef.current);
       }
@@ -107,46 +110,25 @@ export function useVoicePlayback(
       setLoadingVoiceProgress(0.05);
 
       try {
-        const expectedTotal = Math.max(1, msg.voice_total_chunks ?? 1);
-        const collected: Uint8Array[] = [];
-        let cursorIdx = 0;
-        const BATCH_CHUNKS = 8;
-
-        while (cursorIdx < 4096) {
-          const resp = await callClientWireProtobuf({
-            op: ClientWireOp.FetchVoiceChunks,
-            caller_username: activeUserRef.current,
-            peer_username: peer,
-            voice_media_id: mediaId,
-            voice_chunk_index: cursorIdx,
-            limit: BATCH_CHUNKS,
-          });
-          if (!resp.ok || resp.voice_chunks.length === 0) {
-            break;
-          }
-          collected.push(...resp.voice_chunks);
-          cursorIdx += resp.voice_chunks.length;
-          setLoadingVoiceProgress(Math.min(1, cursorIdx / expectedTotal));
-          if (!resp.has_more) {
-            break;
-          }
-        }
-
-        if (collected.length === 0) {
-          return null;
-        }
-        const blob = new Blob(collected as BlobPart[], {
-          type: msg.voice_mime_type || "audio/webm",
-        });
+        const blob = await downloadVoice(
+          activeUserRef.current,
+          peer,
+          msg,
+          setLoadingVoiceProgress
+        );
         const objUrl = URL.createObjectURL(blob);
         voiceBlobUrlCacheRef.current.set(mediaId, objUrl);
         return objUrl;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "";
+        onError(reason || "Не удалось загрузить голосовое сообщение");
+        return null;
       } finally {
         setLoadingVoiceMediaId((curr) => (curr === mediaId ? "" : curr));
         setLoadingVoiceProgress(0);
       }
     },
-    []
+    [onError]
   );
 
   const startPlaybackProgressLoop = useCallback(
@@ -213,8 +195,10 @@ export function useVoicePlayback(
         voicePlayerAudioRef.current = null;
       }
 
+      playRequestRef.current += 1;
+      const request = playRequestRef.current;
       const blobUrl = await ensureVoiceBlobUrlLoaded(msg);
-      if (!blobUrl) return;
+      if (!blobUrl || playRequestRef.current !== request) return;
 
       const audio = new Audio(blobUrl);
       audio.preservesPitch = true;
