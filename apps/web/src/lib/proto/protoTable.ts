@@ -80,20 +80,37 @@ export function decodeMessage<T>(schema: MessageSchema, bytes: Uint8Array): T {
   return readMessage(schema, new PbfReader(bytes), bytes.length) as T;
 }
 
-/** Кодирует сообщение из скалярных полей. Пустые значения не передаются, как в proto3. */
+function writeValue(
+  writer: PbfWriter,
+  { tag, type }: FieldSpec,
+  value: unknown,
+  keepEmpty: boolean,
+): void {
+  if (typeof type === "object") {
+    if (value) writer.writeBytesField(tag, encodeMessage(type, value));
+  } else if (type === "string" && typeof value === "string" && (value || keepEmpty)) {
+    writer.writeStringField(tag, value);
+  } else if (type === "uint" && typeof value === "number" && (value > 0 || keepEmpty)) {
+    writer.writeVarintField(tag, Math.trunc(value));
+  } else if (type === "bool" && (value === true || (value === false && keepEmpty))) {
+    writer.writeBooleanField(tag, value);
+  } else if (type === "bytes" && value instanceof Uint8Array && (value.length > 0 || keepEmpty)) {
+    writer.writeBytesField(tag, value);
+  }
+}
+
+/** Кодирует сообщение. Пустые одиночные поля не передаются, как в proto3. */
 export function encodeMessage(schema: MessageSchema, message: object): Uint8Array {
   const writer = new PbfWriter();
   const source = message as RawMessage;
-  for (const [name, { tag, type }] of Object.entries(schema)) {
+  for (const [name, spec] of Object.entries(schema)) {
     const value = source[name];
-    if (type === "string" && typeof value === "string" && value) {
-      writer.writeStringField(tag, value);
-    } else if (type === "uint" && typeof value === "number" && value > 0) {
-      writer.writeVarintField(tag, Math.trunc(value));
-    } else if (type === "bool" && value === true) {
-      writer.writeBooleanField(tag, true);
-    } else if (type === "bytes" && value instanceof Uint8Array && value.length > 0) {
-      writer.writeBytesField(tag, value);
+    if (spec.repeated) {
+      for (const item of (value as unknown[] | undefined) ?? []) {
+        writeValue(writer, spec, item, true);
+      }
+    } else {
+      writeValue(writer, spec, value, false);
     }
   }
   return writer.finish();

@@ -17,6 +17,10 @@ export const ClientWireOp = {
   UploadVoiceChunk: 15,
   FetchVoiceChunks: 16,
   DiscardVoiceUpload: 17,
+  PublishKeyPackages: 18,
+  ClaimKeyPackages: 19,
+  SendSealed: 20,
+  FetchSealed: 21,
 } as const;
 
 export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
@@ -61,6 +65,31 @@ export interface ClientWireRequest {
   attachment_height?: number;
   attachment_duration_ms?: number;
   attachment_thumb_jpeg?: Uint8Array;
+  device_id?: Uint8Array;
+  key_packages?: Uint8Array[];
+  last_resort_key_package?: Uint8Array;
+  sealed_deliveries?: SealedDelivery[];
+  acknowledged_sequence?: number;
+}
+
+/** Конверт для одного устройства получателя. */
+export interface SealedDelivery {
+  recipient_username: string;
+  recipient_device_id: Uint8Array;
+  payload: Uint8Array;
+}
+
+/** Конверт из почтового ящика этого устройства. */
+export interface SealedItem {
+  sequence: number;
+  sender_username: string;
+  timestamp_ms: number;
+  payload: Uint8Array;
+}
+
+export interface DeviceKeyPackage {
+  device_id: Uint8Array;
+  key_package: Uint8Array;
 }
 
 export interface ClientDirectoryPeer {
@@ -118,6 +147,10 @@ export interface ClientWireResponse {
   voice_media_id: string;
   voice_chunks: Uint8Array[];
   voice_total_chunks: number;
+  device_key_packages: DeviceKeyPackage[];
+  sealed_items: SealedItem[];
+  key_packages_left: number;
+  is_device_known: boolean;
 }
 
 export interface ClientWireWsEvent {

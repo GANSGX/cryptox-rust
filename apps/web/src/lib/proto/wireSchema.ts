@@ -41,6 +41,24 @@ const DIRECTORY_PEER_SCHEMA: MessageSchema = {
   unread_count: { tag: 12, type: "uint" },
 };
 
+const DEVICE_KEY_PACKAGE_SCHEMA: MessageSchema = {
+  device_id: { tag: 1, type: "bytes" },
+  key_package: { tag: 2, type: "bytes" },
+};
+
+const SEALED_DELIVERY_SCHEMA: MessageSchema = {
+  recipient_username: { tag: 1, type: "string" },
+  recipient_device_id: { tag: 2, type: "bytes" },
+  payload: { tag: 3, type: "bytes" },
+};
+
+const SEALED_ITEM_SCHEMA: MessageSchema = {
+  sequence: { tag: 1, type: "uint" },
+  sender_username: { tag: 2, type: "string" },
+  timestamp_ms: { tag: 3, type: "uint" },
+  payload: { tag: 4, type: "bytes" },
+};
+
 export const REQUEST_SCHEMA: MessageSchema = {
   op: { tag: 1, type: "uint" },
   caller_username: { tag: 2, type: "string" },
@@ -79,6 +97,11 @@ export const REQUEST_SCHEMA: MessageSchema = {
   attachment_height: { tag: 35, type: "uint" },
   attachment_duration_ms: { tag: 36, type: "uint" },
   attachment_thumb_jpeg: { tag: 37, type: "bytes" },
+  device_id: { tag: 38, type: "bytes" },
+  key_packages: { tag: 39, type: "bytes", repeated: true },
+  last_resort_key_package: { tag: 40, type: "bytes" },
+  sealed_deliveries: { tag: 41, type: SEALED_DELIVERY_SCHEMA, repeated: true },
+  acknowledged_sequence: { tag: 42, type: "uint" },
 };
 
 export const RESPONSE_SCHEMA: MessageSchema = {
@@ -95,6 +118,10 @@ export const RESPONSE_SCHEMA: MessageSchema = {
   voice_media_id: { tag: 20, type: "string" },
   voice_chunks: { tag: 21, type: "bytes", repeated: true },
   voice_total_chunks: { tag: 22, type: "uint" },
+  device_key_packages: { tag: 23, type: DEVICE_KEY_PACKAGE_SCHEMA, repeated: true },
+  sealed_items: { tag: 24, type: SEALED_ITEM_SCHEMA, repeated: true },
+  key_packages_left: { tag: 25, type: "uint" },
+  is_device_known: { tag: 26, type: "bool" },
 };
 
 export const WS_EVENT_SCHEMA: MessageSchema = {
