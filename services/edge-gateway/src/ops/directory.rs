@@ -1,141 +1,134 @@
 //! Профиль, список чатов и поиск людей.
 
-use super::{OpResult, chat::Chat, ok_response};
-use crate::state::{ClientDeviceEnclave, GatewayState};
+use super::{OpResult, account_response, caller, chat::Chat, ok_response};
+use crate::state::{Account, GatewayState, read_failed};
 use cryptox_proto::{
-    ClientDecryptedMessageItemProto, ClientDirectoryPeerProto, ClientWireRequestProto,
-    ClientWireResponseProto,
+    ClientDirectoryPeerProto, ClientWireRequestProto, ClientWireResponseProto, MessageId,
 };
-use std::sync::atomic::Ordering;
+use cryptox_storage::HistoryRange;
+use std::{cmp::Reverse, sync::Arc};
 
 const MAX_SEARCH_RESULTS: usize = 50;
 /// Больше непрочитанных клиент все равно показывает как «99+».
 const MAX_COUNTED_UNREAD: usize = 100;
 
-fn peer_card(state: &GatewayState, enclave: &ClientDeviceEnclave) -> ClientDirectoryPeerProto {
-    let (is_online, last_seen_ms) = state.get_peer_presence(&enclave.username);
+fn peer_card(state: &GatewayState, account: &Account) -> ClientDirectoryPeerProto {
+    let (is_online, last_seen_ms) = state.get_peer_presence(account);
     ClientDirectoryPeerProto {
-        username: enclave.username.clone(),
-        display_name: enclave.display_name.clone(),
-        key_version: 1,
-        transparency_seq: 1,
-        device_number: 1,
-        vault_version: 1,
+        username: account.username.clone(),
+        display_name: account.display_name.clone(),
         is_online,
         last_seen_ms,
         ..ClientDirectoryPeerProto::default()
     }
 }
 
-/// Последнее видимое сообщение и число непрочитанных.
-fn chat_summary(
+/// Карточка чата: последнее видимое сообщение и число непрочитанных.
+fn chat_card(
     state: &GatewayState,
-    caller: &str,
-    peer: &str,
-) -> Result<(Option<ClientDecryptedMessageItemProto>, u32), String> {
-    let chat = Chat::between(state, caller, peer)?;
+    chat: &Chat,
+    include_keys: bool,
+) -> Result<ClientDirectoryPeerProto, String> {
     let view = chat.view(state);
-    let read_up_to = state.read_watermark(
-        &chat.caller,
-        chat.channel_id,
-        chat.caller.identity.user_id(),
-    );
+    let read_up_to = state.read_watermark(&chat.caller, chat.channel_id, chat.caller.user_id);
     let is_unread = |id: &Vec<u8>| read_up_to.as_ref().is_none_or(|read| id > read);
+    let latest = |limit| state.fetch_history(chat.channel_id, HistoryRange::default(), limit);
 
-    let page = state.fetch_history(&chat.caller, chat.channel_id, None, 1)?;
-    let Some(newest) = page.envelopes.last() else {
-        return Ok((None, 0));
-    };
-    let has_unread = !chat.is_mine(newest) && is_unread(&newest.message_id);
-    if !has_unread && !view.is_hidden(newest) {
-        return Ok((Some(view.feed_item(newest)), 0));
+    let mut page = latest(1)?;
+    let needs_more = page.envelopes.last().is_some_and(|newest| {
+        view.is_hidden(newest) || !chat.is_mine(newest) && is_unread(&newest.message_id)
+    });
+    if needs_more {
+        page = latest(MAX_COUNTED_UNREAD)?;
+        page.envelopes.retain(|env| !view.is_hidden(env));
     }
-
-    let page = state.fetch_history(&chat.caller, chat.channel_id, None, MAX_COUNTED_UNREAD)?;
-    let visible: Vec<_> = page
+    let unread = page
         .envelopes
-        .iter()
-        .filter(|env| !view.is_hidden(env))
-        .collect();
-    let unread = visible
         .iter()
         .filter(|env| !chat.is_mine(env) && is_unread(&env.message_id))
         .count();
-    Ok((
-        visible.last().map(|env| view.feed_item(env)),
-        u32::try_from(unread).unwrap_or(u32::MAX),
-    ))
+    let last = page.envelopes.pop();
+    let last_message_key = match &last {
+        Some(env) if include_keys => state
+            .storage
+            .get_chat_key(state.tenant_id, chat.channel_id, env.key_epoch)
+            .map_err(|e| read_failed(&e))?,
+        _ => None,
+    };
+    Ok(ClientDirectoryPeerProto {
+        unread_count: u32::try_from(unread).unwrap_or(u32::MAX),
+        last_message: last.map(|env| view.item(env)),
+        last_message_key,
+        public_keys: include_keys.then(|| chat.peer.keys.clone()),
+        ..peer_card(state, &chat.peer)
+    })
 }
 
 pub fn get_state(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
-    let me = state
-        .enclave(&req.caller_username)
-        .ok_or("Аккаунт не найден")?;
-    Ok(ClientWireResponseProto {
-        username: me.username.clone(),
-        display_name: me.display_name.clone(),
-        device_number: me.device_number,
-        vault_version: me.vault_version.load(Ordering::Relaxed),
-        ..ok_response()
-    })
+    Ok(account_response(&*caller(state, req)?))
 }
 
 /// Пустой запрос возвращает чаты пользователя, непустой ищет людей по началу имени.
 pub fn search(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
+    let me = caller(state, req)?;
     let query = req
         .search_query
         .trim()
         .trim_start_matches('@')
         .to_lowercase();
-    let mut peers = if query.is_empty() {
-        chat_list(state, &req.caller_username)
+    let peers = if query.is_empty() {
+        chat_list(state, &me, req.include_keys)
     } else {
-        find_people(state, &req.caller_username, &query)?
+        find_people(state, &me, &query)?
     };
-    peers.retain(|peer| peer.username != req.caller_username);
     Ok(ClientWireResponseProto {
         peers,
         ..ok_response()
     })
 }
 
-fn chat_list(state: &GatewayState, caller: &str) -> Vec<ClientDirectoryPeerProto> {
-    let mut chats: Vec<ClientDirectoryPeerProto> = state
-        .chat_partners(caller)
+fn sent_at(card: &ClientDirectoryPeerProto) -> u64 {
+    card.last_message
+        .as_ref()
+        .and_then(|message| message.envelope.as_ref())
+        .and_then(|env| MessageId::from_slice(&env.message_id).ok())
+        .map_or(0, |id| id.timestamp_ms())
+}
+
+fn chat_list(
+    state: &GatewayState,
+    me: &Arc<Account>,
+    include_keys: bool,
+) -> Vec<ClientDirectoryPeerProto> {
+    let mut chats: Vec<_> = me
+        .chat_partners()
         .iter()
         .filter_map(|partner| {
-            let enclave = state.enclave(partner)?;
-            let (last_message, unread_count) =
-                chat_summary(state, caller, partner).unwrap_or_else(|e| {
-                    tracing::warn!(error = %e, "сводка чата не построена");
-                    (None, 0)
-                });
-            Some(ClientDirectoryPeerProto {
-                last_message,
-                unread_count,
-                ..peer_card(state, &enclave)
-            })
+            let peer = state.account(partner)?;
+            let card = Chat::between(state, Arc::clone(me), Arc::clone(&peer))
+                .and_then(|chat| chat_card(state, &chat, include_keys));
+            Some(card.unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "сводка чата не построена");
+                peer_card(state, &peer)
+            }))
         })
         .collect();
-    chats.sort_by_key(|chat| {
-        std::cmp::Reverse(chat.last_message.as_ref().map_or(0, |m| m.timestamp_ms))
-    });
+    chats.sort_by_key(|card| Reverse(sent_at(card)));
     chats
 }
 
 fn find_people(
     state: &GatewayState,
-    caller: &str,
+    me: &Account,
     query: &str,
 ) -> Result<Vec<ClientDirectoryPeerProto>, String> {
-    let me = state.enclave(caller).ok_or("Аккаунт не найден")?;
     // Свои собеседники находятся и по имени, остальные только по @username
-    let mut found: Vec<ClientDirectoryPeerProto> = state
-        .chat_partners(caller)
+    let mut found: Vec<_> = me
+        .chat_partners()
         .iter()
-        .filter_map(|partner| state.enclave(partner))
-        .filter(|e| e.username.contains(query) || e.display_name.to_lowercase().contains(query))
-        .map(|e| peer_card(state, &e))
+        .filter_map(|partner| state.account(partner))
+        .filter(|a| a.username.contains(query) || a.display_name.to_lowercase().contains(query))
+        .map(|account| peer_card(state, &account))
         .collect();
 
     let is_username = query
@@ -152,10 +145,11 @@ fn find_people(
             )
             .map_err(|e| e.to_string())?;
         for entry in matches.entries {
-            if !found.iter().any(|p| p.username == entry.username)
-                && let Some(enclave) = state.enclave(&entry.username)
+            if entry.username != me.username
+                && !found.iter().any(|p| p.username == entry.username)
+                && let Some(account) = state.account(&entry.username)
             {
-                found.push(peer_card(state, &enclave));
+                found.push(peer_card(state, &account));
             }
         }
     }

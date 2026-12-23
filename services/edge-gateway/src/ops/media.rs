@@ -1,43 +1,38 @@
-//! Загрузка и выдача зашифрованных фрагментов голосовых и вложений.
+//! Загрузка и выдача фрагментов голосовых и файлов. Их шифрует устройство, ключ лежит
+//! внутри сообщения, поэтому сервер видит только размер.
 //!
 //! Пока сообщение не отправлено, дописывать и удалять фрагменты может только тот, кто начал
-//! загрузку. После отправки медиа неизменяемо и удаляется только вместе с сообщением.
+//! загрузку. После отправки файл неизменяем и удаляется только вместе с сообщением.
 
-use super::{OpResult, chat::Chat, ok_response};
+use super::{OpResult, caller, chat::Chat, ok_response};
 use crate::{
     hex::parse_hex_16,
-    state::{GatewayState, PendingUpload},
+    state::{GatewayState, PendingUpload, read_failed, save_failed},
 };
-use cryptox_core::XChaCha20Poly1305Provider;
-use cryptox_proto::{ClientWireRequestProto, ClientWireResponseProto, E2eeRichMessagePayloadProto};
+use cryptox_proto::{
+    ChannelId, ClientWireRequestProto, ClientWireResponseProto, EncryptedEnvelope,
+};
 use dashmap::mapref::entry::Entry;
 
-const MAX_CHUNK_BYTES: usize = 131_072;
+/// Фрагмент в 128 КБ и служебные данные шифра.
+const MAX_CHUNK_BYTES: usize = 131_072 + 64;
 const MAX_CHUNKS_PER_MEDIA: u32 = 32_768;
 const MAX_PENDING_PER_USER: usize = 32;
 const STALE_UPLOAD_MS: u64 = 24 * 60 * 60 * 1000;
 const DEFAULT_FETCH_BATCH: usize = 16;
 const MAX_FETCH_BATCH: usize = 32;
 
-fn requested_media(req: &ClientWireRequestProto) -> Result<([u8; 16], String), String> {
-    let raw = if req.voice_media_id.trim().is_empty() {
-        &req.attachment_media_id
-    } else {
-        &req.voice_media_id
-    };
-    parse_hex_16(raw)
-        .map(|id| (id, raw.trim().to_ascii_lowercase()))
-        .ok_or_else(|| "Некорректный идентификатор медиа (ожидается 32 hex)".to_string())
+fn requested_media(req: &ClientWireRequestProto) -> Result<[u8; 16], String> {
+    parse_hex_16(&req.media_id)
+        .ok_or_else(|| "Некорректный идентификатор файла (ожидается 32 hex)".to_string())
 }
 
 fn media_exists(state: &GatewayState, media_id: [u8; 16]) -> bool {
-    match &state.disk_storage {
-        // Ошибка чтения трактуется как «занято», чтобы не перезаписать чужие данные
-        Some(storage) => storage
-            .fetch_voice_chunks_range(state.tenant_id, media_id, 0, 1)
-            .map_or(true, |(chunks, _)| !chunks.is_empty()),
-        None => state.ram_voice_chunks.contains_key(&(media_id, 0)),
-    }
+    // Ошибка чтения трактуется как «занято», чтобы не перезаписать чужие данные
+    state
+        .storage
+        .fetch_voice_chunks_range(state.tenant_id, media_id, 0, 1)
+        .map_or(true, |(chunks, _)| !chunks.is_empty())
 }
 
 fn claim_upload(state: &GatewayState, media_id: [u8; 16], username: &str) -> Result<(), String> {
@@ -70,157 +65,104 @@ fn claim_upload(state: &GatewayState, media_id: [u8; 16], username: &str) -> Res
     }
 }
 
-fn owns_upload(state: &GatewayState, media_id: [u8; 16], username: &str) -> bool {
-    state
-        .pending_uploads
-        .get(&media_id)
-        .is_some_and(|upload| upload.owner == username)
+fn owns_upload(state: &GatewayState, media_id: &[u8], username: &str) -> bool {
+    <[u8; 16]>::try_from(media_id).is_ok_and(|id| {
+        state
+            .pending_uploads
+            .get(&id)
+            .is_some_and(|upload| upload.owner == username)
+    })
 }
 
 /// К сообщению можно приложить только собственную загрузку: иначе, удалив такое сообщение,
 /// отправитель стер бы чужой файл.
-pub fn can_attach_media(
+pub fn check_attachable(
     state: &GatewayState,
-    req: &ClientWireRequestProto,
+    channel_id: ChannelId,
+    envelope: &EncryptedEnvelope,
     username: &str,
-) -> bool {
-    [&req.voice_media_id, &req.attachment_media_id]
-        .into_iter()
-        .filter(|raw| !raw.trim().is_empty())
-        .all(|raw| parse_hex_16(raw).is_some_and(|id| owns_upload(state, id, username)))
+) -> Result<(), String> {
+    let is_own = envelope
+        .media_ids
+        .iter()
+        .all(|id| owns_upload(state, id, username));
+    // При повторной отправке после обрыва связи загрузка уже закреплена за этим сообщением
+    let is_repeat = || {
+        state
+            .find_message(channel_id, &crate::hex::to_hex(&envelope.message_id))
+            .is_ok_and(|saved| saved == *envelope)
+    };
+    if is_own || is_repeat() {
+        Ok(())
+    } else {
+        Err("Вложение не найдено среди ваших загрузок".to_string())
+    }
 }
 
-/// Фиксирует медиа после успешной отправки сообщения.
-pub fn finalize_uploads(state: &GatewayState, req: &ClientWireRequestProto) {
-    for raw in [&req.voice_media_id, &req.attachment_media_id] {
-        if let Some(id) = parse_hex_16(raw) {
+/// Закрепляет файлы за отправленным сообщением.
+pub fn finalize_uploads(state: &GatewayState, envelope: &EncryptedEnvelope) {
+    for id in &envelope.media_ids {
+        if let Ok(id) = <[u8; 16]>::try_from(id.as_slice()) {
             state.pending_uploads.remove(&id);
         }
     }
 }
 
 pub fn upload_chunk(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
-    let (media_id, voice_media_id) = requested_media(req)?;
-    if req.voice_chunk_data.is_empty() || req.voice_chunk_data.len() > MAX_CHUNK_BYTES {
-        return Err("Некорректный размер медиа-чанка (1B .. 128KB)".to_string());
+    let media_id = requested_media(req)?;
+    if req.chunk_data.is_empty() || req.chunk_data.len() > MAX_CHUNK_BYTES {
+        return Err("Некорректный размер фрагмента файла".to_string());
     }
-    if req.voice_chunk_index >= MAX_CHUNKS_PER_MEDIA {
+    if req.chunk_index >= MAX_CHUNKS_PER_MEDIA {
         return Err("Файл слишком большой".to_string());
     }
-    let chat = Chat::open(state, req)?;
-    claim_upload(state, media_id, &chat.caller.username)?;
-    let sealed = chat
-        .with_session(|session| {
-            session.encrypt_media_chunk(
-                &XChaCha20Poly1305Provider,
-                media_id,
-                req.voice_chunk_index,
-                &req.voice_chunk_data,
-            )
-        })?
-        .map_err(|_| "Ошибка шифрования медиа".to_string())?;
-
-    let wire_bytes_len = u32::try_from(sealed.len()).unwrap_or(u32::MAX);
-    if let Some(storage) = &state.disk_storage {
-        storage
-            .put_voice_chunk(state.tenant_id, media_id, req.voice_chunk_index, &sealed)
-            .map_err(|e| {
-                tracing::error!(error = %e, "медиа не записано на диск");
-                "Не удалось сохранить файл, попробуйте еще раз".to_string()
-            })?;
-    } else {
-        state
-            .ram_voice_chunks
-            .insert((media_id, req.voice_chunk_index), sealed);
-    }
-    Ok(ClientWireResponseProto {
-        voice_media_id,
-        wire_bytes_len,
-        ..ok_response()
-    })
+    claim_upload(state, media_id, &caller(state, req)?.username)?;
+    state
+        .storage
+        .put_voice_chunk(state.tenant_id, media_id, req.chunk_index, &req.chunk_data)
+        .map_err(|e| save_failed(&e))?;
+    Ok(ok_response())
 }
 
-fn read_sealed(
-    state: &GatewayState,
-    media_id: [u8; 16],
-    start: u32,
-    limit: usize,
-) -> Result<(Vec<Vec<u8>>, bool), String> {
-    if let Some(storage) = &state.disk_storage {
-        return storage
-            .fetch_voice_chunks_range(state.tenant_id, media_id, start, limit)
-            .map_err(|e| {
-                tracing::error!(error = %e, "медиа не прочитано с диска");
-                "Не удалось прочитать файл".to_string()
-            });
-    }
-    let mut next = start;
-    let mut chunks = Vec::new();
-    while chunks.len() < limit
-        && let Some(found) = state.ram_voice_chunks.get(&(media_id, next))
-    {
-        chunks.push(found.value().clone());
-        next = next.saturating_add(1);
-    }
-    let has_more = state.ram_voice_chunks.contains_key(&(media_id, next));
-    Ok((chunks, has_more))
-}
-
+/// Отдает фрагменты файла, приложенного к сообщению этого чата.
 pub fn fetch_chunks(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
-    let (media_id, voice_media_id) = requested_media(req)?;
+    let media_id = requested_media(req)?;
     let chat = Chat::open(state, req)?;
+    let message = state.find_message(chat.channel_id, &req.target_message_id)?;
+    if !message.media_ids.iter().any(|id| *id == media_id) {
+        return Err("Файл недоступен в этом чате".to_string());
+    }
     let limit = match req.limit as usize {
         0 => DEFAULT_FETCH_BATCH,
         n => n.min(MAX_FETCH_BATCH),
     };
-    let start = req.voice_chunk_index;
-    let (sealed, has_more) = read_sealed(state, media_id, start, limit)?;
-    let voice_chunks = chat
-        .with_session(|session| {
-            (start..)
-                .zip(&sealed)
-                .map(|(index, chunk)| {
-                    session.decrypt_media_chunk(&XChaCha20Poly1305Provider, media_id, index, chunk)
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })?
-        .map_err(|_| "Файл поврежден или недоступен в этом чате".to_string())?;
+    let (media_chunks, has_more) = state
+        .storage
+        .fetch_voice_chunks_range(state.tenant_id, media_id, req.chunk_index, limit)
+        .map_err(|e| read_failed(&e))?;
     Ok(ClientWireResponseProto {
-        voice_media_id,
-        voice_chunks,
+        media_chunks,
         has_more,
         ..ok_response()
     })
 }
 
 pub fn discard_upload(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
-    let (media_id, voice_media_id) = requested_media(req)?;
-    if !owns_upload(state, media_id, &req.caller_username) {
+    let media_id = requested_media(req)?;
+    if !owns_upload(state, &media_id, &req.caller_username) {
         return Err("Отменить можно только собственную незавершенную загрузку".to_string());
     }
-    wipe_media(state, media_id);
+    wipe_media(state, &media_id);
     state.pending_uploads.remove(&media_id);
-    Ok(ClientWireResponseProto {
-        voice_media_id,
-        ..ok_response()
-    })
+    Ok(ok_response())
 }
 
-fn wipe_media(state: &GatewayState, media_id: [u8; 16]) {
-    if let Some(storage) = &state.disk_storage {
-        if let Err(e) = storage.delete_voice_media(state.tenant_id, media_id) {
-            tracing::error!(error = %e, "медиа не удалено с диска");
-        }
-    } else {
-        state.ram_voice_chunks.retain(|(id, _), _| *id != media_id);
-    }
-}
-
-pub fn wipe_payload_media(state: &GatewayState, payload: &E2eeRichMessagePayloadProto) {
-    for raw in [&payload.voice_media_id, &payload.attachment_media_id] {
-        if let Some(id) = parse_hex_16(raw) {
-            wipe_media(state, id);
-        }
+pub fn wipe_media(state: &GatewayState, media_id: &[u8]) {
+    let Ok(id) = <[u8; 16]>::try_from(media_id) else {
+        return;
+    };
+    if let Err(e) = state.storage.delete_voice_media(state.tenant_id, id) {
+        tracing::error!(error = %e, "файл не удален с диска");
     }
 }
 
@@ -234,7 +176,7 @@ pub fn purge_stale_uploads(state: &GatewayState) {
         .map(|upload| *upload.key())
         .collect();
     for id in stale {
-        wipe_media(state, id);
+        wipe_media(state, &id);
         state.pending_uploads.remove(&id);
     }
 }

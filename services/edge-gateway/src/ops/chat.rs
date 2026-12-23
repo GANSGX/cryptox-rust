@@ -1,54 +1,37 @@
-//! Открытый личный чат: участники, ключи и представление сообщений для клиента.
+//! Личный чат: участники и то, как его видит вызывающий.
 
-use super::payload::payload_into_message_item;
+use super::caller;
 use crate::{
     hex::to_hex,
-    state::{ClientDeviceEnclave, GatewayState},
+    state::{Account, GatewayState},
 };
-use cryptox_core::{ChatSession, XChaCha20Poly1305Provider};
-use cryptox_proto::{
-    ChannelId, ClientDecryptedMessageItemProto, ClientWireRequestProto,
-    E2eeRichMessagePayloadProto, EncryptedEnvelope, EncryptionPolicy, MessageId,
-};
+use cryptox_proto::{ChannelId, ClientWireRequestProto, EncryptedEnvelope, StoredMessageProto};
 use std::{collections::HashSet, sync::Arc};
 
 pub struct Chat {
-    pub caller: Arc<ClientDeviceEnclave>,
-    pub peer: Arc<ClientDeviceEnclave>,
+    pub caller: Arc<Account>,
+    pub peer: Arc<Account>,
     pub channel_id: ChannelId,
 }
 
 impl Chat {
-    /// Открывает чат из запроса и при необходимости вычисляет общий ключ.
+    /// Чат из запроса. Доступ к чужому невозможен: одним из участников всегда берется вызывающий.
     pub fn open(state: &GatewayState, req: &ClientWireRequestProto) -> Result<Self, String> {
         let peer = state.resolve_identifier(&req.peer_username);
-        Self::between(state, &req.caller_username, &peer)
+        let peer = state.account(&peer).ok_or("Собеседник не найден")?;
+        Self::between(state, caller(state, req)?, peer)
     }
 
-    pub fn between(state: &GatewayState, caller: &str, peer: &str) -> Result<Self, String> {
-        let caller = state.enclave(caller).ok_or("Аккаунт не найден")?;
-        let peer = state.enclave(peer).ok_or("Собеседник не найден")?;
-        if !caller.sessions.contains_key(&peer.username) {
-            let failed = |_| "Не удалось установить защищенную сессию".to_string();
-            let bundle = peer.identity.export_public_bundle().map_err(failed)?;
-            let session = ChatSession::establish_direct(
-                &caller.identity,
-                &bundle,
-                EncryptionPolicy::StrictZeroKnowledge,
-                None,
-            )
-            .map_err(failed)?;
-            // Параллельный запрос мог уже создать сессию и сдвинуть ее счетчик
-            caller
-                .sessions
-                .entry(peer.username.clone())
-                .or_insert(session);
+    pub fn between(
+        state: &GatewayState,
+        caller: Arc<Account>,
+        peer: Arc<Account>,
+    ) -> Result<Self, String> {
+        if caller.user_id == peer.user_id {
+            return Err("Нельзя открыть чат с самим собой".to_string());
         }
-        let channel_id = ChannelId::deterministic_direct(
-            state.tenant_id,
-            caller.identity.user_id(),
-            peer.identity.user_id(),
-        );
+        let channel_id =
+            ChannelId::deterministic_direct(state.tenant_id, caller.user_id, peer.user_id);
         Ok(Self {
             caller,
             peer,
@@ -56,51 +39,24 @@ impl Chat {
         })
     }
 
-    /// Работа с ключами чата. Внутри нельзя обращаться к `caller.sessions`: запись заблокирована.
-    pub fn with_session<T>(&self, f: impl FnOnce(&ChatSession) -> T) -> Result<T, String> {
-        self.caller
-            .sessions
-            .get(&self.peer.username)
-            .map(|session| f(&session))
-            .ok_or_else(|| "Сессия чата не найдена".to_string())
-    }
-
-    pub fn with_session_mut<T>(&self, f: impl FnOnce(&mut ChatSession) -> T) -> Result<T, String> {
-        self.caller
-            .sessions
-            .get_mut(&self.peer.username)
-            .map(|mut session| f(&mut session))
-            .ok_or_else(|| "Сессия чата не найдена".to_string())
-    }
-
-    pub fn decrypt(&self, env: &EncryptedEnvelope) -> Result<E2eeRichMessagePayloadProto, String> {
-        self.with_session(|session| {
-            session.decrypt_historical_message(
-                &self.caller.identity,
-                &XChaCha20Poly1305Provider,
-                env,
-            )
-        })?
-        .map(|bytes| E2eeRichMessagePayloadProto::decode_or_plain_utf8(&bytes))
-        .map_err(|e| e.to_string())
-    }
-
     pub fn is_mine(&self, env: &EncryptedEnvelope) -> bool {
-        env.sender_user_id == self.caller.identity.user_id().to_vec()
+        env.sender_user_id == self.caller.user_id.as_bytes()
     }
 
-    pub fn view<'a>(&'a self, state: &GatewayState) -> ChatView<'a> {
-        let hidden = state
-            .persisted_accounts
-            .get(&self.caller.username)
-            .map(|acc| acc.deleted_for_me_message_ids.iter().cloned().collect())
-            .unwrap_or_default();
-        let peer_read_up_to =
-            state.read_watermark(&self.caller, self.channel_id, self.peer.identity.user_id());
+    /// Событие получают оба участника.
+    pub fn notify(&self, state: &GatewayState, event: &str, wire_len: u32) {
+        state
+            .events
+            .publish_chat(event, &self.caller.username, &self.peer.username, wire_len);
+    }
+
+    pub fn view(&self, state: &GatewayState) -> ChatView<'_> {
         ChatView {
             chat: self,
-            hidden,
-            peer_read_up_to,
+            hidden: self
+                .caller
+                .read(|record| record.deleted_for_me_message_ids.iter().cloned().collect()),
+            peer_read_up_to: state.read_watermark(&self.caller, self.channel_id, self.peer.user_id),
         }
     }
 }
@@ -112,55 +68,20 @@ pub struct ChatView<'a> {
     peer_read_up_to: Option<Vec<u8>>,
 }
 
-/// Столько символов идентификатора хранили прежние версии.
-const LEGACY_ID_CHARS: usize = 12;
-
 impl ChatView<'_> {
     pub fn is_hidden(&self, env: &EncryptedEnvelope) -> bool {
-        let id = to_hex(&env.message_id);
-        self.hidden.contains(&id)
-            || id
-                .get(..LEGACY_ID_CHARS)
-                .is_some_and(|short| self.hidden.contains(short))
+        !self.hidden.is_empty() && self.hidden.contains(&to_hex(&env.message_id))
     }
 
-    pub fn item(
-        &self,
-        env: &EncryptedEnvelope,
-        payload: E2eeRichMessagePayloadProto,
-    ) -> ClientDecryptedMessageItemProto {
-        let is_mine = self.chat.is_mine(env);
-        let author = if is_mine {
-            &self.chat.caller
-        } else {
-            &self.chat.peer
-        };
-        ClientDecryptedMessageItemProto {
-            sender_username: author.username.clone(),
-            ratchet_step: env.ratchet_step,
-            message_id_short: to_hex(&env.message_id),
-            timestamp_ms: MessageId::from_slice(&env.message_id)
-                .map(|id| id.timestamp_ms())
-                .unwrap_or_default(),
-            is_read_by_peer: is_mine
-                && self
-                    .peer_read_up_to
-                    .as_ref()
-                    .is_some_and(|read| *read >= env.message_id),
-            wire_bytes_len: u32::try_from(env.to_wire_bytes().len()).unwrap_or(u32::MAX),
-            ..payload_into_message_item(payload)
+    pub fn item(&self, envelope: EncryptedEnvelope) -> StoredMessageProto {
+        let is_read_by_peer = self.chat.is_mine(&envelope)
+            && self
+                .peer_read_up_to
+                .as_ref()
+                .is_some_and(|read| *read >= envelope.message_id);
+        StoredMessageProto {
+            envelope: Some(envelope),
+            is_read_by_peer,
         }
-    }
-
-    /// Сообщение для показа в ленте. Поврежденное показывается заглушкой, а не пропадает.
-    pub fn feed_item(&self, env: &EncryptedEnvelope) -> ClientDecryptedMessageItemProto {
-        let payload = self.chat.decrypt(env).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "сообщение не расшифровано");
-            E2eeRichMessagePayloadProto {
-                text: "Не удалось расшифровать сообщение".to_string(),
-                ..E2eeRichMessagePayloadProto::default()
-            }
-        });
-        self.item(env, payload)
     }
 }

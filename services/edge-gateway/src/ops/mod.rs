@@ -3,26 +3,41 @@
 //! Имя вызывающего в запросе уже проверено в `client_wire_auth`. Операции синхронные
 //! (диск и криптография), поэтому выполняются вне потоков обслуживания сети.
 
-mod account;
 mod chat;
+mod chat_keys;
 mod directory;
 mod history;
+mod login;
 mod media;
 mod message_changes;
-pub mod password_policy;
-mod payload;
+mod private_data;
 mod receipts;
-mod sealed;
-mod search;
+mod register;
 mod send;
 
 pub use media::purge_stale_uploads;
 
-use crate::state::GatewayState;
+use crate::state::{Account, GatewayState};
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, ClientWireResponseProto};
 use std::sync::Arc;
 
 pub type OpResult = Result<ClientWireResponseProto, String>;
+
+/// Результат операции, доступной без входа.
+pub struct PublicOutcome {
+    pub response: ClientWireResponseProto,
+    /// Чью сессию открыть.
+    pub signed_in: Option<String>,
+}
+
+impl PublicOutcome {
+    fn reply(response: ClientWireResponseProto) -> Self {
+        Self {
+            response,
+            signed_in: None,
+        }
+    }
+}
 
 pub fn error_response(msg: impl Into<String>) -> ClientWireResponseProto {
     ClientWireResponseProto {
@@ -35,41 +50,70 @@ pub fn error_response(msg: impl Into<String>) -> ClientWireResponseProto {
 fn ok_response() -> ClientWireResponseProto {
     ClientWireResponseProto {
         ok: true,
+        server_time_ms: GatewayState::now_ms(),
         ..ClientWireResponseProto::default()
     }
 }
 
-pub fn execute(state: &GatewayState, req: &ClientWireRequestProto) -> ClientWireResponseProto {
+/// Сведения о самом аккаунте вызывающего.
+fn account_response(account: &Account) -> ClientWireResponseProto {
+    ClientWireResponseProto {
+        username: account.username.clone(),
+        display_name: account.display_name.clone(),
+        public_keys: Some(account.keys.clone()),
+        ..ok_response()
+    }
+}
+
+/// Операции до входа.
+pub fn execute_public(state: &GatewayState, req: ClientWireRequestProto) -> PublicOutcome {
     let result = match ClientWireOp::try_from_proto(req.op) {
-        Some(ClientWireOp::Login) => account::login(state, req),
-        Some(ClientWireOp::Register) => account::register(state, req),
-        // Без проверки у провайдера вход по одной почте открывал любой аккаунт
+        Some(ClientWireOp::StartLogin) => login::start(state, &req).map(PublicOutcome::reply),
+        Some(ClientWireOp::FinishLogin) => login::finish(state, &req),
+        Some(ClientWireOp::StartPasswordReset) => {
+            login::start_reset(state, &req).map(PublicOutcome::reply)
+        }
+        Some(ClientWireOp::FinishPasswordReset) => login::finish_reset(state, req),
+        Some(ClientWireOp::StartRegister) => register::start(state, &req).map(PublicOutcome::reply),
+        Some(ClientWireOp::FinishRegister) => register::finish(state, req),
+        Some(ClientWireOp::CheckUsername) => {
+            register::check_username(state, &req).map(PublicOutcome::reply)
+        }
+        // Без проверки у провайдера вход по одной почте открывал бы любой аккаунт
         Some(ClientWireOp::SsoLogin) => {
             Err("Корпоративный вход (SSO) пока не настроен. Войдите по паролю".to_string())
         }
-        Some(ClientWireOp::RecoverPassword) => account::recover_password(state, req),
-        Some(ClientWireOp::CheckUsername) => account::check_username(state, req),
-        Some(ClientWireOp::CloudSyncNewDevice) => account::sync_new_device(state, req),
+        _ => Err("Неизвестный код операции".to_string()),
+    };
+    result.unwrap_or_else(|e| PublicOutcome::reply(error_response(e)))
+}
+
+/// Операции вошедшего пользователя.
+pub fn execute(state: &GatewayState, req: &ClientWireRequestProto) -> ClientWireResponseProto {
+    let result = match ClientWireOp::try_from_proto(req.op) {
         Some(ClientWireOp::GetState) => directory::get_state(state, req),
         Some(ClientWireOp::SearchDirectory) => directory::search(state, req),
+        Some(ClientWireOp::FetchChatKeys) => chat_keys::fetch(state, req),
+        Some(ClientWireOp::PublishChatKey) => chat_keys::publish(state, req),
         Some(ClientWireOp::SendChatMessage) => send::send_message(state, req),
         Some(ClientWireOp::FetchChatHistory) => history::fetch(state, req),
-        Some(ClientWireOp::SearchChatMessages) => search::search_messages(state, req),
         Some(ClientWireOp::MarkChatRead) => receipts::mark_read(state, req),
         Some(ClientWireOp::EditChatMessage) => message_changes::edit(state, req),
         Some(ClientWireOp::DeleteChatMessage) => message_changes::delete(state, req),
-        Some(ClientWireOp::UploadVoiceChunk) => media::upload_chunk(state, req),
-        Some(ClientWireOp::FetchVoiceChunks) => media::fetch_chunks(state, req),
-        Some(ClientWireOp::DiscardVoiceUpload) => media::discard_upload(state, req),
-        Some(ClientWireOp::PublishKeyPackages) => sealed::publish_key_packages(state, req),
-        Some(ClientWireOp::ClaimKeyPackages) => sealed::claim_key_packages(state, req),
-        Some(ClientWireOp::SendSealed) => sealed::send(state, req),
-        Some(ClientWireOp::FetchSealed) => sealed::fetch(state, req),
-        None | Some(ClientWireOp::Unspecified) => {
-            Err("Неизвестный код операции Protobuf".to_string())
-        }
+        Some(ClientWireOp::UploadMediaChunk) => media::upload_chunk(state, req),
+        Some(ClientWireOp::FetchMediaChunks) => media::fetch_chunks(state, req),
+        Some(ClientWireOp::DiscardMediaUpload) => media::discard_upload(state, req),
+        Some(ClientWireOp::FetchPrivateData) => private_data::fetch(state, req),
+        Some(ClientWireOp::StorePrivateData) => private_data::store(state, req),
+        _ => Err("Неизвестный код операции".to_string()),
     };
     result.unwrap_or_else(error_response)
+}
+
+fn caller(state: &GatewayState, req: &ClientWireRequestProto) -> Result<Arc<Account>, String> {
+    state
+        .account(&req.caller_username)
+        .ok_or_else(|| "Аккаунт не найден".to_string())
 }
 
 /// Выполняет работу в пуле блокирующих потоков.
