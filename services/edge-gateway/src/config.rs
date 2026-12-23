@@ -1,12 +1,15 @@
 //! Настройки сервера из переменных окружения.
 
 use crate::{
+    backups::BackupOptions,
     secrets::{ServerSecrets, is_beside_database},
     state::{StateOptions, StorageOptions},
 };
 use std::{net::SocketAddr, path::PathBuf};
 
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
+const DEFAULT_BACKUP_HOURS: u32 = 24;
+const DEFAULT_BACKUPS_KEPT: u32 = 7;
 const DEFAULT_DB: &str = "cryptox_enterprise.redb";
 
 pub struct ServerConfig {
@@ -20,6 +23,8 @@ pub struct ServerConfig {
 pub struct DataPaths {
     pub db: PathBuf,
     pub secrets: PathBuf,
+    /// Папка резервных копий, если они включены.
+    pub backups: Option<PathBuf>,
     /// Папку выбрал владелец сервера, а не программа.
     is_chosen: bool,
 }
@@ -35,10 +40,25 @@ impl DataPaths {
         // `CREDENTIALS_DIRECTORY` задает systemd
         let chosen = get("CRYPTOX_SECRETS_DIR").or_else(|| get("CREDENTIALS_DIRECTORY"));
         Self {
+            backups: get("CRYPTOX_BACKUP_DIR").map(PathBuf::from),
             is_chosen: chosen.is_some(),
             secrets: chosen.map_or_else(|| db.with_extension("secrets"), PathBuf::from),
             db,
         }
+    }
+
+    /// Копия вместе с ключами к ней открывает всю базу.
+    fn check_backups(&self) -> Result<(), String> {
+        let Some(dir) = &self.backups else {
+            return Ok(());
+        };
+        if is_beside_database(&self.secrets, &dir.join("copy")) {
+            return Err("CRYPTOX_BACKUP_DIR: ключи сервера лежат в папке копий".to_string());
+        }
+        if is_beside_database(dir, &self.db) {
+            tracing::warn!("копии лежат рядом с базой: перенесите их на другой диск");
+        }
+        Ok(())
     }
 
     /// Доступный извне сервер не запускается, если ключи лежат рядом с базой.
@@ -66,6 +86,14 @@ impl ServerConfig {
     /// `lookup` отдает значение переменной, поэтому настройки проверяются тестами без окружения.
     pub fn load(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let get = |name: &str| value(&lookup, name);
+        let number = |name: &str| {
+            get(name)
+                .map(|raw| raw.trim().parse::<u32>())
+                .transpose()
+                .ok()
+                .filter(|n| *n != Some(0))
+                .ok_or_else(|| format!("{name}: ожидается целое число больше нуля"))
+        };
         let flag = |name: &str| get(name).is_some_and(|v| v.trim() == "1");
         let bind: SocketAddr = get("CRYPTOX_BIND")
             .unwrap_or_else(|| DEFAULT_BIND.to_string())
@@ -78,26 +106,25 @@ impl ServerConfig {
             .map_err(|_| "CRYPTOX_ADMIN_BIND: ожидается адрес вида 127.0.0.1:9090")?;
         let paths = DataPaths::load(&lookup);
         paths.check_separation(bind)?;
+        paths.check_backups()?;
+        let backup_dir = paths.backups;
         let defaults = StateOptions::new(StorageOptions {
             secrets: ServerSecrets::load_or_create(&paths.secrets, &paths.db)?,
             path: paths.db,
         });
-        let auth_attempts_per_minute = match get("CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE") {
-            Some(raw) => raw
-                .trim()
-                .parse()
-                .map_err(|_| "CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE: ожидается число")?,
-            None => defaults.auth_attempts_per_minute,
-        };
-        let user_storage_bytes = match get("CRYPTOX_USER_STORAGE_MB") {
-            Some(raw) => raw
-                .trim()
-                .parse::<u64>()
-                .ok()
-                .and_then(|megabytes| megabytes.checked_mul(1024 * 1024))
-                .ok_or("CRYPTOX_USER_STORAGE_MB: ожидается число мегабайт")?,
-            None => defaults.user_storage_bytes,
-        };
+        let auth_attempts_per_minute = number("CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE")?
+            .unwrap_or(defaults.auth_attempts_per_minute);
+        let user_storage_bytes = number("CRYPTOX_USER_STORAGE_MB")?
+            .map_or(defaults.user_storage_bytes, |megabytes| {
+                u64::from(megabytes) * 1024 * 1024
+            });
+        let every_hours = number("CRYPTOX_BACKUP_HOURS")?.unwrap_or(DEFAULT_BACKUP_HOURS);
+        let keep = number("CRYPTOX_BACKUP_KEEP")?.unwrap_or(DEFAULT_BACKUPS_KEPT);
+        let backups = backup_dir.map(|dir| BackupOptions {
+            dir,
+            every_ms: u64::from(every_hours) * 60 * 60 * 1_000,
+            keep: keep as usize,
+        });
         Ok(Self {
             bind,
             admin_bind,
@@ -106,6 +133,7 @@ impl ServerConfig {
                 trust_proxy: flag("CRYPTOX_TRUST_PROXY"),
                 auth_attempts_per_minute,
                 user_storage_bytes,
+                backups,
                 ..defaults
             },
         })
@@ -136,5 +164,25 @@ mod tests {
         assert!(load("0.0.0.0:1", None).is_err());
         assert!(load("0.0.0.0:1", Some(path("data/keys"))).is_err());
         assert!(load("0.0.0.0:1", Some(path("keys"))).is_ok());
+    }
+
+    #[test]
+    fn backups_are_configured_apart_from_the_keys() {
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name).to_str().unwrap().to_string();
+        let load = |dir: &str, hours: &str| {
+            ServerConfig::load(|name| match name {
+                "CRYPTOX_DB_PATH" => Some(path("a.redb")),
+                "CRYPTOX_SECRETS_DIR" => Some(path("safe/keys")),
+                "CRYPTOX_BACKUP_DIR" => Some(path(dir)),
+                "CRYPTOX_BACKUP_HOURS" => Some(hours.to_string()),
+                _ => None,
+            })
+        };
+        let backups = load("copies", "6").unwrap().options.backups.unwrap();
+        assert_eq!((backups.every_ms, backups.keep), (6 * 3_600_000, 7));
+        for (dir, hours) in [("safe", "6"), ("copies", "0"), ("copies", "often")] {
+            assert!(load(dir, hours).is_err(), "{dir} {hours}");
+        }
     }
 }

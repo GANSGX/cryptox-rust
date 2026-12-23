@@ -14,8 +14,13 @@ pub use history_store::{MAX_HISTORY_PAGE, read_failed, save_failed};
 pub use onboarding::{NewAccount, NewPassword};
 
 use crate::{
-    EdgeGateway, device_cookie::DeviceMarks, event_hub::EventHub, limits::Limits,
-    secrets::ServerSecrets, session_registry::SessionRegistry,
+    EdgeGateway,
+    backups::{BackupOptions, Backups},
+    device_cookie::DeviceMarks,
+    event_hub::EventHub,
+    limits::Limits,
+    secrets::ServerSecrets,
+    session_registry::SessionRegistry,
 };
 use cryptox_proto::TenantId;
 use cryptox_storage::{EncryptedStorageEngine, SecretName};
@@ -41,6 +46,10 @@ const TENANT_ID: [u8; 16] = [
     0x01, 0x90, 0x00, 0x00, 0x00, 0x00, 0x70, 0x00, 0x80, 0x00, 0x63, 0x72, 0x79, 0x70, 0x74, 0x6f,
 ];
 
+pub fn tenant_id() -> Result<TenantId, String> {
+    TenantId::from_slice(&TENANT_ID).map_err(|e| e.to_string())
+}
+
 /// Файл базы и ключи, которые хранятся отдельно от него.
 pub struct StorageOptions {
     pub path: PathBuf,
@@ -55,6 +64,7 @@ pub struct StateOptions {
     pub auth_attempts_per_minute: u32,
     /// Сколько места под файлы получает один человек.
     pub user_storage_bytes: u64,
+    pub backups: Option<BackupOptions>,
     /// Брать адрес клиента из `X-Forwarded-For`. Включать только за своим прокси.
     pub trust_proxy: bool,
 }
@@ -67,6 +77,7 @@ impl StateOptions {
             diagnostics: false,
             auth_attempts_per_minute: 60,
             user_storage_bytes: DEFAULT_USER_STORAGE_BYTES,
+            backups: None,
             trust_proxy: false,
         }
     }
@@ -88,6 +99,7 @@ pub struct GatewayState {
     pub device_marks: DeviceMarks,
     /// Место, занятое файлами.
     pub media: MediaLedger,
+    pub backups: Option<Arc<Backups>>,
     /// Разрешения задать новый пароль после входа по ключу восстановления.
     pub reset_tickets: DashMap<[u8; 32], ResetTicket>,
     pub limits: Limits,
@@ -102,7 +114,7 @@ pub struct ResetTicket {
 
 impl GatewayState {
     pub fn new(gateway: Arc<EdgeGateway>, options: StateOptions) -> Result<Arc<Self>, String> {
-        let tenant_id = TenantId::from_slice(&TENANT_ID).map_err(|e| e.to_string())?;
+        let tenant_id = tenant_id()?;
         let StorageOptions { path, secrets } = options.storage;
         let storage =
             EncryptedStorageEngine::open_or_create(path, &secrets.storage_key, L1_CACHE_ENTRIES)
@@ -146,6 +158,11 @@ impl GatewayState {
             sessions,
             device_marks,
             media,
+            backups: options
+                .backups
+                .map(Backups::open)
+                .transpose()?
+                .map(Arc::new),
             reset_tickets: DashMap::new(),
             limits: Limits::new(options.auth_attempts_per_minute),
             diagnostics: options.diagnostics,

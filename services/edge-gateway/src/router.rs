@@ -1,14 +1,21 @@
 //! Маршруты HTTP и запуск сервера.
 
 use crate::{
-    client_wire_auth::api_client_wire_protobuf, diagnostics, key_log_api::api_key_log_audit,
-    ops::purge_stale_uploads, rpc_api::api_protobuf_rpc, session_auth::api_auth_logout,
-    state::GatewayState, status_api, web_pages, ws_gateway::ws_upgrade_handler,
+    backups::Backups,
+    client_wire_auth::api_client_wire_protobuf,
+    diagnostics,
+    key_log_api::api_key_log_audit,
+    ops::purge_stale_uploads,
+    rpc_api::api_protobuf_rpc,
+    session_auth::{api_auth_logout, is_same_origin},
+    state::GatewayState,
+    status_api, web_pages,
+    ws_gateway::ws_upgrade_handler,
 };
 use axum::{
     Router,
-    extract::DefaultBodyLimit,
-    http::StatusCode,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
     middleware,
     routing::{get, post},
 };
@@ -35,7 +42,8 @@ fn admin_router(state: Arc<GatewayState>) -> Router {
         .route("/api/status/overview", get(status_api::api_status_overview))
         .route("/healthz", get(status_api::api_healthz))
         .route("/readyz", get(status_api::api_readyz))
-        .route("/metrics", get(status_api::api_prometheus_metrics));
+        .route("/metrics", get(status_api::api_prometheus_metrics))
+        .route("/backup", post(api_backup_now));
     if state.diagnostics {
         router = router
             .route("/rpc/v1/protobuf", post(api_protobuf_rpc))
@@ -98,6 +106,51 @@ async fn run_maintenance(state: Weak<GatewayState>) {
     }
 }
 
+/// Снимает резервные копии по расписанию.
+async fn run_backups(state: Weak<GatewayState>, backups: Arc<Backups>) {
+    let mut tick = tokio::time::interval(MAINTENANCE_INTERVAL);
+    loop {
+        tick.tick().await;
+        let Some(state) = state.upgrade() else {
+            return;
+        };
+        if backups.is_due(GatewayState::now_ms()) {
+            make_backup(&state, Arc::clone(&backups)).await;
+        }
+    }
+}
+
+async fn make_backup(state: &Arc<GatewayState>, backups: Arc<Backups>) {
+    let done = crate::ops::run_blocking(state, move |state| backups.run(&state.storage)).await;
+    if let Err(e) = done.and_then(|result| result.map(|_| ())) {
+        tracing::error!(error = %e, "резервная копия не снята");
+    }
+}
+
+/// `POST /backup`: копия вне расписания, например перед обновлением. Результат виден в журнале
+/// сервера и в метрике `cryptox_last_backup_timestamp_seconds`.
+async fn api_backup_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> StatusCode {
+    if !is_same_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    let Some(backups) = state.backups.clone() else {
+        return StatusCode::NOT_FOUND;
+    };
+    tokio::spawn(async move { make_backup(&state, backups).await });
+    StatusCode::ACCEPTED
+}
+
+/// Прерывает копирование, когда сервер останавливается.
+struct StopBackups(Option<Arc<Backups>>);
+
+impl Drop for StopBackups {
+    fn drop(&mut self) {
+        if let Some(backups) = &self.0 {
+            backups.stop();
+        }
+    }
+}
+
 /// Обслуживает запросы до завершения `shutdown`. `admin`: внутренний адрес, если он нужен.
 pub async fn serve(
     listener: TcpListener,
@@ -106,6 +159,10 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let maintenance = tokio::spawn(run_maintenance(Arc::downgrade(&state)));
+    let _stop_backups = StopBackups(state.backups.clone());
+    if let Some(backups) = state.backups.clone() {
+        tokio::spawn(run_backups(Arc::downgrade(&state), backups));
+    }
     let admin_app = admin_router(Arc::clone(&state));
     // Не отдельная задача: вместе с сервером остановится и отпустит базу
     let admin = async move {

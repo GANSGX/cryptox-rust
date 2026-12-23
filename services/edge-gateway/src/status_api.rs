@@ -52,6 +52,7 @@ pub async fn api_prometheus_metrics(State(state): State<Arc<GatewayState>>) -> i
         .gateway
         .render_prometheus_metrics(Some(&state.storage));
     let sockets: usize = state.active_ws_connections.iter().map(|count| *count).sum();
+    let last_backup_ms = state.backups.as_ref().map_or(0, |b| b.last_success_ms());
     for (name, kind, value) in [
         (
             "cryptox_requests_rejected_total",
@@ -61,6 +62,11 @@ pub async fn api_prometheus_metrics(State(state): State<Arc<GatewayState>>) -> i
         ("cryptox_open_sockets", "gauge", sockets as u64),
         ("cryptox_accounts", "gauge", state.accounts.len() as u64),
         ("cryptox_media_bytes", "gauge", state.media.total_bytes()),
+        (
+            "cryptox_last_backup_timestamp_seconds",
+            "gauge",
+            last_backup_ms / 1_000,
+        ),
     ] {
         let _ = writeln!(body, "# TYPE {name} {kind}\n{name} {value}");
     }
