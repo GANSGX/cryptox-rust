@@ -3,6 +3,7 @@
 **/*.rs.bk
 node_modules/
 apps/web/dist/
+apps/web/src/lib/e2ee/pkg/
 
 # Local databases & test artifacts
 *.db

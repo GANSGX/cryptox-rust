@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/cryptox-proto",
     "crates/cryptox-core",
+    "crates/cryptox-e2ee",
+    "crates/cryptox-e2ee-wasm",
     "crates/cryptox-storage",
     "services/auth-vault-svc",
     "services/user-directory-svc",
@@ -54,3 +56,10 @@ expect_used = "deny"
 [profile.dev.package."*"]
 opt-level = 2
 
+# Модуль для браузера: размер важнее скорости сборки
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
