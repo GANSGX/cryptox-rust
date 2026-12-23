@@ -7,12 +7,16 @@ use cryptox_proto::{
     ChannelId, ChatKeyProto, EncryptedEnvelope, EncryptedVaultBlob, MessageId,
     PersistedUserAccountProto, ReadReceiptWatermarkProto, TenantId, UserId,
 };
-use cryptox_storage::{EncryptedStorageEngine, HistoryRange, StorageError};
+use cryptox_storage::{
+    EncryptedStorageEngine, HistoryRange, ServiceKey, StorageError, add_root_key,
+    retire_other_root_keys,
+};
 use std::path::Path;
 use tempfile::tempdir;
 
 const NOW: u64 = 1_790_000_000_000;
 const ROOT_KEY: [u8; 32] = [0x42; 32];
+const SECRET: [u8; 16] = *b"opaque-setup-v1 ";
 
 struct Chat {
     tenant: TenantId,
@@ -58,7 +62,7 @@ impl Chat {
 }
 
 fn open(path: &Path, key: [u8; 32]) -> EncryptedStorageEngine {
-    EncryptedStorageEngine::open_or_create(path, key, 1024).unwrap()
+    EncryptedStorageEngine::open_or_create(path, &key, 1024).unwrap()
 }
 
 #[test]
@@ -73,11 +77,12 @@ fn stolen_disk_shows_no_names_and_no_text() {
         display_name: "Alice SuperConfidential".to_string(),
         ..PersistedUserAccountProto::default()
     };
+    let service = ServiceKey::new([0x33; 32]);
     {
         let engine = open(&path, ROOT_KEY);
         engine.put_user_account(&account).unwrap();
         engine
-            .put_server_secret(c.tenant, *b"opaque-setup-v1 ", b"SERVER_LOGIN_SECRET")
+            .put_server_secret(c.tenant, SECRET, &service, b"SERVER_LOGIN_SECRET")
             .unwrap();
         engine
             .commit_messages_batch(&[c.message(text, NOW)])
@@ -94,16 +99,42 @@ fn stolen_disk_shows_no_names_and_no_text() {
         assert!(!is_visible, "{secret}");
     }
 
-    // Чужой ключ базы ничего не открывает и не выдает мусор за данные
-    let thief = open(&path, [0x99; 32]);
+    // Чужой ключ базу не открывает
+    let thief = EncryptedStorageEngine::open_or_create(&path, &[0x99; 32], 1024);
+    assert!(matches!(thief, Err(StorageError::WrongRootKey)));
+
+    // Базы вместе с ее ключом мало, чтобы получить секрет входа
+    let engine = open(&path, ROOT_KEY);
+    let read = |key: &ServiceKey| engine.get_server_secret(c.tenant, SECRET, key);
+    let wrong = ServiceKey::new(ROOT_KEY);
+    assert!(matches!(read(&wrong), Err(StorageError::WrongServiceKey)));
+    assert_eq!(**read(&service).unwrap().unwrap(), *b"SERVER_LOGIN_SECRET");
+}
+
+#[test]
+fn root_key_is_replaced_without_losing_data() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("rotate.redb");
+    let c = chat();
+    let next = [0x77; 32];
+    let texts = |key| {
+        let page = open(&path, key).fetch_channel_history_from_disk(c.tenant, c.channel, None, 10);
+        page.unwrap().envelopes.len()
+    };
+    open(&path, ROOT_KEY)
+        .commit_messages_batch(&[c.message("до замены", NOW)])
+        .unwrap();
+
     assert!(matches!(
-        thief.load_all_user_accounts(c.tenant),
-        Err(StorageError::DiskTamperDetected)
+        add_root_key(&path, &[1; 32], &next),
+        Err(StorageError::WrongRootKey)
     ));
-    assert!(matches!(
-        thief.fetch_channel_history_from_disk(c.tenant, c.channel, None, 10),
-        Err(StorageError::DiskTamperDetected)
-    ));
+    add_root_key(&path, &ROOT_KEY, &next).unwrap();
+    assert_eq!((texts(ROOT_KEY), texts(next)), (1, 1));
+    retire_other_root_keys(&path, &next).unwrap();
+    assert_eq!(texts(next), 1);
+    let old = EncryptedStorageEngine::open_or_create(&path, &ROOT_KEY, 1024);
+    assert!(matches!(old, Err(StorageError::WrongRootKey)));
 }
 
 #[test]

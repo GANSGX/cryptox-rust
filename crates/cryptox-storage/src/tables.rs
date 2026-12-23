@@ -34,3 +34,7 @@ pub(crate) const SESSIONS_TABLE: TableDefinition<[u8; 32], &[u8]> =
 /// Секреты сервера: `[16B TenantId || 16B назначение] -> SealedRecord`.
 pub(crate) const SERVER_SECRETS_TABLE: TableDefinition<[u8; 32], &[u8]> =
     TableDefinition::new("server_secrets_v1");
+
+/// Ключ данных, запертый корневым ключом: `[16B номер корневого ключа] -> обертка`.
+pub(crate) const KEY_RING_TABLE: TableDefinition<[u8; 16], &[u8]> =
+    TableDefinition::new("key_ring_v1");

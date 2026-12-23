@@ -1,6 +1,6 @@
 //! `cryptox-storage`: зашифрованное хранилище сервера на `redb` (B+дерево, ACID).
 //!
-//! 1. Каждая запись шифруется ключом организации (`AES-256-GCM`) и привязана к своему ключу
+//! 1. Каждая запись шифруется ключом организации (`XChaCha20-Poly1305`) и привязана к своему ключу
 //!    в таблице: изменить или переставить строки в файле незаметно нельзя.
 //! 2. Имена пользователей в файле не видны: аккаунты лежат под слепым индексом (`BLAKE3` с ключом).
 //! 3. Сообщения чата лежат рядом и по порядку времени: `TenantId || ChannelId || UUIDv7`.
@@ -10,8 +10,10 @@
 //! зашифрованными на устройствах, и сервер их не читает.
 
 mod account_table;
+mod aead;
 mod chat_key_table;
 mod group_commit;
+mod key_ring;
 mod media_table;
 mod message_table;
 mod private_data_table;
@@ -21,8 +23,9 @@ mod session_table;
 mod tables;
 mod watermark_table;
 
+pub use key_ring::{add_root_key, retire_other_root_keys};
 pub use message_table::HistoryRange;
-pub use secret_table::SecretName;
+pub use secret_table::{SecretName, ServiceKey};
 pub use session_table::PersistedSession;
 
 use cryptox_proto::{ProtoError, ReadReceiptWatermarkProto};
@@ -40,7 +43,6 @@ use tables::{
     READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE, SESSIONS_TABLE, VOICE_CHUNKS_TABLE,
 };
 use thiserror::Error;
-use zeroize::Zeroizing;
 
 pub(crate) fn redb_err(e: impl std::fmt::Display) -> StorageError {
     StorageError::Redb(e.to_string())
@@ -54,7 +56,19 @@ pub enum StorageError {
     #[error("ошибка дискового движка redb: {0}")]
     Redb(String),
 
-    #[error("ОБНАРУЖЕНА ПОДМЕНА ИЛИ ПОВРЕЖДЕНИЕ ДАННЫХ НА ДИСКЕ (Disk Tamper / AEAD AAD Failure)")]
+    #[error("ключ не подходит к этой базе")]
+    WrongRootKey,
+
+    #[error("служебный ключ не подходит к этой базе")]
+    WrongServiceKey,
+
+    #[error("база создана старой версией сервера, начните с новой")]
+    UnsupportedFormat,
+
+    #[error("не удалось зашифровать запись")]
+    Encryption,
+
+    #[error("данные на диске повреждены или подменены")]
     DiskTamperDetected,
 
     #[error("некорректный поисковый ключ: {0}")]
@@ -74,9 +88,8 @@ pub struct StorageMetricsSnapshot {
 pub struct EncryptedStorageEngine {
     db: Database,
     message_commits: group_commit::MessageCommitQueue,
-    /// 256-битный корневой мастер-ключ хранилища (в проде загружается из KMS / HSM / TPM сервера).
-    /// Обернут в `Zeroizing`, поэтому автоматически затирается нулями в RAM при остановке сервера.
-    storage_root_key: Zeroizing<[u8; 32]>,
+    /// Ключ данных. При остановке сервера затирается в памяти.
+    data_key: aead::Key,
     max_l1_entries: usize,
     /// L1 Hot Cache для водоразделов прочтения по `[u8; 48]`.
     l1_watermark_cache: DashMap<[u8; 48], ReadReceiptWatermarkProto>,
@@ -94,7 +107,7 @@ impl EncryptedStorageEngine {
     /// и его таблицы.
     pub fn open_or_create(
         path: impl AsRef<Path>,
-        storage_root_key: [u8; 32],
+        root_key: &[u8; 32],
         max_l1_entries: usize,
     ) -> Result<Self, StorageError> {
         let db = Database::create(path).map_err(redb_err)?;
@@ -115,12 +128,13 @@ impl EncryptedStorageEngine {
             txn.open_table(table).map_err(redb_err)?;
         }
         txn.commit().map_err(redb_err)?;
+        let data_key = key_ring::load_or_create(&db, root_key)?;
 
         let cap = max_l1_entries.clamp(64, 1_000_000);
         Ok(Self {
             db,
             message_commits: group_commit::MessageCommitQueue::default(),
-            storage_root_key: Zeroizing::new(storage_root_key),
+            data_key,
             max_l1_entries: cap,
             l1_watermark_cache: DashMap::with_capacity(cap.min(16_384)),
             l1_voice_chunk_cache: DashMap::with_capacity(cap.min(2_048)),

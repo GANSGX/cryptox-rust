@@ -1,6 +1,6 @@
 //! Нагрузочный стенд Этапа 6 (`stage6_storage_bench.rs`).
 //!
-//! Замеряет реальную производительность зашифрованного дискового движка `cryptox-storage` (`redb` + `AES-256-GCM` + `AAD`):
+//! Замеряет реальную производительность зашифрованного дискового движка `cryptox-storage` (`redb` + `XChaCha20-Poly1305` + `AAD`):
 //! 1. Пакетная запись с шифрованием на физический SSD (`Group Commit`: 50 000 сообщений пачками по 2 500).
 //! 2. Курсорное чтение истории из 48-байтного составного B+Tree индекса на диске (`fetch_channel_history_from_disk`).
 
@@ -19,7 +19,7 @@ fn main() {
     let db_path = dir.path().join("bench_storage.redb");
     let storage_root_key = [0x55_u8; 32];
 
-    let engine = EncryptedStorageEngine::open_or_create(&db_path, storage_root_key, 100_000)
+    let engine = EncryptedStorageEngine::open_or_create(&db_path, &storage_root_key, 100_000)
         .expect("open storage");
 
     let tenant = TenantId::new_v7();
@@ -41,7 +41,7 @@ fn main() {
 
     // ------------------------------------------------------------------
     // ТЕСТ 1: Group Commit запись 50 000 зашифрованных сообщений на физический диск
-    // (каждая запись дополнительно шифруется AES-256-GCM с 48-байтным ключом в AAD!)
+    // (каждая запись дополнительно шифруется XChaCha20-Poly1305 с 48-байтным ключом в AAD!)
     // ------------------------------------------------------------------
     let total_msgs: usize = 50_000;
     let batch_size: usize = 2_500;
@@ -68,7 +68,7 @@ fn main() {
         (std::fs::metadata(&db_path).expect("meta").len() as f64) / (1024.0 * 1024.0);
 
     println!(
-        "\n[1] Дисковый ACID Group Commit (50 000 сообщений + AES-256-GCM At-Rest + redb B+Tree fsync):"
+        "\n[1] Дисковый ACID Group Commit (50 000 сообщений + XChaCha20-Poly1305 At-Rest + redb B+Tree fsync):"
     );
     println!("    • Записано на SSD:         {total_msgs} сообщений (пачками по {batch_size})");
     println!("    • Размер файла БД на SSD:  {:.2} МБ", file_size_mb);

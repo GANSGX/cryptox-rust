@@ -1,26 +1,24 @@
-//! Ключи арендаторов, слепые индексы и шифрование записей на диске (`AES-256-GCM` + `AAD`).
+//! Ключи арендаторов, слепые индексы и шифрование записей на диске.
 
-use crate::{EncryptedStorageEngine, StorageError};
-use aes_gcm::{
-    Aes256Gcm, Nonce as AesNonce,
-    aead::{Aead, KeyInit, Payload},
+use crate::{
+    EncryptedStorageEngine, StorageError,
+    aead::{self, Key},
 };
 use cryptox_proto::TenantId;
-use rand_core::{OsRng, RngCore};
 use zeroize::Zeroizing;
 
 impl EncryptedStorageEngine {
     /// Выводит изолированный 256-битный ключ шифрования диска `StorageTenantKey` для конкретной компании (`TenantId`).
-    pub(crate) fn derive_tenant_disk_key(&self, tenant_id: TenantId) -> Zeroizing<[u8; 32]> {
-        let mut kdf = blake3::Hasher::new_keyed(&self.storage_root_key);
+    pub(crate) fn derive_tenant_disk_key(&self, tenant_id: TenantId) -> Key {
+        let mut kdf = blake3::Hasher::new_keyed(&self.data_key);
         kdf.update(b"cryptox.storage.at-rest.aead-key.v1:");
         kdf.update(tenant_id.as_bytes());
         Zeroizing::new(*kdf.finalize().as_bytes())
     }
 
     /// Выводит изолированный 256-битный ключ для построения Слепых Индексов (`Blind Index Key`) компании.
-    pub(crate) fn derive_tenant_blind_index_key(&self, tenant_id: TenantId) -> Zeroizing<[u8; 32]> {
-        let mut kdf = blake3::Hasher::new_keyed(&self.storage_root_key);
+    pub(crate) fn derive_tenant_blind_index_key(&self, tenant_id: TenantId) -> Key {
+        let mut kdf = blake3::Hasher::new_keyed(&self.data_key);
         kdf.update(b"cryptox.storage.blind-index-prf.v1:");
         kdf.update(tenant_id.as_bytes());
         Zeroizing::new(*kdf.finalize().as_bytes())
@@ -53,8 +51,7 @@ impl EncryptedStorageEngine {
         Ok(composite)
     }
 
-    /// Запечатывает произвольную запись перед записью на диск (`AES-256-GCM` + `AAD = table_tag || primary_key`).
-    /// Формат на диске: `[12 байт Nonce] || [Ciphertext + 16 байт GCM Tag]`.
+    /// Шифрует запись. Она привязана к своей таблице и ключу: переставить ее незаметно нельзя.
     pub(crate) fn seal_disk_record(
         &self,
         tenant_id: TenantId,
@@ -62,35 +59,13 @@ impl EncryptedStorageEngine {
         primary_key_bytes: &[u8],
         plaintext_record: &[u8],
     ) -> Result<Vec<u8>, StorageError> {
-        let disk_key = self.derive_tenant_disk_key(tenant_id);
-        let cipher = Aes256Gcm::new((&*disk_key).into());
-
-        let mut nonce_bytes = [0u8; 12];
-        OsRng.fill_bytes(&mut nonce_bytes);
-        let nonce = AesNonce::from_slice(&nonce_bytes);
-
-        let mut aad = Vec::with_capacity(table_tag.len() + primary_key_bytes.len());
-        aad.extend_from_slice(table_tag);
-        aad.extend_from_slice(primary_key_bytes);
-
-        let ciphertext = cipher
-            .encrypt(
-                nonce,
-                Payload {
-                    msg: plaintext_record,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| StorageError::DiskTamperDetected)?;
-
-        let mut out = Vec::with_capacity(12 + ciphertext.len());
-        out.extend_from_slice(&nonce_bytes);
-        out.extend_from_slice(&ciphertext);
-        Ok(out)
+        aead::seal(
+            &self.derive_tenant_disk_key(tenant_id),
+            &[table_tag, primary_key_bytes].concat(),
+            plaintext_record,
+        )
     }
 
-    /// Расшифровывает и проверяет целостность записи с диска (`AES-256-GCM` + `AAD`).
-    /// Если в файле БД изменен хотя бы 1 бит или запись переставлена под другой ключ — возвращает `DiskTamperDetected`!
     pub(crate) fn open_disk_record(
         &self,
         tenant_id: TenantId,
@@ -98,27 +73,10 @@ impl EncryptedStorageEngine {
         primary_key_bytes: &[u8],
         sealed_record: &[u8],
     ) -> Result<Vec<u8>, StorageError> {
-        if sealed_record.len() < 12 + 16 {
-            return Err(StorageError::DiskTamperDetected);
-        }
-        let disk_key = self.derive_tenant_disk_key(tenant_id);
-        let cipher = Aes256Gcm::new((&*disk_key).into());
-
-        let nonce = AesNonce::from_slice(&sealed_record[..12]);
-        let ciphertext = &sealed_record[12..];
-
-        let mut aad = Vec::with_capacity(table_tag.len() + primary_key_bytes.len());
-        aad.extend_from_slice(table_tag);
-        aad.extend_from_slice(primary_key_bytes);
-
-        cipher
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: ciphertext,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| StorageError::DiskTamperDetected)
+        aead::open(
+            &self.derive_tenant_disk_key(tenant_id),
+            &[table_tag, primary_key_bytes].concat(),
+            sealed_record,
+        )
     }
 }

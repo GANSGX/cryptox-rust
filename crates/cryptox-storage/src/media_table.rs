@@ -20,7 +20,7 @@ impl EncryptedStorageEngine {
         key
     }
 
-    /// Записывает один зашифрованный чанк голосового сообщения (до 64 КБ) в B+Tree на диск (`AES-256-GCM`)
+    /// Записывает один зашифрованный чанк голосового сообщения (до 64 КБ) в B+Tree на диск
     /// и кладёт его в горячий L1-кэш для мгновенного воспроизведения.
     pub fn put_voice_chunk(
         &self,
@@ -157,7 +157,7 @@ mod voice_chunk_tests {
             .map(|b| format!("{b:02x}"))
             .collect();
         tmp_path.push(format!("cryptox_voice_test_{suffix}.redb"));
-        let engine = EncryptedStorageEngine::open_or_create(&tmp_path, [0x42u8; 32], 128)?;
+        let engine = EncryptedStorageEngine::open_or_create(&tmp_path, &[0x42u8; 32], 128)?;
         let tenant = TenantId::new_v7();
         let media_id = *MessageId::new_v7().as_bytes();
 
