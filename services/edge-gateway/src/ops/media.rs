@@ -7,85 +7,50 @@
 use super::{OpResult, caller, chat::Chat, ok_response};
 use crate::{
     hex::from_hex,
-    state::{GatewayState, PendingUpload, read_failed, save_failed},
+    state::{GatewayState, read_failed, save_failed},
 };
 use cryptox_proto::{
-    ChannelId, ClientWireRequestProto, ClientWireResponseProto, EncryptedEnvelope,
+    ChannelId, ClientWireRequestProto, ClientWireResponseProto, EncryptedEnvelope, UserId,
 };
-use dashmap::mapref::entry::Entry;
+use cryptox_storage::{ChunkOutcome, MediaId, NewChunk};
 
 /// Фрагмент в 128 КБ и служебные данные шифра.
 const MAX_CHUNK_BYTES: usize = 131_072 + 64;
-const MAX_CHUNKS_PER_MEDIA: u32 = 32_768;
-const MAX_PENDING_PER_USER: usize = 32;
-const STALE_UPLOAD_MS: u64 = 24 * 60 * 60 * 1000;
+/// Файл в 50 МБ, голосовые режутся на фрагменты по 32 КБ.
+const MAX_CHUNKS_PER_MEDIA: u32 = 50 * 1024 / 32;
+/// Те же 50 МБ и запас на служебные данные каждого фрагмента.
+const MAX_MEDIA_BYTES: u64 = 50 * 1024 * 1024 + MAX_CHUNKS_PER_MEDIA as u64 * 128;
 const DEFAULT_FETCH_BATCH: usize = 16;
 const MAX_FETCH_BATCH: usize = 32;
 
-fn requested_media(req: &ClientWireRequestProto) -> Result<[u8; 16], String> {
+fn requested_media(req: &ClientWireRequestProto) -> Result<MediaId, String> {
     from_hex(&req.media_id)
         .ok_or_else(|| "Некорректный идентификатор файла (ожидается 32 hex)".to_string())
 }
 
-fn media_exists(state: &GatewayState, media_id: [u8; 16]) -> bool {
-    // Ошибка чтения трактуется как «занято», чтобы не перезаписать чужие данные
-    state
+fn owns_upload(state: &GatewayState, id: &[u8], owner: UserId) -> Result<bool, String> {
+    let Ok(id) = MediaId::try_from(id) else {
+        return Ok(false);
+    };
+    let media = state
         .storage
-        .fetch_voice_chunks_range(state.tenant_id, media_id, 0, 1)
-        .map_or(true, |(chunks, _)| !chunks.is_empty())
-}
-
-fn claim_upload(state: &GatewayState, media_id: [u8; 16], username: &str) -> Result<(), String> {
-    let taken = || Err("Этот идентификатор медиа уже занят".to_string());
-    if let Some(upload) = state.pending_uploads.get(&media_id) {
-        return if upload.owner == username {
-            Ok(())
-        } else {
-            taken()
-        };
-    }
-    let own = state
-        .pending_uploads
-        .iter()
-        .filter(|upload| upload.owner == username)
-        .count();
-    if own >= MAX_PENDING_PER_USER {
-        return Err("Слишком много незавершенных загрузок".to_string());
-    }
-    match state.pending_uploads.entry(media_id) {
-        Entry::Occupied(upload) if upload.get().owner == username => Ok(()),
-        Entry::Vacant(slot) if !media_exists(state, media_id) => {
-            slot.insert(PendingUpload {
-                owner: username.to_string(),
-                started_ms: GatewayState::now_ms(),
-            });
-            Ok(())
-        }
-        _ => taken(),
-    }
-}
-
-fn owns_upload(state: &GatewayState, media_id: &[u8], username: &str) -> bool {
-    <[u8; 16]>::try_from(media_id).is_ok_and(|id| {
-        state
-            .pending_uploads
-            .get(&id)
-            .is_some_and(|upload| upload.owner == username)
-    })
+        .get_media(state.tenant_id, id)
+        .map_err(|e| read_failed(&e))?;
+    Ok(media.is_some_and(|m| !m.is_attached && m.owner_user_id == owner.as_bytes()))
 }
 
 /// К сообщению можно приложить только собственную загрузку: иначе, удалив такое сообщение,
-/// отправитель стер бы чужой файл.
+/// отправитель стер бы чужой файл. Хранилище проверит это еще раз при записи.
 pub fn check_attachable(
     state: &GatewayState,
     channel_id: ChannelId,
     envelope: &EncryptedEnvelope,
-    username: &str,
+    owner: UserId,
 ) -> Result<(), String> {
-    let is_own = envelope
-        .media_ids
-        .iter()
-        .all(|id| owns_upload(state, id, username));
+    let mut is_own = true;
+    for id in &envelope.media_ids {
+        is_own = is_own && owns_upload(state, id, owner)?;
+    }
     // При повторной отправке после обрыва связи загрузка уже закреплена за этим сообщением
     let is_repeat = || {
         state
@@ -99,11 +64,11 @@ pub fn check_attachable(
     }
 }
 
-/// Закрепляет файлы за отправленным сообщением.
-pub fn finalize_uploads(state: &GatewayState, envelope: &EncryptedEnvelope) {
+/// Файлы закреплены за сообщением и больше не считаются незаконченными.
+pub fn note_attached(state: &GatewayState, envelope: &EncryptedEnvelope, owner: UserId) {
     for id in &envelope.media_ids {
-        if let Ok(id) = <[u8; 16]>::try_from(id.as_slice()) {
-            state.pending_uploads.remove(&id);
+        if let Ok(id) = MediaId::try_from(id.as_slice()) {
+            state.media.attached(owner, id);
         }
     }
 }
@@ -116,12 +81,31 @@ pub fn upload_chunk(state: &GatewayState, req: &ClientWireRequestProto) -> OpRes
     if req.chunk_index >= MAX_CHUNKS_PER_MEDIA {
         return Err("Файл слишком большой".to_string());
     }
-    claim_upload(state, media_id, &caller(state, req)?.username)?;
+    let owner = caller(state, req)?.user_id;
     state
+        .media
+        .check(owner, media_id, req.chunk_data.len() as u64)?;
+    let now_ms = GatewayState::now_ms();
+    let chunk = NewChunk {
+        media_id,
+        index: req.chunk_index,
+        data: &req.chunk_data,
+        owner,
+        now_ms,
+        max_media_bytes: MAX_MEDIA_BYTES,
+    };
+    match state
         .storage
-        .put_voice_chunk(state.tenant_id, media_id, req.chunk_index, &req.chunk_data)
-        .map_err(|e| save_failed(&e))?;
-    Ok(ok_response())
+        .put_media_chunk(state.tenant_id, &chunk)
+        .map_err(|e| save_failed(&e))?
+    {
+        ChunkOutcome::Saved { before, after } => {
+            state.media.grew(owner, media_id, before, after, now_ms);
+            Ok(ok_response())
+        }
+        ChunkOutcome::Taken => Err("Этот идентификатор медиа уже занят".to_string()),
+        ChunkOutcome::TooLarge => Err("Файл слишком большой".to_string()),
+    }
 }
 
 /// Отдает фрагменты файла, приложенного к сообщению этого чата.
@@ -138,7 +122,7 @@ pub fn fetch_chunks(state: &GatewayState, req: &ClientWireRequestProto) -> OpRes
     };
     let (media_chunks, has_more) = state
         .storage
-        .fetch_voice_chunks_range(state.tenant_id, media_id, req.chunk_index, limit)
+        .fetch_media_chunks(state.tenant_id, media_id, req.chunk_index, limit)
         .map_err(|e| read_failed(&e))?;
     Ok(ClientWireResponseProto {
         media_chunks,
@@ -149,34 +133,32 @@ pub fn fetch_chunks(state: &GatewayState, req: &ClientWireRequestProto) -> OpRes
 
 pub fn discard_upload(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let media_id = requested_media(req)?;
-    if !owns_upload(state, &media_id, &req.caller_username) {
-        return Err("Отменить можно только собственную незавершенную загрузку".to_string());
+    if discard(state, caller(state, req)?.user_id, media_id)? {
+        Ok(ok_response())
+    } else {
+        Err("Отменить можно только собственную незавершенную загрузку".to_string())
     }
-    wipe_media(state, &media_id);
-    state.pending_uploads.remove(&media_id);
-    Ok(ok_response())
 }
 
-pub fn wipe_media(state: &GatewayState, media_id: &[u8]) {
-    let Ok(id) = <[u8; 16]>::try_from(media_id) else {
-        return;
-    };
-    if let Err(e) = state.storage.delete_voice_media(state.tenant_id, id) {
-        tracing::error!(error = %e, "файл не удален с диска");
+fn discard(state: &GatewayState, owner: UserId, media_id: MediaId) -> Result<bool, String> {
+    let removed = state
+        .storage
+        .discard_media(state.tenant_id, media_id, owner)
+        .map_err(|e| save_failed(&e))?;
+    if let Some(media) = &removed {
+        state.media.removed(media, Some(media_id));
     }
+    Ok(removed.is_some())
 }
 
 /// Удаляет загрузки, которые так и не стали сообщением.
-pub fn purge_stale_uploads(state: &GatewayState) {
-    let now_ms = GatewayState::now_ms();
-    let stale: Vec<[u8; 16]> = state
-        .pending_uploads
-        .iter()
-        .filter(|upload| now_ms.saturating_sub(upload.started_ms) >= STALE_UPLOAD_MS)
-        .map(|upload| *upload.key())
-        .collect();
-    for id in stale {
-        wipe_media(state, &id);
-        state.pending_uploads.remove(&id);
+pub fn purge_stale_uploads(state: &GatewayState, now_ms: u64) {
+    for (owner, id) in state.media.stale(now_ms) {
+        match discard(state, owner, id) {
+            Ok(true) => {}
+            // Файл успели отправить
+            Ok(false) => state.media.attached(owner, id),
+            Err(e) => tracing::error!(error = %e, "брошенная загрузка не удалена"),
+        }
     }
 }

@@ -83,12 +83,22 @@ impl ServerConfig {
                 .map_err(|_| "CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE: ожидается число")?,
             None => defaults.auth_attempts_per_minute,
         };
+        let user_storage_bytes = match get("CRYPTOX_USER_STORAGE_MB") {
+            Some(raw) => raw
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .and_then(|megabytes| megabytes.checked_mul(1024 * 1024))
+                .ok_or("CRYPTOX_USER_STORAGE_MB: ожидается число мегабайт")?,
+            None => defaults.user_storage_bytes,
+        };
         Ok(Self {
             bind,
             options: StateOptions {
                 diagnostics: flag("CRYPTOX_ENABLE_DIAGNOSTICS"),
                 trust_proxy: flag("CRYPTOX_TRUST_PROXY"),
                 auth_attempts_per_minute,
+                user_storage_bytes,
                 ..defaults
             },
         })

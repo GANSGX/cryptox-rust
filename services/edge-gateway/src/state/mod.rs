@@ -4,6 +4,7 @@ mod account;
 mod account_keys;
 mod account_store;
 mod history_store;
+mod media_ledger;
 mod onboarding;
 mod server_secrets;
 
@@ -20,6 +21,7 @@ use cryptox_proto::TenantId;
 use cryptox_storage::{EncryptedStorageEngine, SecretName};
 use dashmap::DashMap;
 use key_log_svc::{KeyLog, KeyLogKeys};
+use media_ledger::MediaLedger;
 use server_secrets::ServerSecretStore;
 use std::{
     path::PathBuf,
@@ -28,6 +30,8 @@ use std::{
 };
 
 const L1_CACHE_ENTRIES: usize = 100_000;
+const DEFAULT_USER_STORAGE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const LOG_READS_PER_MINUTE: u32 = 300;
 const OPAQUE_SECRET: SecretName = *b"opaque-setup-v1 ";
 const DEVICE_SECRET: SecretName = *b"device-cookie-v1";
 const LOG_SIGNING_SECRET: SecretName = *b"keylog-sign-v1  ";
@@ -50,6 +54,8 @@ pub struct StateOptions {
     pub diagnostics: bool,
     /// Попыток входа, регистрации и восстановления в минуту с одного адреса.
     pub auth_attempts_per_minute: u32,
+    /// Сколько места под файлы получает один человек.
+    pub user_storage_bytes: u64,
     /// Брать адрес клиента из `X-Forwarded-For`. Включать только за своим прокси.
     pub trust_proxy: bool,
 }
@@ -61,6 +67,7 @@ impl StateOptions {
             storage,
             diagnostics: false,
             auth_attempts_per_minute: 60,
+            user_storage_bytes: DEFAULT_USER_STORAGE_BYTES,
             trust_proxy: false,
         }
     }
@@ -80,21 +87,18 @@ pub struct GatewayState {
     pub events: EventHub,
     pub sessions: SessionRegistry,
     pub device_marks: DeviceMarks,
-    /// Загрузки медиа, еще не приложенные к сообщению.
-    pub pending_uploads: DashMap<[u8; 16], PendingUpload>,
+    /// Место, занятое файлами.
+    pub media: MediaLedger,
     /// Разрешения задать новый пароль после входа по ключу восстановления.
     pub reset_tickets: DashMap<[u8; 32], ResetTicket>,
     pub auth_limiter: AttemptLimiter,
+    /// Чтение журнала ключей контролёрами.
+    pub log_limiter: AttemptLimiter,
     pub diagnostics: bool,
     pub trust_proxy: bool,
     pub auth_down: AtomicBool,
     pub directory_down: AtomicBool,
     pub presence_down: AtomicBool,
-}
-
-pub struct PendingUpload {
-    pub owner: String,
-    pub started_ms: u64,
 }
 
 pub struct ResetTicket {
@@ -131,6 +135,10 @@ impl GatewayState {
         };
         let key_log = KeyLog::open(Arc::clone(&storage), tenant_id, log_keys, Self::now_ms())
             .map_err(|e| format!("журнал ключей не открыт: {e}"))?;
+        let saved_media = storage
+            .load_all_media(tenant_id)
+            .map_err(|e| format!("не удалось прочитать список файлов: {e}"))?;
+        let media = MediaLedger::new(options.user_storage_bytes, saved_media);
         let state = Arc::new(Self {
             tenant_id,
             gateway,
@@ -143,9 +151,10 @@ impl GatewayState {
             events: EventHub::default(),
             sessions,
             device_marks,
-            pending_uploads: DashMap::new(),
+            media,
             reset_tickets: DashMap::new(),
             auth_limiter: AttemptLimiter::per_minute(options.auth_attempts_per_minute),
+            log_limiter: AttemptLimiter::per_minute(LOG_READS_PER_MINUTE),
             diagnostics: options.diagnostics,
             trust_proxy: options.trust_proxy,
             auth_down: AtomicBool::new(false),

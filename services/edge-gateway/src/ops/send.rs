@@ -48,10 +48,10 @@ pub fn send_message(state: &GatewayState, req: &ClientWireRequestProto) -> OpRes
     {
         return Err("Время на устройстве не совпадает с сервером, обновите страницу".to_string());
     }
-    media::check_attachable(state, chat.channel_id, envelope, &chat.caller.username)?;
+    media::check_attachable(state, chat.channel_id, envelope, chat.caller.user_id)?;
 
     let wire_len = state.deliver_message(&chat.caller, chat.channel_id, envelope)?;
-    media::finalize_uploads(state, envelope);
+    media::note_attached(state, envelope, chat.caller.user_id);
     // Сообщение уже доставлено, поэтому сбой здесь не отменяет отправку: список чатов
     // дополнится при следующем сообщении
     if let Err(e) = state.remember_chat(&chat.caller, &chat.peer) {
