@@ -12,11 +12,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use auth_vault_svc::{
-    AuthVaultError, AuthVaultService, ACCOUNT_LOCKOUT_DURATION_MS, LOGIN_CHALLENGE_TTL_MS,
+    ACCOUNT_LOCKOUT_DURATION_MS, AuthVaultError, AuthVaultService, LOGIN_CHALLENGE_TTL_MS,
 };
 use cryptox_core::{
-    Argon2Profile, ChatSession, CloudKeyVault, CryptoError, UserIdentity,
-    XChaCha20Poly1305Provider,
+    Argon2Profile, ChatSession, CloudKeyVault, CryptoError, UserIdentity, XChaCha20Poly1305Provider,
 };
 use cryptox_proto::{
     CipherSuiteId, DeviceId, DirectoryEntryProto, EncryptionPolicy, MessageId, ProtoError,
@@ -63,9 +62,8 @@ fn onboard_user(
     let bundle = identity.export_public_bundle().expect("bundle");
     let vault =
         CloudKeyVault::seal_to_cloud_blob(&identity, &[], password, 1, profile).expect("vault");
-    let auth_vk =
-        CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, profile)
-            .expect("vk");
+    let auth_vk = CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, profile)
+        .expect("vk");
 
     gw.auth_service()
         .register_user(RegisterUserRequest {
@@ -129,19 +127,33 @@ fn test_1_core_ratchet_sliding_window_replay_and_out_of_order_protection() {
     .expect("chat b");
 
     let env_1 = alice_chat
-        .encrypt_message(&alice, &XChaCha20Poly1305Provider, b"Transfer 500,000 RUB #1")
+        .encrypt_message(
+            &alice,
+            &XChaCha20Poly1305Provider,
+            b"Transfer 500,000 RUB #1",
+        )
         .expect("e1");
     let env_2 = alice_chat
-        .encrypt_message(&alice, &XChaCha20Poly1305Provider, b"Msg #2 (delayed in network)")
+        .encrypt_message(
+            &alice,
+            &XChaCha20Poly1305Provider,
+            b"Msg #2 (delayed in network)",
+        )
         .expect("e2");
     let env_3 = alice_chat
-        .encrypt_message(&alice, &XChaCha20Poly1305Provider, b"Msg #3 (arrives before #2)")
+        .encrypt_message(
+            &alice,
+            &XChaCha20Poly1305Provider,
+            b"Msg #3 (arrives before #2)",
+        )
         .expect("e3");
 
     // 1. Пакет #1 приходит штатно
-    assert!(bob_chat
-        .decrypt_message(&bob, &XChaCha20Poly1305Provider, &env_1)
-        .is_ok());
+    assert!(
+        bob_chat
+            .decrypt_message(&bob, &XChaCha20Poly1305Provider, &env_1)
+            .is_ok()
+    );
 
     // 2. АТАКА REPLAY НА ПАКЕТ #1: Хакер пересылает пакет #1 второй раз -> БЛОКИРОВКА!
     assert_eq!(
@@ -152,13 +164,17 @@ fn test_1_core_ratchet_sliding_window_replay_and_out_of_order_protection() {
     );
 
     // 3. Проверка Out-of-Order доставки: пакет #3 приходит РАНЬШЕ пакета #2
-    assert!(bob_chat
-        .decrypt_message(&bob, &XChaCha20Poly1305Provider, &env_3)
-        .is_ok());
+    assert!(
+        bob_chat
+            .decrypt_message(&bob, &XChaCha20Poly1305Provider, &env_3)
+            .is_ok()
+    );
     // Запоздавший пакет #2 попадает внутрь 64-шагового скользящего окна и успешно расшифровывается 1 раз:
-    assert!(bob_chat
-        .decrypt_message(&bob, &XChaCha20Poly1305Provider, &env_2)
-        .is_ok());
+    assert!(
+        bob_chat
+            .decrypt_message(&bob, &XChaCha20Poly1305Provider, &env_2)
+            .is_ok()
+    );
     // Но повторная отправка #2 или #3 мгновенно блокируется битовой маской окна!
     assert_eq!(
         bob_chat
@@ -180,8 +196,7 @@ fn test_2_future_2099_uuidv7_timestamp_poisoning_blocked_in_messaging_and_presen
     let tenant = TenantId::new_v7();
     let now_ms = 1_795_518_000_000;
 
-    let (_, _, alice_id, alice_token) =
-        onboard_user(&gw, tenant, "alice_time", b"Pass1", now_ms);
+    let (_, _, alice_id, alice_token) = onboard_user(&gw, tenant, "alice_time", b"Pass1", now_ms);
     let (_, _, bob_id, _) = onboard_user(&gw, tenant, "bob_time", b"Pass2", now_ms);
 
     let mut chat = ChatSession::establish_direct(
@@ -209,9 +224,9 @@ fn test_2_future_2099_uuidv7_timestamp_poisoning_blocked_in_messaging_and_presen
     );
     assert!(matches!(
         poison_presence.err(),
-        Some(PresenceError::Proto(
-            ProtoError::InvalidUuidV7OrTimestamp(_)
-        ))
+        Some(PresenceError::Proto(ProtoError::InvalidUuidV7OrTimestamp(
+            _
+        )))
     ));
 
     // 2. Попытка отправить конверт с `message_id` из 2099 года в `messaging-svc` -> БЛОКИРОВКА!
@@ -225,9 +240,9 @@ fn test_2_future_2099_uuidv7_timestamp_poisoning_blocked_in_messaging_and_presen
         .route_and_persist_envelope(&alice_token, env, now_ms);
     assert!(matches!(
         poison_msg.err(),
-        Some(MessagingError::Proto(
-            ProtoError::InvalidUuidV7OrTimestamp(_)
-        ))
+        Some(MessagingError::Proto(ProtoError::InvalidUuidV7OrTimestamp(
+            _
+        )))
     ));
 }
 
@@ -282,16 +297,14 @@ fn test_3_auth_brute_force_lockout_and_challenge_garbage_collection() {
         .auth_service()
         .issue_login_challenge(tenant, "victim_cfo", unlock_time)
         .expect("challenge after lockout expired");
-    let valid_req = CloudKeyVault::sign_login_challenge(
-        &ch_valid,
-        b"RealCfoPassword#2026",
-        DeviceId::new_v7(),
-    )
-    .expect("sign valid");
-    assert!(gw
-        .auth_service()
-        .verify_login_and_fetch_vault(&valid_req, unlock_time + 1)
-        .is_ok());
+    let valid_req =
+        CloudKeyVault::sign_login_challenge(&ch_valid, b"RealCfoPassword#2026", DeviceId::new_v7())
+            .expect("sign valid");
+    assert!(
+        gw.auth_service()
+            .verify_login_and_fetch_vault(&valid_req, unlock_time + 1)
+            .is_ok()
+    );
 
     // 4. Проверяем сборщик мусора протухших челленджей (`prune_expired_challenges`)
     let _ = gw
@@ -311,8 +324,7 @@ fn test_4_device_id_spoofing_and_gateway_rate_limiter_ddos_shield() {
 
     let (_, _alice_dev1, alice_id, alice_token) =
         onboard_user(&gw, tenant, "alice_dev_check", b"Pass1", now_ms);
-    let (_, _, bob_id, bob_token) =
-        onboard_user(&gw, tenant, "bob_normal_user", b"Pass2", now_ms);
+    let (_, _, bob_id, bob_token) = onboard_user(&gw, tenant, "bob_normal_user", b"Pass2", now_ms);
 
     let mut alice_chat = ChatSession::establish_direct(
         &alice_id,
@@ -378,11 +390,20 @@ fn test_4_device_id_spoofing_and_gateway_rate_limiter_ddos_shield() {
 
     // При этом соседний сотрудник Боб в ту же миллисекунду отправляет сообщение без малейших ограничений!
     let bob_env = bob_chat
-        .encrypt_message(&bob_id, &XChaCha20Poly1305Provider, b"Bob is unaffected by Alice spam")
+        .encrypt_message(
+            &bob_id,
+            &XChaCha20Poly1305Provider,
+            b"Bob is unaffected by Alice spam",
+        )
         .expect("bob enc");
-    assert!(gw
-        .handle_send_message_wire(&bob_token.to_wire_bytes(), &bob_env.to_wire_bytes(), now_ms + 50)
-        .is_ok());
+    assert!(
+        gw.handle_send_message_wire(
+            &bob_token.to_wire_bytes(),
+            &bob_env.to_wire_bytes(),
+            now_ms + 50
+        )
+        .is_ok()
+    );
 }
 
 #[test]

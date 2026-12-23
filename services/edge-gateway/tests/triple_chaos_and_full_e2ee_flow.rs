@@ -61,9 +61,8 @@ fn register_and_login(
     let bundle = identity.export_public_bundle().expect("bundle");
     let vault =
         CloudKeyVault::seal_to_cloud_blob(&identity, &[], password, 1, profile).expect("vault");
-    let auth_vk =
-        CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, profile)
-            .expect("vk");
+    let auth_vk = CloudKeyVault::derive_auth_verifying_key(password, &vault.argon2_salt, profile)
+        .expect("vk");
 
     gw.auth_service()
         .register_user(RegisterUserRequest {
@@ -207,8 +206,7 @@ fn test_idempotent_deduplication_elevator_bad_lte_and_sender_spoofing_blocked() 
     let tenant = TenantId::new_v7();
     let now_ms = 1_700_000_000_000;
 
-    let (_, alice_id, alice_token) =
-        register_and_login(&gw, tenant, "alice_lte", b"PassA", now_ms);
+    let (_, alice_id, alice_token) = register_and_login(&gw, tenant, "alice_lte", b"PassA", now_ms);
     let (_, bob_id, _bob_token) = register_and_login(&gw, tenant, "bob_lte", b"PassB", now_ms);
     let (_, _mallory_id, mallory_token) =
         register_and_login(&gw, tenant, "mallory_spoof", b"PassM", now_ms);
@@ -250,7 +248,13 @@ fn test_idempotent_deduplication_elevator_bad_lte_and_sender_spoofing_blocked() 
 
     // В истории чата должно быть СТРОГО 1 сообщение, а не 7 дублей!
     let history = gw
-        .handle_fetch_history(&alice_token, alice_chat.channel_id(), None, 50, now_ms + 100)
+        .handle_fetch_history(
+            &alice_token,
+            alice_chat.channel_id(),
+            None,
+            50,
+            now_ms + 100,
+        )
         .expect("history");
     assert_eq!(history.envelopes.len(), 1);
 
@@ -279,8 +283,7 @@ fn test_new_laptop_cloud_vault_and_cursor_history_full_sync() {
 
     let (_, alice_laptop1, alice_token1) =
         register_and_login(&gw, tenant, "alice_sync", alice_pass, now_ms);
-    let (_, bob_phone, bob_token) =
-        register_and_login(&gw, tenant, "bob_sync", b"BobPass", now_ms);
+    let (_, bob_phone, bob_token) = register_and_login(&gw, tenant, "bob_sync", b"BobPass", now_ms);
 
     let bob_bundle = bob_phone.export_public_bundle().expect("bob bundle");
     let alice_bundle = alice_laptop1.export_public_bundle().expect("alice bundle");
@@ -302,17 +305,33 @@ fn test_new_laptop_cloud_vault_and_cursor_history_full_sync() {
 
     // Алиса и Боб переписываются через `edge-gateway`
     let msg1 = alice_chat_laptop1
-        .encrypt_message(&alice_laptop1, &XChaCha20Poly1305Provider, b"Hello Bob from Laptop 1")
+        .encrypt_message(
+            &alice_laptop1,
+            &XChaCha20Poly1305Provider,
+            b"Hello Bob from Laptop 1",
+        )
         .expect("m1");
     let _ = gw
-        .handle_send_message_wire(&alice_token1.to_wire_bytes(), &msg1.to_wire_bytes(), now_ms + 10)
+        .handle_send_message_wire(
+            &alice_token1.to_wire_bytes(),
+            &msg1.to_wire_bytes(),
+            now_ms + 10,
+        )
         .expect("send m1");
 
     let msg2 = bob_chat_phone
-        .encrypt_message(&bob_phone, &XChaCha20Poly1305Provider, b"Hi Alice from Bob Phone")
+        .encrypt_message(
+            &bob_phone,
+            &XChaCha20Poly1305Provider,
+            b"Hi Alice from Bob Phone",
+        )
         .expect("m2");
     let _ = gw
-        .handle_send_message_wire(&bob_token.to_wire_bytes(), &msg2.to_wire_bytes(), now_ms + 20)
+        .handle_send_message_wire(
+            &bob_token.to_wire_bytes(),
+            &msg2.to_wire_bytes(),
+            now_ms + 20,
+        )
         .expect("send m2");
 
     // Ноутбук №1 Алисы сохраняет обновленный сейф с ключом чата Боба (версия 2) в облако `auth-vault-svc`
@@ -334,7 +353,8 @@ fn test_new_laptop_cloud_vault_and_cursor_history_full_sync() {
         .auth_service()
         .issue_login_challenge(tenant, "alice_sync", now_ms + 100)
         .expect("ch2");
-    let login_req = CloudKeyVault::sign_login_challenge(&ch, alice_pass, laptop2_dev).expect("sign2");
+    let login_req =
+        CloudKeyVault::sign_login_challenge(&ch, alice_pass, laptop2_dev).expect("sign2");
     let (token_laptop2, cloud_vault_blob) = gw
         .auth_service()
         .verify_login_and_fetch_vault(&login_req, now_ms + 101)
@@ -352,15 +372,29 @@ fn test_new_laptop_cloud_vault_and_cursor_history_full_sync() {
 
     // Новый ноутбук №2 запрашивает облачную историю у `edge-gateway` и мгновенно расшифровывает весь диалог!
     let cloud_history = gw
-        .handle_fetch_history(&token_laptop2, laptop2_chat.channel_id(), None, 50, now_ms + 105)
+        .handle_fetch_history(
+            &token_laptop2,
+            laptop2_chat.channel_id(),
+            None,
+            50,
+            now_ms + 105,
+        )
         .expect("fetch cloud history on laptop 2");
     assert_eq!(cloud_history.envelopes.len(), 2);
 
     let dec1 = laptop2_chat
-        .decrypt_message(&restored_alice, &XChaCha20Poly1305Provider, &cloud_history.envelopes[0])
+        .decrypt_message(
+            &restored_alice,
+            &XChaCha20Poly1305Provider,
+            &cloud_history.envelopes[0],
+        )
         .expect("dec1");
     let dec2 = laptop2_chat
-        .decrypt_message(&restored_alice, &XChaCha20Poly1305Provider, &cloud_history.envelopes[1])
+        .decrypt_message(
+            &restored_alice,
+            &XChaCha20Poly1305Provider,
+            &cloud_history.envelopes[1],
+        )
         .expect("dec2");
 
     assert_eq!(dec1.as_slice(), b"Hello Bob from Laptop 1");

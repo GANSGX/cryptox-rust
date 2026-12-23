@@ -26,11 +26,11 @@ use cryptox_proto::{
     UserId,
 };
 use edge_gateway::{
+    EdgeGateway,
     cluster_mesh::{
         CircuitState, DistributedRpcCluster, InternalRpcCommand, RpcMeshError,
         ZeroTrustClusterKeys, ZeroTrustRpcFrame,
     },
-    EdgeGateway,
 };
 use std::sync::Arc;
 use tokio::{io::AsyncWriteExt, net::TcpStream};
@@ -123,9 +123,11 @@ async fn test_1_distributed_multi_port_tcp_cluster_e2ee_routing_and_zero_trust_i
     let (gateway, _tenant, (alice_id, alice_tok, _), (bob_id, bob_tok, _)) =
         setup_gateway_and_two_users();
 
-    let cluster = DistributedRpcCluster::spawn_tcp_cluster(Arc::clone(&gateway))
-        .await
-        .expect("spawn tcp cluster");
+    let cluster = DistributedRpcCluster::spawn_tcp_cluster_with_clock(Arc::clone(&gateway), || {
+        1_780_000_005_000
+    })
+    .await
+    .expect("spawn tcp cluster");
 
     // 1. Проверяем, что все 3 микросервиса реально слушают РАЗНЫЕ сетевые TCP-порты
     let msg_port = cluster.messaging_node.listen_addr.port();
@@ -223,9 +225,11 @@ async fn test_1_distributed_multi_port_tcp_cluster_e2ee_routing_and_zero_trust_i
         ZeroTrustRpcFrame::seal_frame(&cluster.keys, "messaging-svc", &cmd_bytes, now_ms)
             .expect("valid frame");
     let replay_cache = dashmap::DashMap::new();
-    assert!(valid_frame
-        .open_and_verify(&cluster.keys, "messaging-svc", now_ms, Some(&replay_cache))
-        .is_ok());
+    assert!(
+        valid_frame
+            .open_and_verify(&cluster.keys, "messaging-svc", now_ms, Some(&replay_cache))
+            .is_ok()
+    );
     // Повтор того же фрейма -> ReplayOrClockSkewDetected!
     assert_eq!(
         valid_frame
@@ -252,9 +256,11 @@ async fn test_2_three_state_circuit_breaker_auto_trip_fail_fast_and_self_healing
     gateway.directory_circuit_breaker().configure(2, 100);
     gateway.presence_circuit_breaker().configure(2, 100);
 
-    let cluster = DistributedRpcCluster::spawn_tcp_cluster(Arc::clone(&gateway))
-        .await
-        .expect("spawn tcp cluster");
+    let cluster = DistributedRpcCluster::spawn_tcp_cluster_with_clock(Arc::clone(&gateway), || {
+        1_780_000_010_000
+    })
+    .await
+    .expect("spawn tcp cluster");
 
     assert_eq!(
         gateway.directory_circuit_breaker().state(),
@@ -270,19 +276,23 @@ async fn test_2_three_state_circuit_breaker_auto_trip_fail_fast_and_self_healing
     cluster.presence_node.set_node_alive(false);
 
     // Первые 2 сетевых запроса к `user-directory-svc` падают по TCP и размыкают предохранитель в `OPEN`!
-    assert!(cluster
-        .search_directory_over_tcp(&alice_tok.to_wire_bytes(), "@bob", 5, now_ms)
-        .await
-        .is_err());
+    assert!(
+        cluster
+            .search_directory_over_tcp(&alice_tok.to_wire_bytes(), "@bob", 5, now_ms)
+            .await
+            .is_err()
+    );
     assert_eq!(
         gateway.directory_circuit_breaker().state(),
         CircuitState::Closed
     );
 
-    assert!(cluster
-        .search_directory_over_tcp(&alice_tok.to_wire_bytes(), "@bob", 5, now_ms)
-        .await
-        .is_err());
+    assert!(
+        cluster
+            .search_directory_over_tcp(&alice_tok.to_wire_bytes(), "@bob", 5, now_ms)
+            .await
+            .is_err()
+    );
     assert_eq!(
         gateway.directory_circuit_breaker().state(),
         CircuitState::Open,
@@ -352,6 +362,9 @@ async fn test_2_three_state_circuit_breaker_auto_trip_fail_fast_and_self_healing
 
     // Проверяем, что экспортер Prometheus `/metrics` отражает все события и авто-исцеление
     let prom_text = gateway.render_prometheus_metrics(None);
-    assert!(prom_text.contains("cryptox_circuit_breaker_auto_heals_total{service=\"user_directory_svc\"} 1"));
+    assert!(
+        prom_text
+            .contains("cryptox_circuit_breaker_auto_heals_total{service=\"user_directory_svc\"} 1")
+    );
     assert!(prom_text.contains("cryptox_absorbed_sidecar_failures_total 3"));
 }
