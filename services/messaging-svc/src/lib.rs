@@ -17,7 +17,7 @@
 
 use auth_vault_svc::{AuthVaultError, AutonomousTokenVerifier};
 use cryptox_proto::{
-    ChannelHistoryPageProto, ChannelId, DeviceId, EncryptedEnvelope, MessageId, ProtoError,
+    ChannelHistoryPageProto, ChannelId, EncryptedEnvelope, MessageId, ProtoError,
     SendMessageAckProto, SignedSessionToken, TenantId, UserId,
 };
 use dashmap::DashMap;
@@ -36,10 +36,6 @@ pub const MAX_HISTORY_PAGE_LIMIT: usize = 100;
 
 /// Размер кольцевого буфера риалтайм-канала (`tokio::sync::broadcast`).
 pub const REALTIME_CHANNEL_CAPACITY: usize = 4096;
-
-/// Сколько свежих сообщений канала остается в памяти, когда полная история хранится на диске.
-const CACHED_MESSAGES_PER_CHANNEL: usize = 256;
-const MAX_CACHED_CHANNELS: usize = 20_000;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MessagingError {
@@ -71,21 +67,11 @@ impl ChannelTimelinePartition {
         }
     }
 
-    fn store(&self, id: MessageId, envelope: Arc<EncryptedEnvelope>, is_bounded: bool) {
-        let mut timeline = self
-            .timeline
+    fn store(&self, id: MessageId, envelope: Arc<EncryptedEnvelope>) {
+        self.timeline
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        timeline.insert(id, envelope);
-        if is_bounded && timeline.len() > CACHED_MESSAGES_PER_CHANNEL {
-            timeline.pop_first();
-        }
-    }
-
-    fn has_subscribers(&self) -> bool {
-        self.realtime_tx
-            .get()
-            .is_some_and(|tx| tx.receiver_count() > 0)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id, envelope);
     }
 }
 
@@ -95,8 +81,8 @@ pub struct MessagingService {
     dedup_index: DashMap<(TenantId, ChannelId, MessageId), u64>,
     /// Шардированная таблица каналов `(TenantId, ChannelId) -> Arc<ChannelTimelinePartition>`.
     channels: DashMap<(TenantId, ChannelId), Arc<ChannelTimelinePartition>>,
-    /// Память держит только свежие сообщения, полная история лежит на диске.
-    bounded_cache: AtomicBool,
+    /// История хранится в базе шлюза, здесь ее копия не нужна.
+    history_elsewhere: AtomicBool,
 }
 
 impl MessagingService {
@@ -106,17 +92,14 @@ impl MessagingService {
             verifier,
             dedup_index: DashMap::with_capacity(65_536),
             channels: DashMap::with_capacity(16_384),
-            bounded_cache: AtomicBool::new(false),
+            history_elsewhere: AtomicBool::new(false),
         }
     }
 
-    /// Ограничивает память. Включать, только если каждое сообщение сохраняется еще и на диск.
-    pub fn enable_bounded_cache(&self) {
-        self.bounded_cache.store(true, Ordering::Relaxed);
-    }
-
-    fn is_bounded(&self) -> bool {
-        self.bounded_cache.load(Ordering::Relaxed)
+    /// Не держать историю в памяти. Включать, только если каждое сообщение сохраняет
+    /// и отдает кто-то другой.
+    pub fn keep_history_elsewhere(&self) {
+        self.history_elsewhere.store(true, Ordering::Relaxed);
     }
 
     fn get_or_create_channel(
@@ -124,9 +107,6 @@ impl MessagingService {
         tenant_id: TenantId,
         channel_id: ChannelId,
     ) -> Arc<ChannelTimelinePartition> {
-        if self.is_bounded() && self.channels.len() >= MAX_CACHED_CHANNELS {
-            self.channels.retain(|_, part| part.has_subscribers());
-        }
         self.channels
             .entry((tenant_id, channel_id))
             .or_insert_with(|| Arc::new(ChannelTimelinePartition::new()))
@@ -165,17 +145,13 @@ impl MessagingService {
         let env_channel = ChannelId::from_slice(&envelope.channel_id)?;
         let env_msg_id = MessageId::from_slice(&envelope.message_id)?;
         let env_sender = UserId::from_slice(&envelope.sender_user_id)?;
-        let env_device = DeviceId::from_slice(&envelope.sender_device_id)?;
 
         // 1. Защита от отравления таймлайна чата датой из 2099 года (`UUIDv7 Future Timestamp Poisoning`)
         env_msg_id.validate_not_in_future(now_ms)?;
 
         // 2. Жесткая проверка Zero-Trust за константное время (`ct_eq_id`):
-        // отправитель не может подставить чужой `user_id`, чужой `tenant_id` ИЛИ чужой `device_id`!
-        if !env_tenant.ct_eq_id(&claims.tenant_id)
-            || !env_sender.ct_eq_id(&claims.user_id)
-            || !env_device.ct_eq_id(&claims.device_id)
-        {
+        // отправитель не может подставить чужой `user_id` или чужой `tenant_id`
+        if !env_tenant.ct_eq_id(&claims.tenant_id) || !env_sender.ct_eq_id(&claims.user_id) {
             return Err(MessagingError::SenderOrTenantSpoofing);
         }
 
@@ -202,14 +178,16 @@ impl MessagingService {
         }
 
         let arc_env = Arc::new(envelope);
-        let partition = self.get_or_create_channel(env_tenant, env_channel);
-
-        // 1. Записываем в упорядоченный UUIDv7 журнал облачной истории канала
-        partition.store(env_msg_id, arc_env.clone(), self.is_bounded());
-
-        // 2. Мгновенный неблокирующий fan-out всем онлайн-участникам чата
-        // (если онлайн-слушателей сейчас 0, ошибка SendError игнорируется — сообщение уже в истории)
-        if let Some(tx) = partition.realtime_tx.get() {
+        if !self.history_elsewhere.load(Ordering::Relaxed) {
+            self.get_or_create_channel(env_tenant, env_channel)
+                .store(env_msg_id, arc_env.clone());
+        }
+        // Ошибка означает лишь, что слушателей сейчас нет
+        if let Some(tx) = self
+            .channels
+            .get(&(env_tenant, env_channel))
+            .and_then(|partition| partition.realtime_tx.get().cloned())
+        {
             let _ = tx.send(arc_env);
         }
 
@@ -242,7 +220,7 @@ impl MessagingService {
         }
 
         let partition = self.get_or_create_channel(env_tenant, env_channel);
-        partition.store(env_msg_id, Arc::new(updated_envelope), self.is_bounded());
+        partition.store(env_msg_id, Arc::new(updated_envelope));
         Ok(())
     }
 
@@ -271,7 +249,7 @@ impl MessagingService {
     /// Курсорная выдача зашифрованной облачной истории чата по `UUIDv7` (`before_cursor`)
     /// за O(log N + limit) **без `OFFSET` и без `SELECT COUNT(*)`**.
     ///
-    /// Позволяет сотруднику, зашедшему с нового ноутбука (и открывшему `CloudKeyVault`),
+    /// Позволяет сотруднику, зашедшему с нового ноутбука,
     /// за доли миллисекунды подгрузить и расшифровать всю историю переписки.
     pub fn fetch_channel_history(
         &self,

@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 cryptox-proto = { path = "../../crates/cryptox-proto" }
-cryptox-core = { path = "../../crates/cryptox-core" }
+cryptox-e2ee = { path = "../../crates/cryptox-e2ee" }
 auth-vault-svc = { path = "../auth-vault-svc" }
 bytes.workspace = true
 prost.workspace = true

@@ -18,7 +18,7 @@
 mod error;
 
 use auth_vault_svc::AutonomousTokenVerifier;
-use cryptox_core::UserIdentity;
+use cryptox_e2ee::verify_public_keys;
 use cryptox_proto::{
     DirectoryEntryProto, PublicKeyBundle, SearchUsersResponse, SignedSessionToken, TenantId, UserId,
 };
@@ -130,7 +130,7 @@ impl UserDirectoryService {
         hasher.update(username.as_bytes());
         hasher.update(&bundle.key_version.to_le_bytes());
         hasher.update(&bundle.ed25519_verifying_key);
-        hasher.update(&bundle.x25519_public_key);
+        hasher.update(&bundle.sealing_public_key);
         hasher.update(&bundle.self_signature);
         *hasher.finalize().as_bytes()
     }
@@ -176,8 +176,8 @@ impl UserDirectoryService {
         let norm_username = Self::normalize_username(username)?;
 
         // 1. Криптографическая проверка самоподписи `PublicKeyBundle` (защита от MITM)
-        let (bundle_user_id, _, _) = UserIdentity::verify_peer_bundle(tenant_id, &bundle)?;
-        if bundle_user_id != user_id {
+        if verify_public_keys(&bundle)? != (tenant_id, user_id) || bundle.username != norm_username
+        {
             return Err(DirectoryError::UnauthorizedKeyPublish);
         }
 
@@ -346,29 +346,5 @@ impl UserDirectoryService {
             entries: results,
             tenant_transparency_head: head.to_vec(),
         })
-    }
-
-    /// Клиентская проверка полученной из `user-directory-svc` карточки `DirectoryEntryProto`:
-    /// гарантирует, что сервер каталога не подменил `PublicKeyBundle` сотрудника на MITM-ключ.
-    pub fn verify_client_received_entry(
-        expected_tenant: TenantId,
-        entry: &DirectoryEntryProto,
-    ) -> Result<PublicKeyBundle, DirectoryError> {
-        let entry_tenant = TenantId::from_slice(&entry.tenant_id)?;
-        if entry_tenant != expected_tenant {
-            return Err(DirectoryError::UnauthorizedKeyPublish);
-        }
-        let entry_user = UserId::from_slice(&entry.user_id)?;
-        let bundle = entry
-            .public_key_bundle
-            .as_ref()
-            .ok_or(DirectoryError::UserNotFound)?
-            .clone();
-
-        let (verified_uid, _, _) = UserIdentity::verify_peer_bundle(expected_tenant, &bundle)?;
-        if verified_uid != entry_user || entry.transparency_log_hash.len() != 32 {
-            return Err(DirectoryError::UnauthorizedKeyPublish);
-        }
-        Ok(bundle)
     }
 }

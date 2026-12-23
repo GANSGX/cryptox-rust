@@ -1,7 +1,7 @@
 //! Ошибки каталога.
 
 use auth_vault_svc::AuthVaultError;
-use cryptox_core::CryptoError;
+use cryptox_e2ee::E2eeError;
 use cryptox_proto::ProtoError;
 use thiserror::Error;
 
@@ -11,7 +11,7 @@ pub enum DirectoryError {
     Proto(#[from] ProtoError),
 
     #[error("криптографическая ошибка пакета ключей: {0}")]
-    Crypto(#[from] CryptoError),
+    Crypto(#[from] E2eeError),
 
     #[error("ошибка авторизации токена: {0}")]
     Auth(#[from] AuthVaultError),

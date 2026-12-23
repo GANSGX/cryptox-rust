@@ -7,12 +7,41 @@
 //! 2. Префиксный поиск (`search_by_prefix("@emp_042...")` по дереву на 100 000 человек — 200 000 запросов).
 
 use auth_vault_svc::AuthVaultService;
-use cryptox_core::{Argon2Profile, CloudKeyVault, UserIdentity};
+use cryptox_e2ee::{AccountKeys, password::Enrollment};
 use cryptox_proto::{
-    CipherSuiteId, DeviceId, PublicKeyBundle, RegisterUserRequest, TenantId, UserId,
+    CredentialKind, DeviceId, RegisterUserRequest, SignedSessionToken, TenantId, UserId,
 };
 use std::time::Instant;
 use user_directory_svc::UserDirectoryService;
+
+/// Запись входа одна на всех: настоящая установка пароля намеренно медленная.
+#[allow(clippy::expect_used)]
+fn shared_record(auth: &AuthVaultService, keys: &AccountKeys) -> Vec<u8> {
+    let kind = CredentialKind::Password;
+    let (enrollment, request) = Enrollment::start(kind, "BenchPass#907").expect("start");
+    let reply = auth
+        .start_enrollment(&keys.public().username, kind, &request)
+        .expect("reply");
+    enrollment.finish(keys, &reply).expect("finish").record
+}
+
+#[allow(clippy::expect_used)]
+fn onboard(
+    auth: &AuthVaultService,
+    keys: &AccountKeys,
+    record: &[u8],
+    now_ms: u64,
+) -> SignedSessionToken {
+    let (tenant, user) = auth
+        .register_user(&RegisterUserRequest {
+            public_key_bundle: Some(keys.public().clone()),
+            password_record: record.to_vec(),
+            recovery_record: record.to_vec(),
+        })
+        .expect("register");
+    auth.mint_session_token(tenant, user, DeviceId::new_v7(), now_ms)
+        .expect("token")
+}
 
 #[allow(clippy::expect_used)]
 fn main() {
@@ -25,48 +54,10 @@ fn main() {
     let tenant = TenantId::new_v7();
     let now_ms = 1_700_000_000_000;
 
-    // Регистрируем одного активного сотрудника-искателя, чтобы получить боевой SignedSessionToken
-    let searcher_id = UserId::new_v7();
-    let searcher_dev = DeviceId::new_v7();
-    let fast_profile = Argon2Profile {
-        m_cost_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
-    };
-    let searcher_identity = UserIdentity::generate(
-        tenant,
-        searcher_id,
-        searcher_dev,
-        CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-        1,
-    );
-    let template_bundle: PublicKeyBundle =
-        searcher_identity.export_public_bundle().expect("bundle");
-    let vault =
-        CloudKeyVault::seal_to_cloud_blob(&searcher_identity, &[], b"Pass", 1, fast_profile)
-            .expect("vault");
-    let auth_vk =
-        CloudKeyVault::derive_auth_verifying_key(b"Pass", &vault.argon2_salt, fast_profile)
-            .expect("vk");
-
-    auth_svc
-        .register_user(RegisterUserRequest {
-            tenant_id: tenant.to_vec(),
-            user_id: searcher_id.to_vec(),
-            username: "searcher_admin".to_string(),
-            auth_verifying_key: auth_vk.to_vec(),
-            public_key_bundle: Some(template_bundle.clone()),
-            initial_vault_blob: Some(vault),
-        })
-        .expect("reg");
-
-    let ch = auth_svc
-        .issue_login_challenge(tenant, "searcher_admin", now_ms)
-        .expect("ch");
-    let req = CloudKeyVault::sign_login_challenge(&ch, b"Pass", searcher_dev).expect("sign");
-    let (token, _) = auth_svc
-        .verify_login_and_fetch_vault(&req, now_ms + 1)
-        .expect("login");
+    // Сотрудник, от имени которого идет поиск
+    let searcher = AccountKeys::generate(tenant, "searcher_admin", now_ms);
+    let record = shared_record(&auth_svc, &searcher);
+    let token = onboard(&auth_svc, &searcher, &record, now_ms);
 
     // ------------------------------------------------------------------
     // ЗАГРУЗКА 100 000 УНИКАЛЬНЫХ СОТРУДНИКОВ В КАТАЛОГ КОМПАНИИ
@@ -74,23 +65,12 @@ fn main() {
     // и криптографически подписанный `Ed25519` `PublicKeyBundle`!
     // ------------------------------------------------------------------
     let total_employees: usize = 100_000;
-    let base_identity = UserIdentity::generate(
-        tenant,
-        UserId::new_v7(),
-        DeviceId::new_v7(),
-        CipherSuiteId::X25519XChaCha20Poly1305Blake3,
-        1,
-    );
-    let base_bundle = base_identity.export_public_bundle().expect("base bundle");
-
     let start_populate = Instant::now();
     std::thread::scope(|s| {
         let num_threads = 8;
         let chunk = total_employees / num_threads;
         for t in 0..num_threads {
             let dir_ref = &dir_svc;
-            let base_id_ref = &base_identity;
-            let base_b_ref = &base_bundle;
             s.spawn(move || {
                 let start_idx = t * chunk;
                 let end_idx = if t + 1 == num_threads {
@@ -99,17 +79,12 @@ fn main() {
                     (t + 1) * chunk
                 };
                 for i in start_idx..end_idx {
-                    let uid = UserId::new_v7();
                     let username = format!("emp_{i:06}");
                     let display_name = format!("Employee #{i}");
-
-                    let mut bundle = base_b_ref.clone();
-                    bundle.user_id = uid.to_vec();
-                    bundle.key_version = 1;
-                    let sig = base_id_ref
-                        .sign(&bundle.canonical_signing_bytes())
-                        .expect("sign bundle");
-                    bundle.self_signature = sig.to_vec();
+                    let bundle = AccountKeys::generate(tenant, &username, now_ms)
+                        .public()
+                        .clone();
+                    let uid = UserId::from_slice(&bundle.user_id).expect("id");
 
                     dir_ref
                         .upsert_verified_entry(tenant, uid, &username, &display_name, bundle)
