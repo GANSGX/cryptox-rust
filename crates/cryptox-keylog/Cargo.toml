@@ -1,0 +1,21 @@
+[package]
+name = "cryptox-keylog"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Проверка открытого журнала ключей: для приложения и независимого контролёра"
+
+[dependencies]
+cryptox-proto = { path = "../cryptox-proto" }
+akd.workspace = true
+akd_core.workspace = true
+ct-merkle.workspace = true
+ed25519-dalek.workspace = true
+pollster.workspace = true
+protobuf.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
