@@ -40,7 +40,7 @@ impl ServerConfig {
                 load_or_create_key(&file, &path)?
             }
         };
-        let defaults = StateOptions::default();
+        let defaults = StateOptions::new(StorageOptions { path, root_key });
         let auth_attempts_per_minute = match get("CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE") {
             Some(raw) => raw
                 .trim()
@@ -51,11 +51,8 @@ impl ServerConfig {
         Ok(Self {
             bind,
             options: StateOptions {
-                storage: Some(StorageOptions { path, root_key }),
-                demo_accounts: flag("CRYPTOX_DEMO_ACCOUNTS"),
                 diagnostics: flag("CRYPTOX_ENABLE_DIAGNOSTICS"),
                 trust_proxy: flag("CRYPTOX_TRUST_PROXY"),
-                e2ee_preview: flag("CRYPTOX_ENABLE_E2EE_PREVIEW"),
                 auth_attempts_per_minute,
                 ..defaults
             },
@@ -126,9 +123,9 @@ mod tests {
             let path = db.to_str().unwrap().to_string();
             ServerConfig::load(|name| (name == "CRYPTOX_DB_PATH").then(|| path.clone()))
         };
-        let first = load().unwrap().options.storage.unwrap().root_key;
+        let first = load().unwrap().options.storage.root_key;
         assert_ne!(first, [0u8; 32]);
-        assert_eq!(load().unwrap().options.storage.unwrap().root_key, first);
+        assert_eq!(load().unwrap().options.storage.root_key, first);
 
         fs::write(&db, b"data").unwrap();
         fs::remove_file(default_key_path(&db)).unwrap();
@@ -141,7 +138,6 @@ mod tests {
         let config =
             ServerConfig::load(|n| (n == "CRYPTOX_STORAGE_KEY").then(|| "ab".repeat(32))).unwrap();
         assert!(config.bind.ip().is_loopback());
-        assert!(!config.options.demo_accounts);
         assert!(!config.options.diagnostics);
         assert!(!config.options.trust_proxy);
         assert!(ServerConfig::load(|n| (n == "CRYPTOX_STORAGE_KEY").then(|| "zz".into())).is_err());

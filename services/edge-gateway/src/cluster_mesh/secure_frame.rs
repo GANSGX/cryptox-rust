@@ -1,8 +1,11 @@
 //! Зашифрованный и подписанный кадр между узлами с защитой от повтора.
 
 use super::{MAX_RPC_CLOCK_SKEW_MS, MAX_RPC_REPLAY_CACHE_ENTRIES, RpcMeshError};
-use cryptox_core::{CryptoProvider, XChaCha20Poly1305Provider};
-use cryptox_proto::{MessageId, ZeroTrustRpcFrameProto};
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+};
+use cryptox_proto::{MessageId, NONCE_LEN, ZeroTrustRpcFrameProto};
 use dashmap::DashMap;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use prost::Message;
@@ -78,10 +81,16 @@ impl ZeroTrustRpcFrame {
     ) -> Result<Self, RpcMeshError> {
         let req_id = *MessageId::new_v7().as_bytes();
         let aad = Self::canonical_aad(&req_id, now_ms, target_service);
-        let provider = XChaCha20Poly1305Provider;
-        let nonce = provider.generate_nonce();
-        let ciphertext = provider
-            .seal(&keys.cluster_aead_key, &nonce, &aad, plaintext_payload)
+        let mut nonce = vec![0u8; NONCE_LEN];
+        OsRng.fill_bytes(&mut nonce);
+        let ciphertext = XChaCha20Poly1305::new((&keys.cluster_aead_key).into())
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext_payload,
+                    aad: &aad,
+                },
+            )
             .map_err(|_| RpcMeshError::ZeroTrustAuthFailed)?;
 
         let transcript = Self::signing_transcript(&aad, &nonce, &ciphertext);
@@ -134,9 +143,17 @@ impl ZeroTrustRpcFrame {
             .map_err(|_| RpcMeshError::ZeroTrustAuthFailed)?;
 
         // 3. Расшифровка XChaCha20-Poly1305 с проверкой тега Poly1305 и AAD
-        let provider = XChaCha20Poly1305Provider;
-        let plaintext = provider
-            .open(&keys.cluster_aead_key, &self.nonce, &aad, &self.ciphertext)
+        if self.nonce.len() != NONCE_LEN {
+            return Err(RpcMeshError::ZeroTrustAuthFailed);
+        }
+        let plaintext = XChaCha20Poly1305::new((&keys.cluster_aead_key).into())
+            .decrypt(
+                XNonce::from_slice(&self.nonce),
+                Payload {
+                    msg: &self.ciphertext,
+                    aad: &aad,
+                },
+            )
             .map_err(|_| RpcMeshError::ZeroTrustAuthFailed)?;
 
         // 4. Фиксируем request_id в кэше повторов только ПОСЛЕ успешной крипто-проверки (RFC 4303)
@@ -154,7 +171,7 @@ impl ZeroTrustRpcFrame {
             }
         }
 
-        Ok(plaintext.to_vec())
+        Ok(plaintext)
     }
 
     /// Сериализует фрейм в 100% бинарный Protobuf (`ZeroTrustRpcFrameProto` через `prost`).

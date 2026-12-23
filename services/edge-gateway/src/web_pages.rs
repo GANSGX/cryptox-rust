@@ -34,13 +34,24 @@ fn script_hashes(html: &str) -> String {
     sources
 }
 
+fn etag_of(content: &[u8]) -> String {
+    format!("\"{}\"", blake3::hash(content).to_hex())
+}
+
+fn is_cached(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains(etag.trim_matches('"')))
+}
+
 impl Page {
     fn new(html: &'static str) -> Self {
         Self {
             html,
-            etag: format!("\"{}\"", blake3::hash(html.as_bytes()).to_hex()),
+            etag: etag_of(html.as_bytes()),
             csp: format!(
-                "default-src 'none'; script-src{}; style-src 'unsafe-inline'; \
+                "default-src 'none'; script-src{} 'wasm-unsafe-eval'; style-src 'unsafe-inline'; \
                  img-src 'self' data: blob:; media-src 'self' blob:; font-src data:; \
                  connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
                 script_hashes(html)
@@ -49,11 +60,7 @@ impl Page {
     }
 
     fn respond(&self, headers: &HeaderMap) -> Response {
-        let is_cached = headers
-            .get(header::IF_NONE_MATCH)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.contains(self.etag.trim_matches('"')));
-        let mut resp = if is_cached {
+        let mut resp = if is_cached(headers, &self.etag) {
             StatusCode::NOT_MODIFIED.into_response()
         } else {
             Html(self.html).into_response()
@@ -82,6 +89,23 @@ pub async fn serve_messenger(headers: HeaderMap) -> Response {
 
 pub async fn serve_status(headers: HeaderMap) -> Response {
     STATUS.respond(&headers)
+}
+
+/// Модуль шифрования для браузера.
+pub async fn serve_e2ee_module(headers: HeaderMap) -> Response {
+    static MODULE: &[u8] = include_bytes!("e2ee.wasm");
+    static ETAG: LazyLock<String> = LazyLock::new(|| etag_of(MODULE));
+    let mut resp = if is_cached(&headers, &ETAG) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(header::CONTENT_TYPE, "application/wasm")], MODULE).into_response()
+    };
+    if let Ok(etag) = HeaderValue::from_str(&ETAG) {
+        resp.headers_mut().insert(header::ETAG, etag);
+    }
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp
 }
 
 pub async fn security_headers(req: Request, next: Next) -> Response {
@@ -117,7 +141,7 @@ mod tests {
     fn every_inline_script_is_listed_in_csp() {
         for page in [&MESSENGER, &STATUS] {
             assert!(page.csp.contains("'sha256-"), "{}", page.csp);
-            assert!(!page.csp.contains("unsafe-eval"));
+            assert!(!page.csp.contains("'unsafe-eval'"));
         }
         let hashes = script_hashes("<script>a</script><p></p><script type=\"module\">b</script>");
         assert_eq!(hashes.matches("sha256-").count(), 2);

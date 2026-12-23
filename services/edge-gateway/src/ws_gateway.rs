@@ -60,11 +60,11 @@ fn touch_presence(state: &GatewayState, username: &str) {
     state
         .last_seen_by_username
         .insert(username.to_string(), now_ms);
-    if let Some(enclave) = state.enclave(username) {
+    if let Some(account) = state.account(username) {
         let _ = state
             .gateway
             .presence_service()
-            .heartbeat_online(&enclave.active_token(), now_ms);
+            .heartbeat_online(&account.active_token(), now_ms);
     }
 }
 

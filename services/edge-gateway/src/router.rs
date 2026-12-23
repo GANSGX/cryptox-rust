@@ -1,9 +1,9 @@
 //! Маршруты HTTP и запуск сервера.
 
 use crate::{
-    client_wire_auth::api_client_wire_protobuf, diagnostics, json_api, json_auth_api,
-    ops::purge_stale_uploads, rpc_api::api_protobuf_rpc, session_auth::api_auth_logout,
-    state::GatewayState, status_api, web_pages, ws_gateway::ws_upgrade_handler,
+    client_wire_auth::api_client_wire_protobuf, diagnostics, ops::purge_stale_uploads,
+    rpc_api::api_protobuf_rpc, session_auth::api_auth_logout, state::GatewayState, status_api,
+    web_pages, ws_gateway::ws_upgrade_handler,
 };
 use axum::{
     Router,
@@ -21,7 +21,7 @@ use std::{
 use tokio::net::TcpListener;
 use tower_http::{compression::CompressionLayer, timeout::TimeoutLayer};
 
-/// Самый большой запрос: фрагмент медиа 128 КБ с описанием.
+/// Самый большой запрос: личные данные аккаунта или фрагмент файла.
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(600);
@@ -33,6 +33,7 @@ pub fn build_app_router(state: Arc<GatewayState>) -> Router {
         .route("/", get(web_pages::serve_messenger))
         .route("/auth", get(web_pages::serve_messenger))
         .route("/status", get(web_pages::serve_status))
+        .route("/e2ee.wasm", get(web_pages::serve_e2ee_module))
         .layer(CompressionLayer::new());
 
     let mut router = Router::new()
@@ -43,30 +44,11 @@ pub fn build_app_router(state: Arc<GatewayState>) -> Router {
         .route("/metrics", get(status_api::api_prometheus_metrics))
         .route("/rpc/v1/client-wire", post(api_client_wire_protobuf))
         .route("/api/status/overview", get(status_api::api_status_overview))
-        .route("/api/state", get(json_api::api_get_state))
-        .route("/api/register", post(json_auth_api::api_register_user))
-        .route("/api/auth/login", post(json_auth_api::api_auth_login))
-        .route("/api/auth/logout", post(api_auth_logout))
-        .route(
-            "/api/auth/recover-password",
-            post(json_auth_api::api_auth_recover_password),
-        )
-        .route(
-            "/api/cloud-sync-new-device",
-            post(json_api::api_cloud_sync_new_device),
-        )
-        .route("/api/search", get(json_api::api_search_users))
-        .route("/api/chat/send", post(json_api::api_send_message))
-        .route("/api/chat/history", get(json_api::api_chat_history))
-        .route("/api/chat/mark-read", post(json_api::api_mark_chat_read));
+        .route("/api/auth/logout", post(api_auth_logout));
 
     if state.diagnostics {
         router = router
             .route("/rpc/v1/protobuf", post(api_protobuf_rpc))
-            .route(
-                "/api/status/probe-hotpath",
-                post(diagnostics::api_status_probe_hotpath),
-            )
             .route(
                 "/api/status/simulate-attack",
                 post(diagnostics::api_status_simulate_attack),
@@ -94,12 +76,7 @@ async fn run_maintenance(state: Weak<GatewayState>) {
             return;
         };
         let done = crate::ops::run_blocking(&state, |state| {
-            let now_ms = GatewayState::now_ms();
-            state.sessions.purge_expired(now_ms);
-            let _ = state
-                .gateway
-                .auth_service()
-                .prune_expired_challenges(now_ms);
+            state.purge_expired(GatewayState::now_ms());
             purge_stale_uploads(state);
         });
         if done.await.is_err() {

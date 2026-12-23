@@ -42,9 +42,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
     let ServerConfig { bind, options } = ServerConfig::load(|name| std::env::var(name).ok())?;
-    if options.demo_accounts {
-        tracing::warn!("включены демо-аккаунты с общеизвестным паролем, только для разработки");
-    }
     if options.diagnostics {
         tracing::warn!("включена имитация сбоев, только для разработки");
     }
