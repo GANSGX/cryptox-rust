@@ -103,7 +103,7 @@ export const ChatSearchDropdown: React.FC<ChatSearchDropdownProps> = ({
                   const isActiveMatch = idx === activeSearchMatchIdx;
                   return (
                     <motion.button
-                      key={`sr-${item.message_id_short}-${item.ratchet_step}-${idx}`}
+                      key={`sr-${item.message_id}`}
                       type="button"
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}

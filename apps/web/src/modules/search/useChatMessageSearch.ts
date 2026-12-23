@@ -1,15 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  callClientWireProtobuf,
-  ClientWireOp,
-  type ClientDecryptedMessageItem,
-} from "../../lib/protoWire";
+import { matchesSearch, searchChat, type DateRange } from "../../lib/chatSearch";
+import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { useSearchCalendar, type CalendarSelection } from "./useSearchCalendar";
 
 const RESULTS_PAGE = 20;
 
 export interface UseChatMessageSearchParams {
-  activeUsername: string;
   selectedPeer: string;
   messages: ClientDecryptedMessageItem[];
   /** Догружает историю до сообщения, если его еще нет в ленте. */
@@ -18,7 +14,6 @@ export interface UseChatMessageSearchParams {
 }
 
 export function useChatMessageSearch({
-  activeUsername,
   selectedPeer,
   messages,
   onLoadUntil,
@@ -30,7 +25,6 @@ export function useChatMessageSearch({
   const [chatSearchResults, setChatSearchResults] = useState<
     ClientDecryptedMessageItem[]
   >([]);
-  const [chatSearchHasMore, setChatSearchHasMore] = useState<boolean>(false);
   const [chatSearchNextCursor, setChatSearchNextCursor] = useState<string>("");
   const [chatSearchLoading, setChatSearchLoading] = useState<boolean>(false);
   const [chatSearchLoadingMore, setChatSearchLoadingMore] =
@@ -42,137 +36,91 @@ export function useChatMessageSearch({
 
   const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
   const searchSeqRef = useRef<number>(0);
-  const activeUserRef = useRef<string>(activeUsername);
   const selectedPeerRef = useRef<string>(selectedPeer);
   const messagesRef = useRef<ClientDecryptedMessageItem[]>(messages);
 
-  activeUserRef.current = activeUsername;
   selectedPeerRef.current = selectedPeer;
   messagesRef.current = messages;
+
+  /** Убирает результаты и останавливает поиск, который еще идет. */
+  const dropResults = useCallback(() => {
+    searchSeqRef.current += 1;
+    setChatSearchLoading(false);
+    setChatSearchLoadingMore(false);
+    setChatSearchResults([]);
+    setChatSearchNextCursor("");
+    setActiveSearchMatchIdx(-1);
+  }, []);
 
   const resetSearchForNewPeer = useCallback(() => {
     setChatSearchOpen(false);
     setSearchDropdownOpen(true);
     setChatSearchQuery("");
-    setChatSearchResults([]);
-    setChatSearchHasMore(false);
-    setChatSearchNextCursor("");
-    setActiveSearchMatchIdx(-1);
+    dropResults();
     closeAndClearDates();
-  }, [closeAndClearDates]);
+  }, [closeAndClearDates, dropResults]);
 
   useEffect(() => {
     resetSearchForNewPeer();
   }, [selectedPeer, resetSearchForNewPeer]);
 
+  /** Ищет с конца переписки или, если задан `before`, продолжает прошлый поиск. */
   const runChatMessageSearch = useCallback(
-    async (
-      query: string,
-      dateRange: { fromMs: number; toMs: number } | null,
-      cursorShort: string,
-      append: boolean
-    ) => {
+    async (text: string, range: DateRange | null, before: string) => {
       const peer = selectedPeerRef.current;
-      const caller = activeUserRef.current;
-      if (!peer || !caller) return;
-      if (!query.trim() && !dateRange) {
-        setChatSearchResults([]);
-        setChatSearchHasMore(false);
-        setChatSearchNextCursor("");
-        setActiveSearchMatchIdx(-1);
-        return;
-      }
+      if (!peer) return;
+      searchSeqRef.current += 1;
+      const seq = searchSeqRef.current;
+      const isStale = () => seq !== searchSeqRef.current;
 
-      const seq = ++searchSeqRef.current;
-      if (append) {
+      if (before) {
         setChatSearchLoadingMore(true);
       } else {
         setChatSearchLoading(true);
-        const qLower = query.trim().toLowerCase();
-        const instantMatches = messagesRef.current
-          .filter((m) => {
-            if (qLower && !m.decrypted_text.toLowerCase().includes(qLower)) {
-              return false;
-            }
-            if (
-              dateRange &&
-              (m.timestamp_ms < dateRange.fromMs ||
-                m.timestamp_ms > dateRange.toMs)
-            ) {
-              return false;
-            }
-            return true;
-          })
-          .slice()
-          .reverse()
-          .slice(0, RESULTS_PAGE);
-        if (instantMatches.length > 0) {
-          setChatSearchResults(instantMatches);
-          setActiveSearchMatchIdx(0);
-        }
+        // Совпадения из открытой части чата видны сразу, не дожидаясь остальной истории
+        const instant = messagesRef.current.filter((m) => matchesSearch(m, text, range));
+        setChatSearchResults(instant.reverse().slice(0, RESULTS_PAGE));
+        setActiveSearchMatchIdx(instant.length > 0 ? 0 : -1);
       }
 
       try {
-        const resp = await callClientWireProtobuf({
-          op: ClientWireOp.SearchChatMessages,
-          caller_username: caller,
-          peer_username: peer,
-          search_query: query.trim(),
-          date_from_ms: dateRange?.fromMs ?? 0,
-          date_to_ms: dateRange?.toMs ?? 0,
-          before_message_id_short: cursorShort,
-          limit: RESULTS_PAGE,
-        });
-        if (seq !== searchSeqRef.current) return;
-        if (resp.ok) {
-          setChatSearchResults((prev) =>
-            append ? [...prev, ...resp.messages] : resp.messages
-          );
-          setChatSearchHasMore(resp.has_more);
-          setChatSearchNextCursor(resp.next_before_message_id_short);
-          if (!append) {
-            setActiveSearchMatchIdx(resp.messages.length > 0 ? 0 : -1);
-          }
-        }
+        const page = await searchChat({ peer, text, range, before, limit: RESULTS_PAGE, isStale });
+        if (isStale()) return;
+        setChatSearchResults((prev) => (before ? [...prev, ...page.messages] : page.messages));
+        setChatSearchNextCursor(page.nextBefore);
+        if (!before) setActiveSearchMatchIdx(page.messages.length > 0 ? 0 : -1);
+      } catch {
+        // Остаются совпадения из открытой части чата
       } finally {
-        if (seq === searchSeqRef.current) {
+        if (!isStale()) {
           setChatSearchLoading(false);
           setChatSearchLoadingMore(false);
         }
       }
     },
-    []
+    [],
   );
 
   useEffect(() => {
     if (!chatSearchOpen) return;
     if (!chatSearchQuery.trim() && !appliedDateRange) {
-      setChatSearchResults([]);
-      setChatSearchHasMore(false);
-      setChatSearchNextCursor("");
-      setActiveSearchMatchIdx(-1);
+      dropResults();
       return;
     }
     const timer = window.setTimeout(() => {
-      void runChatMessageSearch(chatSearchQuery, appliedDateRange, "", false);
+      void runChatMessageSearch(chatSearchQuery, appliedDateRange, "");
     }, 100);
     return () => window.clearTimeout(timer);
-  }, [chatSearchOpen, chatSearchQuery, appliedDateRange, runChatMessageSearch]);
+  }, [chatSearchOpen, chatSearchQuery, appliedDateRange, dropResults, runChatMessageSearch]);
 
   const handleSearchDropdownScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     if (
       el.scrollTop + el.clientHeight >= el.scrollHeight - 60 &&
-      chatSearchHasMore &&
       !chatSearchLoadingMore &&
       chatSearchNextCursor
     ) {
-      void runChatMessageSearch(
-        chatSearchQuery,
-        appliedDateRange,
-        chatSearchNextCursor,
-        true
-      );
+      void runChatMessageSearch(chatSearchQuery, appliedDateRange, chatSearchNextCursor);
     }
   };
 
@@ -194,7 +142,7 @@ export function useChatMessageSearch({
     async (msg: ClientDecryptedMessageItem, idx?: number) => {
       if (typeof idx === "number") setActiveSearchMatchIdx(idx);
       setSearchDropdownOpen(false);
-      await jumpToMessage(msg.message_id_short);
+      await jumpToMessage(msg.message_id);
     },
     [jumpToMessage],
   );
@@ -234,7 +182,7 @@ export function useChatMessageSearch({
   const clearSearch = () => {
     setChatSearchQuery("");
     setAppliedDateRange(null);
-    setChatSearchResults([]);
+    dropResults();
     setSearchDropdownOpen(true);
     chatSearchInputRef.current?.focus();
   };
@@ -246,20 +194,14 @@ export function useChatMessageSearch({
     setSearchDropdownOpen(!jumpsToDay);
     if (!jumpsToDay) return;
     const peer = selectedPeerRef.current;
-    const resp = await callClientWireProtobuf({
-      op: ClientWireOp.SearchChatMessages,
-      caller_username: activeUserRef.current,
-      peer_username: peer,
-      date_from_ms: range.fromMs,
-      date_to_ms: range.toMs,
-      limit: RESULTS_PAGE,
-    });
-    if (!resp.ok || selectedPeerRef.current !== peer) return;
-    setChatSearchResults(resp.messages);
-    setChatSearchHasMore(resp.has_more);
-    setChatSearchNextCursor(resp.next_before_message_id_short);
-    if (resp.messages.length > 0) {
-      await jumpToSearchResult(resp.messages[0], 0);
+    const isStale = () => selectedPeerRef.current !== peer;
+    const day = { peer, text: "", range, before: "", limit: RESULTS_PAGE, isStale };
+    const page = await searchChat(day).catch(() => null);
+    if (!page || isStale()) return;
+    setChatSearchResults(page.messages);
+    setChatSearchNextCursor(page.nextBefore);
+    if (page.messages.length > 0) {
+      await jumpToSearchResult(page.messages[0], 0);
     } else {
       setSearchDropdownOpen(true);
     }
