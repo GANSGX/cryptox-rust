@@ -1,0 +1,176 @@
+//! Ключи чата: создание, выдача участникам и проверка.
+
+use crate::{
+    AccountKeys, E2eeError,
+    account::verify_signature,
+    primitives::{Secret, derive, random},
+    verify_public_keys,
+};
+use cryptox_proto::{ChannelId, ChatKeyMemberProto, ChatKeyProto, PublicKeyBundle, TenantId};
+use hpke::{
+    Deserializable as _, Kem, OpModeR, OpModeS, Serializable as _, aead::ChaCha20Poly1305,
+    kdf::HkdfSha256, kem::XWing, single_shot_open, single_shot_seal,
+};
+use zeroize::Zeroizing;
+
+/// Открытый ключ чата в памяти устройства.
+pub struct ChatKey {
+    pub(crate) channel_id: Vec<u8>,
+    pub(crate) message_key: Secret,
+    epoch: u32,
+    created_at_ms: u64,
+}
+
+impl ChatKey {
+    fn new(record: &ChatKeyProto, raw: &Secret) -> Self {
+        Self {
+            channel_id: record.channel_id.clone(),
+            message_key: derive("cryptox 2026 chat messages v1", raw.as_slice()),
+            epoch: record.epoch,
+            created_at_ms: record.created_at_ms,
+        }
+    }
+
+    #[must_use]
+    pub const fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    #[must_use]
+    pub const fn created_at_ms(&self) -> u64 {
+        self.created_at_ms
+    }
+}
+
+/// Организация и номер личного чата. Ключи обоих участников проверяются.
+fn direct_channel(
+    first: &PublicKeyBundle,
+    second: &PublicKeyBundle,
+) -> Result<(TenantId, ChannelId), E2eeError> {
+    let (tenant, first_id) = verify_public_keys(first)?;
+    let (other_tenant, second_id) = verify_public_keys(second)?;
+    if tenant != other_tenant || first_id == second_id {
+        return Err(E2eeError::UntrustedKeys);
+    }
+    let channel = ChannelId::deterministic_direct(tenant, first_id, second_id);
+    Ok((tenant, channel))
+}
+
+fn sorted_members<'a>(
+    me: &'a PublicKeyBundle,
+    peer: &'a PublicKeyBundle,
+) -> [&'a PublicKeyBundle; 2] {
+    if me.user_id < peer.user_id {
+        [me, peer]
+    } else {
+        [peer, me]
+    }
+}
+
+/// Создает ключ чата номер `epoch` и запечатывает его обоим участникам.
+pub fn create_chat_key(
+    me: &AccountKeys,
+    peer: &PublicKeyBundle,
+    epoch: u32,
+    now_ms: u64,
+) -> Result<(ChatKeyProto, ChatKey), E2eeError> {
+    let (tenant, channel) = direct_channel(me.public(), peer)?;
+    let members = sorted_members(me.public(), peer);
+    let mut record = ChatKeyProto {
+        tenant_id: tenant.to_vec(),
+        channel_id: channel.to_vec(),
+        epoch,
+        created_at_ms: now_ms,
+        creator_user_id: me.public().user_id.clone(),
+        members: members
+            .iter()
+            .map(|keys| ChatKeyMemberProto {
+                user_id: keys.user_id.clone(),
+                fingerprint: keys.fingerprint().to_vec(),
+                ..ChatKeyMemberProto::default()
+            })
+            .collect(),
+        signature: Vec::new(),
+    };
+    let context = record.canonical_context();
+    let raw: Secret = Zeroizing::new(random());
+    for (member, keys) in record.members.iter_mut().zip(members) {
+        let public = <XWing as Kem>::PublicKey::from_bytes(&keys.sealing_public_key)
+            .map_err(|_| E2eeError::UntrustedKeys)?;
+        let (encapsulated, sealed) = single_shot_seal::<ChaCha20Poly1305, HkdfSha256, XWing>(
+            &OpModeS::Base,
+            &public,
+            &context,
+            raw.as_slice(),
+            &member.user_id,
+        )
+        .map_err(|_| E2eeError::Internal)?;
+        member.encapsulated_key = encapsulated.to_bytes().to_vec();
+        member.sealed_key = sealed;
+    }
+    record.signature = me.sign(&record.canonical_signing_bytes());
+    let key = ChatKey::new(&record, &raw);
+    Ok((record, key))
+}
+
+/// Проверяет открытую часть ключа чата: он создан одним из двух участников и выдан ровно
+/// им обоим, причем на указанные здесь ключи. Доступно и серверу.
+pub fn verify_chat_key_record(
+    first: &PublicKeyBundle,
+    second: &PublicKeyBundle,
+    record: &ChatKeyProto,
+) -> Result<(), E2eeError> {
+    let (tenant, channel) = direct_channel(first, second)?;
+    let members = sorted_members(first, second);
+    let is_expected = record.tenant_id == tenant.to_vec()
+        && record.channel_id == channel.to_vec()
+        && record.epoch > 0
+        && record.members.len() == members.len()
+        && record.members.iter().zip(members).all(|(member, keys)| {
+            member.user_id == keys.user_id && member.fingerprint == keys.fingerprint()
+        });
+    let creator = members
+        .into_iter()
+        .find(|keys| keys.user_id == record.creator_user_id);
+    let (true, Some(creator)) = (is_expected, creator) else {
+        return Err(E2eeError::UntrustedKeys);
+    };
+    verify_signature(
+        creator,
+        &record.canonical_signing_bytes(),
+        &record.signature,
+    )
+}
+
+/// Проверяет и открывает ключ чата с `peer`.
+pub fn open_chat_key(
+    me: &AccountKeys,
+    peer: &PublicKeyBundle,
+    record: &ChatKeyProto,
+) -> Result<ChatKey, E2eeError> {
+    let mine = me.public();
+    verify_chat_key_record(mine, peer, record)?;
+    let sealed = record
+        .members
+        .iter()
+        .find(|member| member.user_id == mine.user_id)
+        .ok_or(E2eeError::UntrustedKeys)?;
+    let encapsulated = <XWing as Kem>::EncappedKey::from_bytes(&sealed.encapsulated_key)
+        .map_err(|_| E2eeError::Undecryptable)?;
+    let raw = Zeroizing::new(
+        single_shot_open::<ChaCha20Poly1305, HkdfSha256, XWing>(
+            &OpModeR::Base,
+            &me.sealing,
+            &encapsulated,
+            &record.canonical_context(),
+            &sealed.sealed_key,
+            &sealed.user_id,
+        )
+        .map_err(|_| E2eeError::Undecryptable)?,
+    );
+    let raw: [u8; 32] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| E2eeError::Undecryptable)?;
+    Ok(ChatKey::new(record, &Zeroizing::new(raw)))
+}
