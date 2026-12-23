@@ -4,6 +4,7 @@
 
 use crate::{
     cookies::Cookies,
+    ops::run_blocking,
     session_registry::{SESSION_ABSOLUTE_TTL_MS, SessionKey, SessionRegistry},
     state::GatewayState,
 };
@@ -99,7 +100,10 @@ pub async fn api_auth_logout(
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Some(key) = session_key(&state, &headers) {
-        state.sessions.revoke(&key);
+        let revoked = run_blocking(&state, move |state| state.sessions.revoke(&key)).await;
+        if revoked.is_err() {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
     Cookies::for_request(&state, &headers).write(&mut resp, SESSION_COOKIE, "", 0);

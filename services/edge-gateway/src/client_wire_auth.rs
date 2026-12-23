@@ -6,8 +6,8 @@
 use crate::{
     cookies::Cookies,
     device_cookie::{DEVICE_COOKIE, DEVICE_COOKIE_TTL_MS},
+    limits::ClientAddr,
     ops::{error_response, execute, execute_public, run_blocking},
-    rate_limit::ClientAddr,
     session_auth::{AuthSession, SESSION_REQUIRED_MESSAGE, is_same_origin, set_session_cookie},
     state::GatewayState,
 };
@@ -21,17 +21,8 @@ use cryptox_proto::{ClientWireOp, ClientWireRequestProto, ClientWireResponseProt
 use prost::Message;
 use std::sync::Arc;
 
-/// Операции, которые можно использовать для перебора или массовой регистрации. Завершение входа
-/// сюда не входит: оно возможно только после посчитанного начала.
-const fn is_limited(op: ClientWireOp) -> bool {
-    matches!(
-        op,
-        ClientWireOp::StartLogin
-            | ClientWireOp::StartRegister
-            | ClientWireOp::FinishRegister
-            | ClientWireOp::SsoLogin
-    )
-}
+const TOO_MANY_ATTEMPTS: &str = "Слишком много попыток. Подождите минуту";
+const TOO_MANY_REQUESTS: &str = "Слишком много запросов. Подождите немного";
 
 /// Cookie, которые получает браузер после входа.
 struct SignedIn {
@@ -47,9 +38,8 @@ async fn run_public_op(
     req: ClientWireRequestProto,
     device: Option<String>,
 ) -> (ClientWireResponseProto, Option<SignedIn>) {
-    if is_limited(op) && !addr.may_attempt(state) {
-        let busy = error_response("Слишком много попыток. Подождите минуту");
-        return (busy, None);
+    if !addr.may_call(state, op) {
+        return (error_response(TOO_MANY_ATTEMPTS), None);
     }
     run_blocking(state, move |state| {
         let outcome = execute_public(state, req, device.as_deref());
@@ -69,6 +59,12 @@ async fn run_session_op(
     session: AuthSession,
     mut req: ClientWireRequestProto,
 ) -> ClientWireResponseProto {
+    if !state
+        .limits
+        .allow_user(&session.username, &req, GatewayState::now_ms())
+    {
+        return error_response(TOO_MANY_REQUESTS);
+    }
     req.caller_username = session.username;
     run_blocking(state, move |state| execute(state, &req))
         .await

@@ -1,6 +1,6 @@
 //! `GET /key-log/audit/{epoch}`: журнал ключей для независимых контролёров. Имен в нем нет.
 
-use crate::{ops::run_blocking, rate_limit::ClientAddr, state::GatewayState};
+use crate::{limits::ClientAddr, ops::run_blocking, state::GatewayState};
 use axum::{
     extract::{Path, State},
     http::{StatusCode, header},
@@ -10,14 +10,14 @@ use prost::Message;
 use std::sync::Arc;
 
 const STEPS_PER_REPLY: u64 = 32;
-const RETRY_AFTER_SECONDS: &str = "60";
+const RETRY_AFTER_SECONDS: &str = "10";
 
 pub async fn api_key_log_audit(
     State(state): State<Arc<GatewayState>>,
     addr: ClientAddr,
     Path(epoch): Path<u64>,
 ) -> Response {
-    if !addr.may_read_log(&state) {
+    if !addr.may_audit_log(&state) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, RETRY_AFTER_SECONDS)],

@@ -1,53 +1,76 @@
-//! Ограничение попыток входа по адресу клиента.
+//! Ограничение частоты запросов по алгоритму GCRA: короткий всплеск разрешен, дальше запросы
+//! проходят с постоянной скоростью. На одного клиента хранится одно число.
 
-use crate::state::GatewayState;
-use axum::{
-    extract::{ConnectInfo, FromRequestParts},
-    http::{HeaderMap, request::Parts},
-};
 use dashmap::DashMap;
 use std::{
-    convert::Infallible,
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
+    hash::Hash,
+    net::IpAddr,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-const WINDOW_MS: u64 = 60_000;
-const MAX_TRACKED_ADDRESSES: usize = 65_536;
+/// При таком числе записей ставшие ненужными удаляются, не дожидаясь фоновой уборки.
+const CROWDED: usize = 65_536;
+const MIN_CLEANUP_INTERVAL_MS: u64 = 1_000;
+const MICROS_PER_MINUTE: u64 = 60_000_000;
 
-pub struct AttemptLimiter {
-    max_attempts: u32,
-    windows: DashMap<IpAddr, (u64, u32)>,
+#[derive(Clone, Copy, Debug)]
+pub struct Quota {
+    /// Сколько запросов можно сделать сразу.
+    pub burst: u32,
+    pub per_minute: u32,
 }
 
-impl AttemptLimiter {
+pub struct RateLimiter<K: Eq + Hash> {
+    /// Через сколько микросекунд возвращается один запрос.
+    interval_us: u64,
+    /// Насколько вперед можно израсходовать запросы.
+    tolerance_us: u64,
+    /// Когда клиент полностью восстановит запас.
+    full_at_us: DashMap<K, u64>,
+    cleaned_ms: AtomicU64,
+}
+
+impl<K: Eq + Hash> RateLimiter<K> {
     #[must_use]
-    pub fn per_minute(max_attempts: u32) -> Self {
+    pub fn new(quota: Quota) -> Self {
+        let interval_us = MICROS_PER_MINUTE / u64::from(quota.per_minute.max(1));
         Self {
-            max_attempts: max_attempts.max(1),
-            windows: DashMap::new(),
+            interval_us,
+            tolerance_us: interval_us.saturating_mul(u64::from(quota.burst.max(1))),
+            full_at_us: DashMap::new(),
+            cleaned_ms: AtomicU64::new(0),
         }
     }
 
-    /// Учитывает попытку. `false`, если лимит за минуту исчерпан.
-    pub fn allow(&self, addr: IpAddr, now_ms: u64) -> bool {
-        if self.windows.len() >= MAX_TRACKED_ADDRESSES {
-            self.windows
-                .retain(|_, (start, _)| now_ms.saturating_sub(*start) < WINDOW_MS);
+    /// Учитывает запрос. Отклоненный запрос запас не тратит.
+    pub fn allow(&self, key: K, now_ms: u64) -> bool {
+        if self.full_at_us.len() >= CROWDED {
+            let cleaned = self.cleaned_ms.load(Ordering::Relaxed);
+            if now_ms.saturating_sub(cleaned) >= MIN_CLEANUP_INTERVAL_MS {
+                self.forget_idle(now_ms);
+            }
         }
-        let mut entry = self.windows.entry(network_of(addr)).or_insert((now_ms, 0));
-        let (start, used) = entry.value_mut();
-        if now_ms.saturating_sub(*start) >= WINDOW_MS {
-            *start = now_ms;
-            *used = 0;
+        let now_us = now_ms.saturating_mul(1_000);
+        let mut full_at = self.full_at_us.entry(key).or_insert(now_us);
+        let next = (*full_at).max(now_us).saturating_add(self.interval_us);
+        if next.saturating_sub(now_us) > self.tolerance_us {
+            return false;
         }
-        *used = used.saturating_add(1);
-        *used <= self.max_attempts
+        *full_at = next;
+        true
+    }
+
+    /// Забывает клиентов, запас которых уже полон.
+    pub fn forget_idle(&self, now_ms: u64) {
+        self.cleaned_ms.store(now_ms, Ordering::Relaxed);
+        let now_us = now_ms.saturating_mul(1_000);
+        self.full_at_us.retain(|_, full_at| *full_at > now_us);
     }
 }
 
 /// Один абонент IPv6 владеет целой сетью `/64`, поэтому считаем ее одним адресом.
-fn network_of(addr: IpAddr) -> IpAddr {
+#[must_use]
+pub fn network_of(addr: IpAddr) -> IpAddr {
     match addr {
         IpAddr::V4(_) => addr,
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(
@@ -61,71 +84,41 @@ fn network_of(addr: IpAddr) -> IpAddr {
     }
 }
 
-/// Адрес, с которого пришел запрос.
-#[derive(Clone, Copy, Debug)]
-pub struct ClientAddr(Option<IpAddr>);
-
-impl ClientAddr {
-    pub fn may_attempt(self, state: &GatewayState) -> bool {
-        self.0
-            .is_none_or(|addr| state.auth_limiter.allow(addr, GatewayState::now_ms()))
-    }
-
-    pub fn may_read_log(self, state: &GatewayState) -> bool {
-        self.0
-            .is_none_or(|addr| state.log_limiter.allow(addr, GatewayState::now_ms()))
-    }
-}
-
-/// За доверенным прокси берется последний адрес `X-Forwarded-For`: его дописал сам прокси,
-/// а предыдущие мог прислать клиент.
-fn forwarded_addr(headers: &HeaderMap) -> Option<IpAddr> {
-    headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .next_back()?
-        .to_str()
-        .ok()?
-        .rsplit(',')
-        .next()?
-        .trim()
-        .parse()
-        .ok()
-}
-
-impl FromRequestParts<Arc<GatewayState>> for ClientAddr {
-    type Rejection = Infallible;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &Arc<GatewayState>,
-    ) -> Result<Self, Self::Rejection> {
-        let forwarded = state
-            .trust_proxy
-            .then(|| forwarded_addr(&parts.headers))
-            .flatten();
-        let peer = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|info| info.0.ip());
-        Ok(Self(forwarded.or(peer)))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn limit_applies_per_network_and_resets() {
-        let limiter = AttemptLimiter::per_minute(2);
-        let a: IpAddr = "2001:db8::1".parse().unwrap_or(IpAddr::from([0; 16]));
-        let same_net: IpAddr = "2001:db8::2".parse().unwrap_or(IpAddr::from([1; 16]));
-        let other = IpAddr::from([10, 0, 0, 1]);
-        assert!(limiter.allow(a, 0));
-        assert!(limiter.allow(same_net, 1));
-        assert!(!limiter.allow(a, 2));
-        assert!(limiter.allow(other, 2));
-        assert!(limiter.allow(a, WINDOW_MS));
+    fn burst_then_steady_rate() {
+        let limiter = RateLimiter::new(Quota {
+            burst: 3,
+            per_minute: 60,
+        });
+        let start = 1_000_000;
+        let passed =
+            |at: u64, tries: usize| (0..tries).filter(|_| limiter.allow("anna", at)).count();
+        assert_eq!(passed(start, 10), 3);
+        assert_eq!(passed(start + 999, 10), 0);
+        assert_eq!(passed(start + 1_000, 10), 1, "отказы не продлевают паузу");
+        assert_eq!(passed(start + 3_000, 10), 2);
+        assert_eq!(passed(start + 60_000, 10), 3, "запас не копится");
+        assert!(limiter.allow("boris", start + 60_000));
+
+        limiter.forget_idle(start + 61_000);
+        assert_eq!(limiter.full_at_us.len(), 1);
+        limiter.forget_idle(start + 70_000);
+        assert!(limiter.full_at_us.is_empty());
+    }
+
+    #[test]
+    fn ipv6_subscriber_is_one_address() {
+        let v6 = |tail| IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, tail]);
+        assert_eq!(network_of(v6(1)), network_of(v6(2)));
+        let v4 = IpAddr::from([10, 0, 0, 1]);
+        assert_eq!(
+            network_of(IpAddr::from([0, 0, 0, 0, 0, 0xffff, 0x0a00, 1])),
+            v4
+        );
+        assert_eq!(network_of(v4), v4);
     }
 }
