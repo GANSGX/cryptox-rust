@@ -4,12 +4,15 @@ members = [
     "crates/cryptox-proto",
     "crates/cryptox-e2ee",
     "crates/cryptox-e2ee-wasm",
+    "crates/cryptox-keylog",
     "crates/cryptox-storage",
     "services/auth-vault-svc",
     "services/user-directory-svc",
     "services/presence-receipts-svc",
     "services/messaging-svc",
+    "services/key-log-svc",
     "services/edge-gateway",
+    "tools/key-log-auditor",
 ]
 
 [workspace.package]
@@ -42,6 +45,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sha2 = "0.10"
 base64 = "0.22"
 proptest = "1.6"
+akd = { version = "0.13.1", default-features = false, features = ["whatsapp_v1", "public_auditing"] }
+akd_core = { version = "0.13.1", default-features = false, features = ["whatsapp_v1", "protobuf"] }
+ct-merkle = "0.2"
+protobuf = "3.7"
+pollster = "0.4"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
