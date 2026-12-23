@@ -19,6 +19,7 @@ export default defineConfig({
       // Хост не подменяется: по нему сервер отличает свою страницу от чужого сайта
       "/rpc": { target: backend, changeOrigin: false },
       "/api": { target: backend, changeOrigin: false },
+      "/e2ee.wasm": { target: backend, changeOrigin: false },
       "/ws": { target: backend, changeOrigin: false, ws: true },
     },
   },

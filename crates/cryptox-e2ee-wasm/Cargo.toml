@@ -10,8 +10,16 @@ description = "Обёртка cryptox-e2ee для браузера"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-cryptox-e2ee = { path = "../cryptox-e2ee", features = ["browser"] }
+cryptox-e2ee = { path = "../cryptox-e2ee" }
+cryptox-proto = { path = "../cryptox-proto" }
+prost.workspace = true
 wasm-bindgen = "0.2.130"
+
+# Источник случайности браузера для всех версий `getrandom`, которые тянут библиотеки
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+uuid = { workspace = true, features = ["js"] }
 
 # `wasm_bindgen` сам создает код границы с `unsafe`, поэтому здесь действует `deny` вместо
 # общего `forbid`. Своего `unsafe` в крейте нет.
