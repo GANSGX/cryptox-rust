@@ -91,19 +91,26 @@ impl AuthVaultService {
         stored_record(record).map(|_| ())
     }
 
-    pub fn replace_password(
+    /// Меняет пароль и запись ключа восстановления вместе: обе открывают новый секрет.
+    pub fn replace_credentials(
         &self,
         tenant_id: TenantId,
         username: &str,
-        record: &[u8],
+        password_record: &[u8],
+        recovery_record: &[u8],
     ) -> Result<(), AuthVaultError> {
         self.check_available()?;
-        let record = stored_record(record)?;
+        let password_record = stored_record(password_record)?;
+        let recovery_record = stored_record(recovery_record)?;
         let key = (tenant_id, username.to_string());
-        self.accounts
-            .get_mut(&key)
-            .ok_or(AuthVaultError::UserNotFound)?
-            .password_record = record;
+        {
+            let mut account = self
+                .accounts
+                .get_mut(&key)
+                .ok_or(AuthVaultError::UserNotFound)?;
+            account.password_record = password_record;
+            account.recovery_record = recovery_record;
+        }
         self.attempts.forget(&AttemptKey {
             tenant_id,
             username: key.1,

@@ -33,7 +33,7 @@ fn enroll(
 }
 
 fn register(svc: &AuthVaultService, tenant: TenantId, username: &str) -> (AccountKeys, UserId) {
-    let keys = AccountKeys::generate(tenant, username, NOW);
+    let keys = AccountKeys::generate(tenant, username, NOW).unwrap();
     let request = RegisterUserRequest {
         public_key_bundle: Some(keys.public().clone()),
         password_record: enroll(svc, &keys, CredentialKind::Password, PASSWORD),
@@ -161,7 +161,10 @@ fn the_server_secret_and_a_new_password_survive_a_restart() {
     let record = enroll(&svc, &keys, new.0, new.1);
     assert!(AuthVaultService::validate_record(&record).is_ok());
     assert!(AuthVaultService::validate_record(b"junk").is_err());
-    svc.replace_password(tenant, "anna", &record).unwrap();
+    let recovery = (CredentialKind::RecoveryKey, "CX-NEW1-NEW2-NEW3-NEW4");
+    let recovery_record = enroll(&svc, &keys, recovery.0, recovery.1);
+    svc.replace_credentials(tenant, "anna", &record, &recovery_record)
+        .unwrap();
     assert!(
         begin(&svc, tenant, "anna", WITH_PASSWORD, NOW)
             .unwrap()
@@ -176,20 +179,22 @@ fn the_server_secret_and_a_new_password_survive_a_restart() {
     restarted
         .register_user(&RegisterUserRequest {
             public_key_bundle: Some(keys.public().clone()),
-            password_record: record.clone(),
-            recovery_record: record,
+            password_record: record,
+            recovery_record,
         })
         .unwrap();
-    let proof = begin(&restarted, tenant, "anna", new, NOW)
-        .unwrap()
-        .unwrap();
-    assert!(finish(&restarted, &proof, NOW).is_ok());
+    for secret in [new, recovery] {
+        let proof = begin(&restarted, tenant, "anna", secret, NOW)
+            .unwrap()
+            .unwrap();
+        assert!(finish(&restarted, &proof, NOW).is_ok());
+    }
 }
 
 #[test]
 fn keys_signed_by_someone_else_are_not_registered() {
     let svc = AuthVaultService::new();
-    let keys = AccountKeys::generate(TenantId::new_v7(), "anna", NOW);
+    let keys = AccountKeys::generate(TenantId::new_v7(), "anna", NOW).unwrap();
     let record = enroll(&svc, &keys, CredentialKind::Password, PASSWORD);
     let mut forged = keys.public().clone();
     forged.username = "boris".to_string();

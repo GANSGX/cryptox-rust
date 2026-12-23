@@ -56,10 +56,10 @@ fn main() {
     let mut active_tokens: Vec<SignedSessionToken> = Vec::with_capacity(pool_size);
 
     let start_prep = Instant::now();
-    let sample = AccountKeys::generate(tenant, "sample", now_ms);
+    let sample = AccountKeys::generate(tenant, "sample", now_ms).expect("ключи");
     let record = shared_record(&svc, &sample);
     for i in 0..pool_size {
-        let keys = AccountKeys::generate(tenant, &format!("emp_{i:06}"), now_ms);
+        let keys = AccountKeys::generate(tenant, &format!("emp_{i:06}"), now_ms).expect("ключи");
         active_tokens.push(onboard(&svc, &keys, &record, now_ms));
     }
     println!(
