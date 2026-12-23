@@ -10,6 +10,7 @@ mod error;
 mod ids;
 mod persisted;
 mod rpc;
+mod sealed;
 mod services;
 
 pub use auth::*;
@@ -19,6 +20,7 @@ pub use error::*;
 pub use ids::*;
 pub use persisted::*;
 pub use rpc::*;
+pub use sealed::*;
 pub use services::*;
 
 /// Максимальный допустимый размер одного бинарного конверта сообщения (1 МБ).

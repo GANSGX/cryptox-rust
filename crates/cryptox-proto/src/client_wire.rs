@@ -1,5 +1,6 @@
 //! Клиентский бинарный протокол Protobuf (`ClientWireOp`, конверты с медиа-вложениями и сессионные DTO).
 
+use crate::{DeviceKeyPackageProto, SealedDeliveryProto, SealedItemProto};
 use prost::Message;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -23,6 +24,10 @@ pub enum ClientWireOp {
     UploadVoiceChunk = 15,
     FetchVoiceChunks = 16,
     DiscardVoiceUpload = 17,
+    PublishKeyPackages = 18,
+    ClaimKeyPackages = 19,
+    SendSealed = 20,
+    FetchSealed = 21,
 }
 
 impl ClientWireOp {
@@ -46,6 +51,10 @@ impl ClientWireOp {
             15 => Some(Self::UploadVoiceChunk),
             16 => Some(Self::FetchVoiceChunks),
             17 => Some(Self::DiscardVoiceUpload),
+            18 => Some(Self::PublishKeyPackages),
+            19 => Some(Self::ClaimKeyPackages),
+            20 => Some(Self::SendSealed),
+            21 => Some(Self::FetchSealed),
             _ => None,
         }
     }
@@ -213,6 +222,19 @@ pub struct ClientWireRequestProto {
     pub attachment_duration_ms: u32,
     #[prost(bytes = "vec", tag = "37")]
     pub attachment_thumb_jpeg: Vec<u8>,
+    /// Устройство вызывающего: владелец пакетов ключей или почтового ящика.
+    #[prost(bytes = "vec", tag = "38")]
+    pub device_id: Vec<u8>,
+    #[prost(bytes = "vec", repeated, tag = "39")]
+    pub key_packages: Vec<Vec<u8>>,
+    /// Запасной многоразовый пакет ключей.
+    #[prost(bytes = "vec", tag = "40")]
+    pub last_resort_key_package: Vec<u8>,
+    #[prost(message, repeated, tag = "41")]
+    pub sealed_deliveries: Vec<SealedDeliveryProto>,
+    /// Конверты до этого номера включительно устройство уже сохранило у себя.
+    #[prost(uint64, tag = "42")]
+    pub acknowledged_sequence: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -354,6 +376,16 @@ pub struct ClientWireResponseProto {
     pub voice_chunks: Vec<Vec<u8>>,
     #[prost(uint32, tag = "22")]
     pub voice_total_chunks: u32,
+    #[prost(message, repeated, tag = "23")]
+    pub device_key_packages: Vec<DeviceKeyPackageProto>,
+    #[prost(message, repeated, tag = "24")]
+    pub sealed_items: Vec<SealedItemProto>,
+    /// Сколько одноразовых пакетов ключей осталось у устройства.
+    #[prost(uint32, tag = "25")]
+    pub key_packages_left: u32,
+    /// Устройство уже публиковало запасной пакет ключей.
+    #[prost(bool, tag = "26")]
+    pub is_device_known: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
