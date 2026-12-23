@@ -8,7 +8,7 @@ use cryptox_proto::TenantId;
 use cryptox_storage::{EncryptedStorageEngine, PersistedSession};
 use dashmap::DashMap;
 use rand_core::{OsRng, RngCore};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 const SESSION_IDLE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const SESSION_ABSOLUTE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
@@ -31,6 +31,8 @@ fn is_expired(session: &PersistedSession, now_ms: u64) -> bool {
 #[derive(Default)]
 pub struct SessionRegistry {
     sessions: DashMap<SessionKey, SessionRecord>,
+    /// Сессии каждого человека. Блокировка берется только отдельно от `sessions`.
+    by_user: DashMap<String, HashSet<SessionKey>>,
     /// `None` только в тестах самого реестра.
     disk: Option<(TenantId, Arc<EncryptedStorageEngine>)>,
 }
@@ -44,6 +46,7 @@ impl SessionRegistry {
     ) -> Result<Self, String> {
         let registry = Self {
             sessions: DashMap::new(),
+            by_user: DashMap::new(),
             disk: Some((tenant_id, storage)),
         };
         if let Some((tenant, storage)) = &registry.disk {
@@ -52,22 +55,34 @@ impl SessionRegistry {
                 .map_err(|e| format!("не удалось прочитать сессии: {e}"))?;
             for (key, data) in saved {
                 let persisted_ms = data.last_used_ms;
-                registry
-                    .sessions
-                    .insert(key, SessionRecord { data, persisted_ms });
+                registry.insert(key, SessionRecord { data, persisted_ms });
             }
         }
         registry.purge_expired(now_ms);
         Ok(registry)
     }
 
+    fn insert(&self, key: SessionKey, record: SessionRecord) {
+        self.by_user
+            .entry(record.data.username.clone())
+            .or_default()
+            .insert(key);
+        self.sessions.insert(key, record);
+    }
+
+    fn keys_of(&self, username: &str) -> Vec<SessionKey> {
+        self.by_user
+            .get(username)
+            .map(|keys| keys.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
     /// Создает сессию и возвращает токен для cookie. Сам токен на сервере не сохраняется.
     pub fn issue(&self, username: &str, now_ms: u64) -> String {
         let mut own: Vec<(u64, SessionKey)> = self
-            .sessions
-            .iter()
-            .filter(|r| r.data.username == username)
-            .map(|r| (r.data.last_used_ms, *r.key()))
+            .keys_of(username)
+            .into_iter()
+            .filter_map(|key| Some((self.sessions.get(&key)?.data.last_used_ms, key)))
             .collect();
         if own.len() >= MAX_SESSIONS_PER_USER {
             own.sort_unstable();
@@ -85,8 +100,8 @@ impl SessionRegistry {
             created_ms: now_ms,
             last_used_ms: now_ms,
         };
-        self.persist(key, &data);
-        self.sessions.insert(
+        self.persist(&[(key, data.clone())]);
+        self.insert(
             key,
             SessionRecord {
                 data,
@@ -96,20 +111,31 @@ impl SessionRegistry {
         token
     }
 
-    /// Возвращает владельца действующей сессии и продлевает ее.
+    /// Возвращает владельца действующей сессии и продлевает ее. На диск не обращается:
+    /// время записывает `save_activity`, просроченное удаляет `purge_expired`.
     pub fn resolve(&self, key: &SessionKey, now_ms: u64) -> Option<String> {
         let mut rec = self.sessions.get_mut(key)?;
         if is_expired(&rec.data, now_ms) {
-            drop(rec);
-            self.remove(&[*key]);
             return None;
         }
         rec.data.last_used_ms = rec.data.last_used_ms.max(now_ms);
-        if now_ms.saturating_sub(rec.persisted_ms) >= PERSIST_INTERVAL_MS {
-            rec.persisted_ms = now_ms;
-            self.persist(*key, &rec.data);
-        }
         Some(rec.data.username.clone())
+    }
+
+    /// Сохраняет время последнего использования сессий одной записью на диск.
+    pub fn save_activity(&self, now_ms: u64) {
+        let used: Vec<_> = self
+            .sessions
+            .iter_mut()
+            .filter(|rec| {
+                rec.data.last_used_ms.saturating_sub(rec.persisted_ms) >= PERSIST_INTERVAL_MS
+            })
+            .map(|mut rec| {
+                rec.persisted_ms = now_ms;
+                (*rec.key(), rec.data.clone())
+            })
+            .collect();
+        self.persist(&used);
     }
 
     pub fn revoke(&self, key: &SessionKey) {
@@ -118,26 +144,28 @@ impl SessionRegistry {
 
     /// Завершает все сессии пользователя (например, после сброса пароля).
     pub fn revoke_user(&self, username: &str) {
-        self.remove_where(|data| data.username == username);
+        self.remove(&self.keys_of(username));
     }
 
     pub fn purge_expired(&self, now_ms: u64) {
-        self.remove_where(|data| is_expired(data, now_ms));
-    }
-
-    fn remove_where(&self, matches: impl Fn(&PersistedSession) -> bool) {
         let keys: Vec<SessionKey> = self
             .sessions
             .iter()
-            .filter(|r| matches(&r.data))
-            .map(|r| *r.key())
+            .filter(|rec| is_expired(&rec.data, now_ms))
+            .map(|rec| *rec.key())
             .collect();
         self.remove(&keys);
     }
 
     fn remove(&self, keys: &[SessionKey]) {
         for key in keys {
-            self.sessions.remove(key);
+            if let Some((_, removed)) = self.sessions.remove(key) {
+                self.by_user
+                    .remove_if_mut(&removed.data.username, |_, keys| {
+                        keys.remove(key);
+                        keys.is_empty()
+                    });
+            }
         }
         if let Some((_, storage)) = &self.disk
             && let Err(e) = storage.delete_sessions(keys)
@@ -146,9 +174,9 @@ impl SessionRegistry {
         }
     }
 
-    fn persist(&self, key: SessionKey, data: &PersistedSession) {
+    fn persist(&self, sessions: &[(SessionKey, PersistedSession)]) {
         if let Some((tenant, storage)) = &self.disk
-            && let Err(e) = storage.put_session(*tenant, key, data)
+            && let Err(e) = storage.put_sessions(*tenant, sessions)
         {
             tracing::error!(error = %e, "сессия не сохранена и пропадет после перезапуска");
         }
@@ -199,5 +227,8 @@ mod tests {
             reg.issue("anna", i);
         }
         assert_eq!(reg.sessions.len(), MAX_SESSIONS_PER_USER);
+        assert_eq!(reg.keys_of("anna").len(), MAX_SESSIONS_PER_USER);
+        reg.revoke_user("anna");
+        assert!(reg.sessions.is_empty() && reg.by_user.is_empty());
     }
 }

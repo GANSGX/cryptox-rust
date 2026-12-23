@@ -18,18 +18,23 @@ pub struct PersistedSession {
 }
 
 impl EncryptedStorageEngine {
-    pub fn put_session(
+    pub fn put_sessions(
         &self,
         tenant_id: TenantId,
-        key: [u8; 32],
-        session: &PersistedSession,
+        sessions: &[([u8; 32], PersistedSession)],
     ) -> Result<(), StorageError> {
-        let sealed = self.seal_disk_record(tenant_id, TABLE_TAG, &key, &session.encode_to_vec())?;
+        if sessions.is_empty() {
+            return Ok(());
+        }
         let txn = self.db.begin_write().map_err(redb_err)?;
-        txn.open_table(SESSIONS_TABLE)
-            .map_err(redb_err)?
-            .insert(key, sealed.as_slice())
-            .map_err(redb_err)?;
+        {
+            let mut table = txn.open_table(SESSIONS_TABLE).map_err(redb_err)?;
+            for (key, session) in sessions {
+                let raw = session.encode_to_vec();
+                let sealed = self.seal_disk_record(tenant_id, TABLE_TAG, key, &raw)?;
+                table.insert(key, sealed.as_slice()).map_err(redb_err)?;
+            }
+        }
         txn.commit().map_err(redb_err)
     }
 

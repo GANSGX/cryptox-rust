@@ -81,6 +81,10 @@ impl MediaLedger {
         }
     }
 
+    pub fn total_bytes(&self) -> u64 {
+        self.users.iter().map(|usage| usage.bytes).sum()
+    }
+
     /// Загрузки, которые начали давно и бросили.
     pub fn stale(&self, now_ms: u64) -> Vec<(UserId, MediaId)> {
         self.users

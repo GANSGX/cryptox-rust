@@ -14,7 +14,7 @@ pub use history_store::{MAX_HISTORY_PAGE, read_failed, save_failed};
 pub use onboarding::{NewAccount, NewPassword};
 
 use crate::{
-    EdgeGateway, device_cookie::DeviceMarks, event_hub::EventHub, rate_limit::AttemptLimiter,
+    EdgeGateway, device_cookie::DeviceMarks, event_hub::EventHub, limits::Limits,
     secrets::ServerSecrets, session_registry::SessionRegistry,
 };
 use cryptox_proto::TenantId;
@@ -25,13 +25,12 @@ use media_ledger::MediaLedger;
 use server_secrets::ServerSecretStore;
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::AtomicBool},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const L1_CACHE_ENTRIES: usize = 100_000;
 const DEFAULT_USER_STORAGE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
-const LOG_READS_PER_MINUTE: u32 = 300;
 const OPAQUE_SECRET: SecretName = *b"opaque-setup-v1 ";
 const DEVICE_SECRET: SecretName = *b"device-cookie-v1";
 const LOG_SIGNING_SECRET: SecretName = *b"keylog-sign-v1  ";
@@ -91,14 +90,9 @@ pub struct GatewayState {
     pub media: MediaLedger,
     /// Разрешения задать новый пароль после входа по ключу восстановления.
     pub reset_tickets: DashMap<[u8; 32], ResetTicket>,
-    pub auth_limiter: AttemptLimiter,
-    /// Чтение журнала ключей контролёрами.
-    pub log_limiter: AttemptLimiter,
+    pub limits: Limits,
     pub diagnostics: bool,
     pub trust_proxy: bool,
-    pub auth_down: AtomicBool,
-    pub directory_down: AtomicBool,
-    pub presence_down: AtomicBool,
 }
 
 pub struct ResetTicket {
@@ -153,13 +147,9 @@ impl GatewayState {
             device_marks,
             media,
             reset_tickets: DashMap::new(),
-            auth_limiter: AttemptLimiter::per_minute(options.auth_attempts_per_minute),
-            log_limiter: AttemptLimiter::per_minute(LOG_READS_PER_MINUTE),
+            limits: Limits::new(options.auth_attempts_per_minute),
             diagnostics: options.diagnostics,
             trust_proxy: options.trust_proxy,
-            auth_down: AtomicBool::new(false),
-            directory_down: AtomicBool::new(false),
-            presence_down: AtomicBool::new(false),
         });
         state.load_accounts()?;
         Ok(state)
@@ -219,7 +209,9 @@ impl GatewayState {
     }
 
     pub fn purge_expired(&self, now_ms: u64) {
+        self.sessions.save_activity(now_ms);
         self.sessions.purge_expired(now_ms);
+        self.limits.forget_idle(now_ms);
         self.gateway.auth_service().prune_expired(now_ms);
         self.reset_tickets
             .retain(|_, ticket| now_ms < ticket.expires_at_ms);
