@@ -1,0 +1,23 @@
+[package]
+name = "cryptox-e2ee"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Сквозное шифрование на устройстве пользователя: протокол MLS (RFC 9420) поверх OpenMLS"
+
+[features]
+# Источники случайности и времени для браузера
+browser = ["openmls/js"]
+
+[dependencies]
+openmls = "0.10.0"
+openmls_basic_credential = "0.7.0"
+openmls_rust_crypto = "0.7.0"
+openmls_traits = "0.7.0"
+sha2.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
