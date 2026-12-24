@@ -27,9 +27,9 @@ async fn sockets_receive_only_their_own_conversations() {
     }
 
     srv.send("anna", "boris", "секрет").await;
-    // Сервер обязан подставить настоящего отправителя вместо «anna»
+    // Незнакомец не виден, а чужое имя в событии сервер заменяет настоящим
     mallory.send_event("typing", "anna", "boris").await;
-    anna.send_event("recording_voice", "anna", "boris").await;
+    anna.send_event("recording_voice", "mallory", "boris").await;
 
     let (events, texts, _) = boris.drain().await;
     let mut seen: Vec<(&str, &str)> = events
@@ -39,11 +39,7 @@ async fn sockets_receive_only_their_own_conversations() {
     seen.sort_unstable();
     assert_eq!(
         seen,
-        [
-            ("new_message", "anna"),
-            ("recording_voice", "anna"),
-            ("typing", "mallory"),
-        ]
+        [("new_message", "anna"), ("recording_voice", "anna"),]
     );
     assert!(texts.is_empty(), "{texts:?}");
 
@@ -53,20 +49,35 @@ async fn sockets_receive_only_their_own_conversations() {
     assert!(events.iter().all(|e| e.sender == "mallory"), "{events:?}");
 }
 
-#[tokio::test]
-async fn typing_flood_from_one_socket_is_limited() {
+/// Сколько «печатает» дошло до Анны от Мэллори со всех ее соединений и цела ли связь Анны.
+async fn typing_flood(srv: &TestServer) -> (usize, bool) {
+    let mut anna = srv.ws_as("anna").await;
+    let mut sockets = Vec::new();
+    for _ in 0..32 {
+        sockets.push(srv.ws_as("mallory").await);
+    }
+    let _ = anna.drain().await;
+    for _ in 0..20 {
+        for socket in &mut sockets {
+            socket.send_event("typing", "mallory", "anna").await;
+        }
+    }
+    let (events, _, closed) = anna.drain().await;
+    let typing = events.iter().filter(|e| e.event_type == "typing");
+    (typing.count(), closed)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn typing_flood_reaches_nobody_and_never_breaks_a_connection() {
     let srv = start().await;
     srv.register("anna").await;
     srv.register("mallory").await;
-    let mut anna = srv.ws_as("anna").await;
-    let mut mallory = srv.ws_as("mallory").await;
-    let _ = anna.drain().await;
-    for _ in 0..500 {
-        mallory.send_event("typing", "mallory", "anna").await;
-    }
-    let (events, _, _) = anna.drain().await;
-    let typing = events.iter().filter(|e| e.event_type == "typing").count();
-    assert!((1..=100).contains(&typing), "дошло {typing} событий");
+    assert_eq!(typing_flood(&srv).await, (0, false), "незнакомец");
+
+    srv.send("mallory", "anna", "привет").await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let (typing, closed) = typing_flood(&srv).await;
+    assert!((1..=60).contains(&typing) && !closed, "{typing} {closed}");
 }
 
 async fn discard(srv: &TestServer, user: &str, id: [u8; 16]) -> bool {

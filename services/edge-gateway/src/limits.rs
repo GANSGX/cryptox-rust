@@ -37,6 +37,9 @@ const UPLOAD: Quota = quota(800, 2_400);
 /// Доказательства журнала ключей, их расчет дороже чтения.
 const PROOF: Quota = quota(600, 300);
 
+/// «Печатает» и «записывает голосовое» со всех соединений человека вместе.
+const SIGNAL: Quota = quota(40, 300);
+
 type ByUser = RateLimiter<String>;
 
 pub struct Limits {
@@ -48,6 +51,7 @@ pub struct Limits {
     search: ByUser,
     upload: ByUser,
     proof: ByUser,
+    signal: ByUser,
     rejected: AtomicU64,
 }
 
@@ -64,6 +68,7 @@ impl Limits {
             search: RateLimiter::new(SEARCH),
             upload: RateLimiter::new(UPLOAD),
             proof: RateLimiter::new(PROOF),
+            signal: RateLimiter::new(SIGNAL),
             rejected: AtomicU64::new(0),
         }
     }
@@ -96,6 +101,10 @@ impl Limits {
         self.count(limiter.allow(username.to_string(), now_ms))
     }
 
+    pub fn allow_signal(&self, username: &str, now_ms: u64) -> bool {
+        self.count(self.signal.allow(username.to_string(), now_ms))
+    }
+
     /// Сколько запросов отклонено с запуска.
     pub fn rejected(&self) -> u64 {
         self.rejected.load(Ordering::Relaxed)
@@ -111,6 +120,7 @@ impl Limits {
             &self.search,
             &self.upload,
             &self.proof,
+            &self.signal,
         ] {
             limiter.forget_idle(now_ms);
         }

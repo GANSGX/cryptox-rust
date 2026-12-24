@@ -9,6 +9,9 @@ use prost::Message;
 use tokio::sync::broadcast;
 
 const EVENTS_PER_USER: usize = 256;
+/// Если столько событий человек еще не прочитал, «печатает» пропускается: переполненная очередь
+/// обрывает соединение, а ради такого события рвать его нельзя.
+const BUSY_QUEUE: usize = 64;
 
 #[derive(Default)]
 pub struct EventHub {
@@ -27,6 +30,17 @@ impl EventHub {
     pub fn release(&self, username: &str) {
         self.channels
             .remove_if(username, |_, tx| tx.receiver_count() == 0);
+    }
+
+    /// Событие, которое не жалко потерять.
+    pub fn publish_signal(&self, event_type: &str, sender: &str, recipient: &str, value: u32) {
+        let is_busy = self
+            .channels
+            .get(recipient)
+            .is_none_or(|tx| tx.len() >= BUSY_QUEUE);
+        if !is_busy {
+            self.publish_to(&[recipient], event_type, sender, recipient, value);
+        }
     }
 
     pub fn publish_to(

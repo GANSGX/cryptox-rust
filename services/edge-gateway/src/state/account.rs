@@ -66,7 +66,8 @@ impl Account {
         partners.iter().cloned().collect()
     }
 
-    pub(super) fn has_partner(&self, username: &str) -> bool {
+    #[must_use]
+    pub fn has_partner(&self, username: &str) -> bool {
         let partners = self.partners.read().unwrap_or_else(PoisonError::into_inner);
         partners.contains(username)
     }

@@ -1,6 +1,9 @@
 //! WebSocket-шлюз: пускает только с действующей сессией и отдает сокету события его владельца.
 
-use crate::{session_auth::AuthSession, state::GatewayState};
+use crate::{
+    session_auth::AuthSession,
+    state::{Account, GatewayState},
+};
 use axum::{
     extract::{
         State,
@@ -20,8 +23,6 @@ use tokio::{
 /// Проверка сессии заодно шлет `Ping`, чтобы оборванное соединение не числилось «в сети».
 const SESSION_RECHECK_INTERVAL: Duration = Duration::from_secs(15);
 const DEAD_PEER_TIMEOUT: Duration = Duration::from_secs(50);
-/// Больше событий «печатает» за секунду от одного сокета не рассылается.
-const MAX_CLIENT_SIGNALS_PER_SEC: u32 = 20;
 const MAX_SOCKETS_PER_USER: usize = 32;
 /// Клиент, который столько не читает, отключается: после переподключения он догонит историю.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,22 +43,6 @@ pub async fn ws_upgrade_handler(
     ws.max_message_size(MAX_FRAME_BYTES)
         .on_upgrade(move |socket| handle_ws_connection(socket, state, session))
         .into_response()
-}
-
-struct SignalLimiter {
-    window_start_ms: u64,
-    used: u32,
-}
-
-impl SignalLimiter {
-    fn allow(&mut self, now_ms: u64) -> bool {
-        if now_ms.saturating_sub(self.window_start_ms) >= 1000 {
-            self.window_start_ms = now_ms;
-            self.used = 0;
-        }
-        self.used = self.used.saturating_add(1);
-        self.used <= MAX_CLIENT_SIGNALS_PER_SEC
-    }
 }
 
 fn touch_presence(state: &GatewayState, username: &str) {
@@ -121,26 +106,26 @@ impl Drop for Connection<'_> {
     }
 }
 
-/// Отправитель берется из сессии, поле `sender` из кадра игнорируется.
-fn handle_client_event(
-    state: &GatewayState,
-    frame: &[u8],
-    username: &str,
-    limiter: &mut SignalLimiter,
-) {
+/// Отправитель берется из сессии, поле `sender` из кадра игнорируется. «Печатает» видят только
+/// те, с кем уже есть переписка.
+fn handle_client_event(state: &GatewayState, frame: &[u8], username: &str) {
     let Ok(event) = ClientWireWsEventProto::decode(frame) else {
         return;
     };
     match event.event_type.as_str() {
         "presence_online" => touch_presence(state, username),
-        "typing" | "recording_voice" if limiter.allow(GatewayState::now_ms()) => {
-            state.events.publish_to(
-                &[&event.recipient],
-                &event.event_type,
-                username,
-                &event.recipient,
-                event.wire_bytes_len,
-            );
+        "typing" | "recording_voice" => {
+            let knows = |account: Arc<Account>| account.has_partner(&event.recipient);
+            if state.limits.allow_signal(username, GatewayState::now_ms())
+                && state.account(username).is_some_and(knows)
+            {
+                state.events.publish_signal(
+                    &event.event_type,
+                    username,
+                    &event.recipient,
+                    event.wire_bytes_len,
+                );
+            }
         }
         _ => {}
     }
@@ -167,10 +152,6 @@ async fn handle_ws_connection(
     };
     let mut recheck = tokio::time::interval(SESSION_RECHECK_INTERVAL);
     let mut last_heard = Instant::now();
-    let mut limiter = SignalLimiter {
-        window_start_ms: 0,
-        used: 0,
-    };
 
     loop {
         let outbound = tokio::select! {
@@ -187,7 +168,7 @@ async fn handle_ws_connection(
                         if !is_session_alive(&state, &session) {
                             break;
                         }
-                        handle_client_event(&state, &frame, username, &mut limiter);
+                        handle_client_event(&state, &frame, username);
                         None
                     }
                     Some(Ok(WsMessage::Close(_)) | Err(_)) | None => break,
