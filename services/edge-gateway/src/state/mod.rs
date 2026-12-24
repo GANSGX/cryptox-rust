@@ -17,6 +17,7 @@ use crate::{
     EdgeGateway,
     backups::{BackupOptions, Backups},
     device_cookie::DeviceMarks,
+    disk_space::DiskSpace,
     event_hub::EventHub,
     limits::Limits,
     secrets::ServerSecrets,
@@ -36,6 +37,9 @@ use std::{
 
 const L1_CACHE_ENTRIES: usize = 100_000;
 const DEFAULT_USER_STORAGE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+/// Обычной переписки на это место хватает на миллионы сообщений.
+const DEFAULT_USER_MESSAGES_BYTES: u64 = 1024 * 1024 * 1024;
+const DEFAULT_MIN_FREE_BYTES: u64 = 1024 * 1024 * 1024;
 const OPAQUE_SECRET: SecretName = *b"opaque-setup-v1 ";
 const DEVICE_SECRET: SecretName = *b"device-cookie-v1";
 const LOG_SIGNING_SECRET: SecretName = *b"keylog-sign-v1  ";
@@ -64,6 +68,12 @@ pub struct StateOptions {
     pub auth_attempts_per_minute: u32,
     /// Сколько места под файлы получает один человек.
     pub user_storage_bytes: u64,
+    /// Сколько места получают его сообщения.
+    pub user_messages_bytes: u64,
+    /// Когда на диске остается меньше, сервер не принимает новое.
+    pub min_free_bytes: u64,
+    /// Новых аккаунтов в час с одного адреса.
+    pub registrations_per_hour: u32,
     pub backups: Option<BackupOptions>,
     /// Брать адрес клиента из `X-Forwarded-For`. Включать только за своим прокси.
     pub trust_proxy: bool,
@@ -77,6 +87,9 @@ impl StateOptions {
             diagnostics: false,
             auth_attempts_per_minute: 60,
             user_storage_bytes: DEFAULT_USER_STORAGE_BYTES,
+            user_messages_bytes: DEFAULT_USER_MESSAGES_BYTES,
+            min_free_bytes: DEFAULT_MIN_FREE_BYTES,
+            registrations_per_hour: 30,
             backups: None,
             trust_proxy: false,
         }
@@ -99,6 +112,8 @@ pub struct GatewayState {
     pub device_marks: DeviceMarks,
     /// Место, занятое файлами.
     pub media: MediaLedger,
+    pub user_messages_bytes: u64,
+    pub disk: DiskSpace,
     pub backups: Option<Arc<Backups>>,
     /// Разрешения задать новый пароль после входа по ключу восстановления.
     pub reset_tickets: DashMap<[u8; 32], ResetTicket>,
@@ -116,6 +131,7 @@ impl GatewayState {
     pub fn new(gateway: Arc<EdgeGateway>, options: StateOptions) -> Result<Arc<Self>, String> {
         let tenant_id = tenant_id()?;
         let StorageOptions { path, secrets } = options.storage;
+        let disk = DiskSpace::new(path.clone(), options.min_free_bytes);
         let storage =
             EncryptedStorageEngine::open_or_create(path, &secrets.storage_key, L1_CACHE_ENTRIES)
                 .map(Arc::new)
@@ -163,9 +179,14 @@ impl GatewayState {
             sessions,
             device_marks,
             media,
+            user_messages_bytes: options.user_messages_bytes,
+            disk,
             backups: backups.map(Arc::new),
             reset_tickets: DashMap::new(),
-            limits: Limits::new(options.auth_attempts_per_minute),
+            limits: Limits::new(
+                options.auth_attempts_per_minute,
+                options.registrations_per_hour,
+            ),
             diagnostics: options.diagnostics,
             trust_proxy: options.trust_proxy,
         });

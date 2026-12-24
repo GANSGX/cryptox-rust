@@ -10,6 +10,7 @@ pub fn edit(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let Some(edited) = authored_envelope(state, &chat, req)? else {
         return Ok(keys_outdated());
     };
+    state.check_message_space(chat.caller.user_id)?;
     let is_replaced = state
         .storage
         .replace_message(edited)

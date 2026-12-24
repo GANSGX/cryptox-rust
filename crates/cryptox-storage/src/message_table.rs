@@ -3,7 +3,7 @@
 use crate::tables::MESSAGES_TIMELINE_TABLE;
 use crate::{
     EncryptedStorageEngine, MediaId, StorageError, StoredMedia, group_commit::SealedMessage,
-    redb_err,
+    redb_err, usage_table::row_bytes,
 };
 use cryptox_proto::{ChannelHistoryPageProto, ChannelId, EncryptedEnvelope, MessageId, TenantId};
 use redb::ReadableTable;
@@ -11,6 +11,8 @@ use std::{ops::Bound, sync::atomic::Ordering};
 
 const TABLE_TAG: &[u8] = b"table:messages_timeline_v2:";
 const MAX_PAGE: usize = 200;
+
+pub(crate) type MessageKey = [u8; 48];
 
 /// Период и курсор выборки. Ноль в границе означает «без ограничения».
 #[derive(Clone, Copy, Debug, Default)]
@@ -106,7 +108,13 @@ impl EncryptedStorageEngine {
             .message_commits
             .commit(&self.db, prepared, &|txn, message| {
                 let tenant_id = TenantId::from_slice(&message.key[..16])?;
-                self.attach_media(txn, tenant_id, &message.sender, &message.media_ids)
+                let is_attached =
+                    self.attach_media(txn, tenant_id, &message.sender, &message.media_ids)?;
+                if is_attached {
+                    let added = row_bytes(&message.sealed);
+                    self.count_message_bytes(txn, tenant_id, &message.sender, 0, added)?;
+                }
+                Ok(is_attached)
             })?;
         if report.ran_transaction {
             self.group_commits.fetch_add(1, Ordering::Relaxed);
@@ -142,9 +150,13 @@ impl EncryptedStorageEngine {
             let current = table
                 .get(key)
                 .map_err(redb_err)?
-                .map(|record| self.open_message(tenant_id, &key, record.value()))
+                .map(|record| {
+                    let old = self.open_message(tenant_id, &key, record.value())?;
+                    Ok::<_, StorageError>((old, row_bytes(record.value())))
+                })
                 .transpose()?;
-            let is_next = current.is_some_and(|old| {
+            let old_bytes = current.as_ref().map_or(0, |(_, bytes)| *bytes);
+            let is_next = current.is_some_and(|(old, _)| {
                 old.sender_user_id == edited.sender_user_id
                     && old.media_ids == edited.media_ids
                     && old.revision.checked_add(1) == Some(edited.revision)
@@ -153,6 +165,14 @@ impl EncryptedStorageEngine {
                 return Ok(false);
             }
             table.insert(key, sealed.as_slice()).map_err(redb_err)?;
+            let new_bytes = row_bytes(&sealed);
+            self.count_message_bytes(
+                &txn,
+                tenant_id,
+                &edited.sender_user_id,
+                old_bytes,
+                new_bytes,
+            )?;
         }
         txn.commit().map_err(redb_err)?;
         self.group_commits.fetch_add(1, Ordering::Relaxed);
@@ -175,11 +195,15 @@ impl EncryptedStorageEngine {
             .map_err(redb_err)?
             .remove(key)
             .map_err(redb_err)?
-            .map(|sealed| self.open_message(tenant_id, &key, sealed.value()))
+            .map(|sealed| {
+                let message = self.open_message(tenant_id, &key, sealed.value())?;
+                Ok::<_, StorageError>((message, row_bytes(sealed.value())))
+            })
             .transpose()?;
-        let Some(message) = removed else {
+        let Some((message, bytes)) = removed else {
             return Ok(None);
         };
+        self.count_message_bytes(&txn, tenant_id, &message.sender_user_id, bytes, 0)?;
         let ids = media_ids(&message)?;
         let mut files = Vec::new();
         for id in &ids {

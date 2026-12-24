@@ -37,6 +37,10 @@ pub(crate) const HIDDEN_MESSAGES_TABLE: TableDefinition<[u8; 64], &[u8]> =
 /// Списки чатов: `[16B TenantId || 16B UserId || 16B UserId собеседника]`.
 pub(crate) const CHATS_TABLE: TableDefinition<[u8; 48], &[u8]> = TableDefinition::new("chats_v1");
 
+/// Место, занятое сообщениями человека: `[16B TenantId || 16B UserId] -> SealedRecord`.
+pub(crate) const MESSAGE_BYTES_TABLE: TableDefinition<[u8; 32], &[u8]> =
+    TableDefinition::new("message_bytes_v1");
+
 /// Сессии входа. Ключ: `BLAKE3` от токена, сам токен на диск не попадает.
 pub(crate) const SESSIONS_TABLE: TableDefinition<[u8; 32], &[u8]> =
     TableDefinition::new("sessions_v2");

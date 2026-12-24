@@ -79,6 +79,8 @@ pub const STORAGE_KEY: [u8; 32] = [0x5C; 32];
 pub fn options(db: &Path) -> StateOptions {
     StateOptions {
         auth_attempts_per_minute: 1_000,
+        registrations_per_hour: 1_000,
+        min_free_bytes: 0,
         ..StateOptions::new(StorageOptions {
             path: db.to_path_buf(),
             secrets: ServerSecrets {

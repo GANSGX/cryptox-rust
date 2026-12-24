@@ -26,6 +26,7 @@ tokio.workspace = true
 zeroize.workspace = true
 axum.workspace = true
 dashmap.workspace = true
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 ed25519-dalek.workspace = true
 rand_core.workspace = true
 tower-http.workspace = true

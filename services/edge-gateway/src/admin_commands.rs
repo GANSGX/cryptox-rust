@@ -153,7 +153,10 @@ fn keep_previous(dir: &Path, key: &ServiceKey) -> Result<PathBuf, String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::backups::{BackupOptions, Backups};
+    use crate::{
+        backups::{BackupOptions, Backups},
+        disk_space::DiskSpace,
+    };
     use cryptox_storage::EncryptedStorageEngine;
 
     fn paths(root: &Path) -> DataPaths {
@@ -186,7 +189,8 @@ mod tests {
                 every_ms: 1,
                 keep: 3,
             };
-            Backups::open(options).unwrap().run(&engine).unwrap()
+            let disk = DiskSpace::new(paths.db.clone(), 0);
+            Backups::open(options).unwrap().run(&engine, &disk).unwrap()
         };
         let copy = copy.to_str().unwrap();
         // Черновик нового ключа остался от прерванной попытки и используется дальше

@@ -167,5 +167,12 @@ fn damaged_foreign_and_ordinary_files_are_not_restored() {
     add_root_key(&copy, &ROOT, &next).unwrap();
     retire_other_root_keys(&copy, &next).unwrap();
     assert!(restore(&copy, &ROOT, &target).is_err());
-    assert_eq!(restore(&copy, &next, &target).unwrap(), 3);
+    // Три сообщения и место, которое они занимают
+    assert_eq!(restore(&copy, &next, &target).unwrap(), 4);
+    let restored = EncryptedStorageEngine::open_or_create(&target, &next, 64).unwrap();
+    let sender = UserId::from_slice(&message(tenant, channel, 0).sender_user_id).unwrap();
+    let used = restored.message_bytes(tenant, sender).unwrap();
+    assert!(used > 0);
+    restored.delete_message(tenant, channel, id).unwrap();
+    assert!(restored.message_bytes(tenant, sender).unwrap() < used);
 }

@@ -49,6 +49,19 @@ impl GatewayState {
             .ok_or_else(not_found)
     }
 
+    /// Осталось ли у человека место под сообщения.
+    pub fn check_message_space(&self, sender: UserId) -> Result<(), String> {
+        let used = self
+            .storage
+            .message_bytes(self.tenant_id, sender)
+            .map_err(|e| read_failed(&e))?;
+        if used < self.user_messages_bytes {
+            Ok(())
+        } else {
+            Err("Место для сообщений закончилось. Удалите ненужные сообщения у всех".to_string())
+        }
+    }
+
     /// Принимает новое сообщение. Успех означает, что оно уже на диске. Повторная отправка
     /// того же сообщения безопасна.
     pub fn deliver_message(

@@ -116,10 +116,15 @@ impl ServerConfig {
         });
         let auth_attempts_per_minute = number("CRYPTOX_AUTH_ATTEMPTS_PER_MINUTE")?
             .unwrap_or(defaults.auth_attempts_per_minute);
-        let user_storage_bytes = number("CRYPTOX_USER_STORAGE_MB")?
-            .map_or(defaults.user_storage_bytes, |megabytes| {
-                u64::from(megabytes) * 1024 * 1024
-            });
+        let megabytes = |name: &str, default: u64| {
+            number(name).map(|set| set.map_or(default, |mb| u64::from(mb) * 1024 * 1024))
+        };
+        let user_storage_bytes = megabytes("CRYPTOX_USER_STORAGE_MB", defaults.user_storage_bytes)?;
+        let user_messages_bytes =
+            megabytes("CRYPTOX_USER_MESSAGES_MB", defaults.user_messages_bytes)?;
+        let min_free_bytes = megabytes("CRYPTOX_MIN_FREE_MB", defaults.min_free_bytes)?;
+        let registrations_per_hour =
+            number("CRYPTOX_REGISTRATIONS_PER_HOUR")?.unwrap_or(defaults.registrations_per_hour);
         let every_hours = number("CRYPTOX_BACKUP_HOURS")?.unwrap_or(DEFAULT_BACKUP_HOURS);
         let keep = number("CRYPTOX_BACKUP_KEEP")?.unwrap_or(DEFAULT_BACKUPS_KEPT);
         let backups = backup_dir.map(|dir| BackupOptions {
@@ -135,6 +140,9 @@ impl ServerConfig {
                 trust_proxy,
                 auth_attempts_per_minute,
                 user_storage_bytes,
+                user_messages_bytes,
+                min_free_bytes,
+                registrations_per_hour,
                 backups,
                 ..defaults
             },

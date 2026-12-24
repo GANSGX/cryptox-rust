@@ -18,7 +18,10 @@ mod send;
 
 pub use media::purge_stale_uploads;
 
-use crate::state::{Account, GatewayState};
+use crate::{
+    disk_space::{DISK_IS_FULL, needs_space},
+    state::{Account, GatewayState},
+};
 use auth_vault_svc::CredentialsVersion;
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, ClientWireResponseProto};
 use std::sync::Arc;
@@ -90,12 +93,23 @@ fn account_response(account: &Account) -> ClientWireResponseProto {
     }
 }
 
+fn check_space(state: &GatewayState, op: i32) -> Result<(), &'static str> {
+    let grows = ClientWireOp::try_from_proto(op).is_some_and(needs_space);
+    if grows && state.disk.is_low() {
+        return Err(DISK_IS_FULL);
+    }
+    Ok(())
+}
+
 /// Операции до входа. `device`: cookie устройства, если она есть.
 pub fn execute_public(
     state: &GatewayState,
     req: ClientWireRequestProto,
     device: Option<&str>,
 ) -> PublicOutcome {
+    if let Err(refused) = check_space(state, req.op) {
+        return PublicOutcome::reply(error_response(refused));
+    }
     let result = match ClientWireOp::try_from_proto(req.op) {
         Some(ClientWireOp::StartLogin) => {
             login::start(state, &req, device).map(PublicOutcome::reply)
@@ -121,6 +135,9 @@ pub fn execute_public(
 
 /// Операции вошедшего пользователя.
 pub fn execute(state: &GatewayState, req: &ClientWireRequestProto) -> ClientWireResponseProto {
+    if let Err(refused) = check_space(state, req.op) {
+        return error_response(refused);
+    }
     let result = match ClientWireOp::try_from_proto(req.op) {
         Some(ClientWireOp::GetState) => directory::get_state(state, req),
         Some(ClientWireOp::SearchDirectory) => directory::search(state, req),

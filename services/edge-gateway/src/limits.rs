@@ -45,6 +45,8 @@ type ByUser = RateLimiter<String>;
 pub struct Limits {
     sign_in: RateLimiter<IpAddr>,
     public: RateLimiter<IpAddr>,
+    /// Новые аккаунты: каждый получает место на диске.
+    register: RateLimiter<IpAddr>,
     log_audit: RateLimiter<IpAddr>,
     read: ByUser,
     write: ByUser,
@@ -57,11 +59,12 @@ pub struct Limits {
 
 impl Limits {
     #[must_use]
-    pub fn new(auth_attempts_per_minute: u32) -> Self {
+    pub fn new(auth_attempts_per_minute: u32, registrations_per_hour: u32) -> Self {
         let sign_in = quota(auth_attempts_per_minute, auth_attempts_per_minute);
         Self {
             sign_in: RateLimiter::new(sign_in),
             public: RateLimiter::new(PUBLIC),
+            register: RateLimiter::hourly(registrations_per_hour),
             log_audit: RateLimiter::new(LOG_AUDIT),
             read: RateLimiter::new(READ),
             write: RateLimiter::new(WRITE),
@@ -111,7 +114,7 @@ impl Limits {
     }
 
     pub fn forget_idle(&self, now_ms: u64) {
-        for limiter in [&self.sign_in, &self.public, &self.log_audit] {
+        for limiter in [&self.sign_in, &self.public, &self.register, &self.log_audit] {
             limiter.forget_idle(now_ms);
         }
         for limiter in [
@@ -155,6 +158,7 @@ impl ClientAddr {
             &state.limits.public
         };
         self.check(state, limiter)
+            && (op != ClientWireOp::FinishRegister || self.check(state, &state.limits.register))
     }
 
     pub fn may_audit_log(self, state: &GatewayState) -> bool {

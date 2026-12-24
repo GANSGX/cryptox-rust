@@ -1,6 +1,6 @@
 //! Резервные копии по расписанию: снимаются на ходу, лишние старые удаляются.
 
-use crate::state::GatewayState;
+use crate::{disk_space::DiskSpace, state::GatewayState};
 use cryptox_storage::EncryptedStorageEngine;
 use std::{
     fs, io,
@@ -134,12 +134,18 @@ impl Backups {
     }
 
     /// Снимает копию. Вторая одновременно не начинается.
-    pub fn run(&self, storage: &EncryptedStorageEngine) -> Result<PathBuf, String> {
+    pub fn run(
+        &self,
+        storage: &EncryptedStorageEngine,
+        disk: &DiskSpace,
+    ) -> Result<PathBuf, String> {
         let _running = match self.running.try_lock() {
             Err(TryLockError::WouldBlock) => return Err("копия уже снимается".to_string()),
             Err(TryLockError::Poisoned(broken)) => broken.into_inner(),
             Ok(guard) => guard,
         };
+        disk.check_backup(&self.options.dir)
+            .map_err(|e| e.to_string())?;
         let now_ms = GatewayState::now_ms();
         let name = format!("{PREFIX}{}{SUFFIX}", stamp(now_ms));
         let path = self.options.dir.join(name);
@@ -206,8 +212,10 @@ mod tests {
             fs::write(dir.join(name), b"x").unwrap();
         }
         let db = root.path().join("a.redb");
-        let storage = EncryptedStorageEngine::open_or_create(db, &[1; 32], 64).unwrap();
-        let made = backups.run(&storage).unwrap();
+        let storage = EncryptedStorageEngine::open_or_create(&db, &[1; 32], 64).unwrap();
+        let full = DiskSpace::new(db.clone(), u64::MAX);
+        assert!(full.is_low() && backups.run(&storage, &full).is_err());
+        let made = backups.run(&storage, &DiskSpace::new(db, 0)).unwrap();
         assert_eq!(
             list(&dir).unwrap(),
             [dir.join("cryptox-20210101-000000.redb"), made]

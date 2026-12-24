@@ -33,10 +33,20 @@ pub struct RateLimiter<K: Eq + Hash> {
 impl<K: Eq + Hash> RateLimiter<K> {
     #[must_use]
     pub fn new(quota: Quota) -> Self {
-        let interval_us = MICROS_PER_MINUTE / u64::from(quota.per_minute.max(1));
+        Self::spread(quota.burst, quota.per_minute, MICROS_PER_MINUTE)
+    }
+
+    /// Для редких действий: столько запросов в час, можно подряд.
+    #[must_use]
+    pub fn hourly(count: u32) -> Self {
+        Self::spread(count, count, 60 * MICROS_PER_MINUTE)
+    }
+
+    fn spread(burst: u32, count: u32, period_us: u64) -> Self {
+        let interval_us = period_us / u64::from(count.max(1));
         Self {
             interval_us,
-            tolerance_us: interval_us.saturating_mul(u64::from(quota.burst.max(1))),
+            tolerance_us: interval_us.saturating_mul(u64::from(burst.max(1))),
             full_at_us: DashMap::new(),
             cleaned_ms: AtomicU64::new(0),
         }

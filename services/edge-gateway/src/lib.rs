@@ -17,6 +17,7 @@ pub mod config;
 mod cookies;
 mod device_cookie;
 mod diagnostics;
+mod disk_space;
 mod event_hub;
 mod gateway;
 pub mod hex;

@@ -121,7 +121,9 @@ async fn run_backups(state: Weak<GatewayState>, backups: Arc<Backups>) {
 }
 
 async fn make_backup(state: &Arc<GatewayState>, backups: Arc<Backups>) {
-    let done = crate::ops::run_blocking(state, move |state| backups.run(&state.storage)).await;
+    let done =
+        crate::ops::run_blocking(state, move |state| backups.run(&state.storage, &state.disk))
+            .await;
     if let Err(e) = done.and_then(|result| result.map(|_| ())) {
         tracing::error!(error = %e, "резервная копия не снята");
     }

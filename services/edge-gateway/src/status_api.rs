@@ -61,6 +61,7 @@ pub async fn api_prometheus_metrics(State(state): State<Arc<GatewayState>>) -> i
         ),
         ("cryptox_open_sockets", "gauge", sockets as u64),
         ("cryptox_accounts", "gauge", state.accounts.len() as u64),
+        ("cryptox_disk_free_bytes", "gauge", state.disk.free_bytes()),
         ("cryptox_media_bytes", "gauge", state.media.total_bytes()),
         (
             "cryptox_last_backup_timestamp_seconds",

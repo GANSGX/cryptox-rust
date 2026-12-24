@@ -25,6 +25,7 @@ mod record_crypto;
 mod secret_table;
 mod session_table;
 mod tables;
+mod usage_table;
 mod watermark_table;
 
 pub use backup::{BackupInfo, restore_backup, verify_backup};
@@ -46,8 +47,8 @@ use std::{
 };
 use tables::{
     ACCOUNTS_TABLE, CHAT_KEYS_TABLE, CHATS_TABLE, HIDDEN_MESSAGES_TABLE, KEY_LOG_TABLE,
-    MEDIA_CHUNKS_TABLE, MEDIA_TABLE, MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE,
-    READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE, SESSIONS_TABLE,
+    MEDIA_CHUNKS_TABLE, MEDIA_TABLE, MESSAGE_BYTES_TABLE, MESSAGES_TIMELINE_TABLE,
+    PRIVATE_DATA_TABLE, READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE, SESSIONS_TABLE,
 };
 use thiserror::Error;
 
@@ -146,6 +147,7 @@ impl EncryptedStorageEngine {
             SESSIONS_TABLE,
             SERVER_SECRETS_TABLE,
             MEDIA_TABLE,
+            MESSAGE_BYTES_TABLE,
         ] {
             txn.open_table(table).map_err(redb_err)?;
         }
