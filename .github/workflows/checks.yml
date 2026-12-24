@@ -60,6 +60,7 @@ jobs:
       # Типы модуля шифрования создаются вместе с ним
       - run: pnpm build:e2ee
       - run: pnpm exec tsc --noEmit
+      - run: pnpm test
       - run: pnpm build
 
   vulnerabilities:
