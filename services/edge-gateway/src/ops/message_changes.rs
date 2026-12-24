@@ -11,6 +11,7 @@ pub fn edit(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
         return Ok(keys_outdated());
     };
     state.check_message_space(chat.caller.user_id)?;
+    chat.check_stranger(state)?;
     let is_replaced = state
         .storage
         .replace_message(edited)

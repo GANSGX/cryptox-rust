@@ -51,6 +51,22 @@ impl Chat {
         })
     }
 
+    /// Человеку, который ни разу не ответил, нельзя слать без конца, а новым людям нельзя
+    /// писать всем подряд.
+    pub fn check_stranger(&self, state: &GatewayState) -> Result<(), String> {
+        let (sender, recipient) = (&self.caller.username, &self.peer.username);
+        let now_ms = GatewayState::now_ms();
+        if !self.caller.has_partner(recipient) && !state.limits.allow_new_chat(sender, now_ms) {
+            return Err("Слишком много новых чатов за час. Попробуйте позже".to_string());
+        }
+        if !self.peer.has_written_to(sender)
+            && !state.limits.allow_unanswered(sender, recipient, now_ms)
+        {
+            return Err("Слишком много сообщений подряд. Дождитесь ответа собеседника".to_string());
+        }
+        Ok(())
+    }
+
     pub fn is_mine(&self, env: &EncryptedEnvelope) -> bool {
         env.sender_user_id == self.caller.user_id.as_bytes()
     }

@@ -10,8 +10,24 @@ use tokio::sync::broadcast;
 
 const EVENTS_PER_USER: usize = 256;
 /// Если столько событий человек еще не прочитал, «печатает» пропускается: переполненная очередь
-/// обрывает соединение, а ради такого события рвать его нельзя.
+/// заставляет приложение перечитывать чаты, а ради такого события это лишнее.
 const BUSY_QUEUE: usize = 64;
+
+/// Событий было слишком много, часть пропущена: приложению пора перечитать чаты.
+pub fn resync_event(username: &str) -> Bytes {
+    encode("resync", username, username, 0)
+}
+
+fn encode(event_type: &str, sender: &str, recipient: &str, wire_bytes_len: u32) -> Bytes {
+    let event = ClientWireWsEventProto {
+        event_type: event_type.to_string(),
+        sender: sender.to_string(),
+        recipient: recipient.to_string(),
+        wire_bytes_len,
+        timestamp_ms: GatewayState::now_ms(),
+    };
+    Bytes::from(event.encode_to_vec())
+}
 
 #[derive(Default)]
 pub struct EventHub {
@@ -51,16 +67,7 @@ impl EventHub {
         recipient: &str,
         wire_bytes_len: u32,
     ) {
-        let raw = Bytes::from(
-            ClientWireWsEventProto {
-                event_type: event_type.to_string(),
-                sender: sender.to_string(),
-                recipient: recipient.to_string(),
-                wire_bytes_len,
-                timestamp_ms: GatewayState::now_ms(),
-            }
-            .encode_to_vec(),
-        );
+        let raw = encode(event_type, sender, recipient, wire_bytes_len);
         for (idx, user) in receivers.iter().enumerate() {
             if receivers[..idx].contains(user) {
                 continue;

@@ -49,6 +49,7 @@ pub fn send_message(state: &GatewayState, req: &ClientWireRequestProto) -> OpRes
         return Err("Время на устройстве не совпадает с сервером, обновите страницу".to_string());
     }
     state.check_message_space(chat.caller.user_id)?;
+    chat.check_stranger(state)?;
     media::check_attachable(state, chat.channel_id, envelope, chat.caller.user_id)?;
 
     let wire_len = state.deliver_message(&chat.caller, chat.channel_id, envelope)?;

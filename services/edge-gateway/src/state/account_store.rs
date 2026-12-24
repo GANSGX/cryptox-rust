@@ -89,15 +89,15 @@ impl GatewayState {
     }
 
     /// Запоминает переписку у обоих участников.
-    pub fn remember_chat(&self, first: &Account, second: &Account) -> Result<(), String> {
-        if first.has_partner(&second.username) && second.has_partner(&first.username) {
+    pub fn remember_chat(&self, writer: &Account, reader: &Account) -> Result<(), String> {
+        if writer.has_written_to(&reader.username) && reader.has_partner(&writer.username) {
             return Ok(());
         }
         self.storage
-            .put_chat(self.tenant_id, first.user_id, second.user_id)
+            .put_chat(self.tenant_id, writer.user_id, reader.user_id)
             .map_err(|e| save_failed(&e))?;
-        first.add_partner(&second.username);
-        second.add_partner(&first.username);
+        writer.add_partner(&reader.username, true);
+        reader.add_partner(&writer.username, false);
         Ok(())
     }
 
@@ -111,9 +111,10 @@ impl GatewayState {
             .iter()
             .map(|account| (account.user_id, Arc::clone(&account)))
             .collect();
-        for (owner, partner) in chats {
-            if let (Some(owner), Some(partner)) = (by_id.get(&owner), by_id.get(&partner)) {
-                owner.add_partner(&partner.username);
+        for chat in chats {
+            let people = (by_id.get(&chat.owner), by_id.get(&chat.partner));
+            if let (Some(owner), Some(partner)) = people {
+                owner.add_partner(&partner.username, chat.has_written);
             }
         }
         Ok(())
