@@ -36,21 +36,25 @@ function detectSequentialDigits(pwd: string): boolean {
   return false;
 }
 
+/** Латиница, цифры, пробел и знаки с обычной клавиатуры. */
+const LATIN_ONLY = /^[ -~]*$/;
+
 /** `personal`: имя, логин и почта, по ним пароль угадывают в первую очередь. */
 export function evaluatePasswordStrength(
   regPassword: string,
   personal: string[] = [],
 ): PasswordEvaluation {
   const ruleLength = regPassword.length >= 8;
-  const ruleCase = /[A-ZА-Я]/.test(regPassword) && /[a-zа-я]/.test(regPassword);
+  const ruleCase = /[A-Z]/.test(regPassword) && /[a-z]/.test(regPassword);
   const ruleDigit = /[0-9]/.test(regPassword);
-  const ruleSpecial = /[^a-zA-Zа-яА-Я0-9\s]/.test(regPassword);
+  const ruleSpecial = /[!-/:-@[-`{-~]/.test(regPassword);
 
   const hasRepeatingDigits = /(\d)\1/.test(regPassword);
   const hasSequentialDigits = detectSequentialDigits(regPassword);
   const ruleNoBadDigits = !hasRepeatingDigits && !hasSequentialDigits;
 
   const missingRequirements: string[] = [];
+  if (!LATIN_ONLY.test(regPassword)) missingRequirements.push("только латиница, цифры и знаки");
   if (hasRepeatingDigits) {
     missingRequirements.push("без одинаковых цифр подряд (11, 00)");
   } else if (hasSequentialDigits) {

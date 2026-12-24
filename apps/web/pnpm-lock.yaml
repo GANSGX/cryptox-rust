@@ -20,6 +20,9 @@ importers:
       '@zxcvbn-ts/language-common':
         specifier: 4.2.0
         version: 4.2.0
+      '@zxcvbn-ts/language-ru':
+        specifier: 4.1.1
+        version: 4.1.1
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -612,6 +615,9 @@ packages:
 
   '@zxcvbn-ts/language-common@4.2.0':
     resolution: {integrity: sha512-LPcIu73i+ZV2fYPRDAd/JfaBblFUMVXSjupxkr0NU04wViVkYuzZ6ncw6pDgUdm7MMM5llMMzkbzhKrwXgv1tg==}
+
+  '@zxcvbn-ts/language-ru@4.1.1':
+    resolution: {integrity: sha512-259eLm20eoDkP0hE5xy429V9vqZLyLeDlrHnSoxzJ9tLyZrgMpU28kSXtXFt8NI394dZJBaQbDwp8PHUhjGAaw==}
 
   baseline-browser-mapping@2.11.39:
     resolution: {integrity: sha512-Q9buOYhr2ggrEZpImICecZTJHCCd8yXkRUokFlUEQ8uiD6oP82F4W4jWnhOHZYV+wlvrC51V7Wy0ULyWjil5Wg==}
@@ -1372,6 +1378,10 @@ snapshots:
   '@zxcvbn-ts/dictionary-compression@3.0.1': {}
 
   '@zxcvbn-ts/language-common@4.2.0':
+    dependencies:
+      '@zxcvbn-ts/dictionary-compression': 3.0.1
+
+  '@zxcvbn-ts/language-ru@4.1.1':
     dependencies:
       '@zxcvbn-ts/dictionary-compression': 3.0.1
 

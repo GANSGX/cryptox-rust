@@ -112,3 +112,16 @@ fn recovery_keys_are_readable_and_unique() {
     assert!(key.starts_with("CX-"));
     assert_ne!(key, new_recovery_key());
 }
+
+#[test]
+fn a_new_password_is_latin_only() {
+    let refused = |secret| Enrollment::start(CredentialKind::Password, secret).err();
+    for secret in ["СинийКит#907", "kR7#vq2Lж", "kR7#vq2Lé", "kR7#vq2L\n"] {
+        assert_eq!(
+            refused(secret),
+            Some(E2eeError::PasswordNotLatin),
+            "{secret}"
+        );
+    }
+    assert_eq!(refused("kR7# vq2L~"), None);
+}

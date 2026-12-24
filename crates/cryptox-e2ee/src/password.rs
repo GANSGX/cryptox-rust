@@ -77,6 +77,12 @@ fn normalize(kind: CredentialKind, secret: &str) -> Zeroizing<Vec<u8>> {
     })
 }
 
+/// Латиница, цифры, пробел и знаки с обычной клавиатуры. Сервер пароля не видит, поэтому правило
+/// действует здесь, одинаково для всех приложений.
+fn is_latin(password: &str) -> bool {
+    password.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+}
+
 /// Установка пароля или ключа восстановления.
 pub struct Enrollment {
     kind: CredentialKind,
@@ -93,6 +99,9 @@ pub struct EnrolledCredential {
 impl Enrollment {
     /// Возвращает первое сообщение серверу.
     pub fn start(kind: CredentialKind, secret: &str) -> Result<(Self, Vec<u8>), E2eeError> {
+        if kind == CredentialKind::Password && !is_latin(secret) {
+            return Err(E2eeError::PasswordNotLatin);
+        }
         let secret = normalize(kind, secret);
         let started = ClientRegistration::<OpaqueSuite>::start(&mut OsRng, &secret)
             .map_err(|_| E2eeError::Internal)?;
