@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { login, normalizeUsername, recover, register } from "../../lib/authApi";
 import { errorText } from "../../lib/errors";
 import { callClientWireProtobuf, ClientWireOp } from "../../lib/protoWire";
@@ -33,7 +33,10 @@ export function useAuthForms(onAuthenticated: (username: string) => void) {
   const [recKey, setRecKey] = useState("");
   const [recNewPassword, setRecNewPassword] = useState("");
 
-  const passwordEval = evaluatePasswordStrength(regPassword);
+  const passwordEval = useMemo(
+    () => evaluatePasswordStrength(regPassword, [regUsername, regName, regEmail]),
+    [regPassword, regUsername, regName, regEmail],
+  );
 
   useEffect(() => {
     if (view !== "register") return;
@@ -166,7 +169,7 @@ export function useAuthForms(onAuthenticated: (username: string) => void) {
       setErrorMsg("Заполните все поля для восстановления доступа");
       return;
     }
-    const recPasswordEval = evaluatePasswordStrength(recNewPassword);
+    const recPasswordEval = evaluatePasswordStrength(recNewPassword, [recId]);
     if (!recPasswordEval.isPasswordFullyValid) {
       setErrorMsg(`Пароль: ${recPasswordEval.missingRequirements.join(", ")}`);
       return;

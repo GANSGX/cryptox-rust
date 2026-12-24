@@ -1,3 +1,5 @@
+import { isEasyToGuess } from "./commonPasswords";
+
 export type AuthView =
   | "login"
   | "register"
@@ -34,7 +36,11 @@ function detectSequentialDigits(pwd: string): boolean {
   return false;
 }
 
-export function evaluatePasswordStrength(regPassword: string): PasswordEvaluation {
+/** `personal`: имя, логин и почта, по ним пароль угадывают в первую очередь. */
+export function evaluatePasswordStrength(
+  regPassword: string,
+  personal: string[] = [],
+): PasswordEvaluation {
   const ruleLength = regPassword.length >= 8;
   const ruleCase = /[A-ZА-Я]/.test(regPassword) && /[a-zа-я]/.test(regPassword);
   const ruleDigit = /[0-9]/.test(regPassword);
@@ -55,13 +61,11 @@ export function evaluatePasswordStrength(regPassword: string): PasswordEvaluatio
   if (!ruleDigit) missingRequirements.push("цифра");
   if (!ruleSpecial) missingRequirements.push("спецсимвол (!@#$%)");
 
-  const isPasswordFullyValid =
-    regPassword.length > 0 &&
-    ruleLength &&
-    ruleCase &&
-    ruleDigit &&
-    ruleSpecial &&
-    ruleNoBadDigits;
+  // Правила выше выполняет и «Password1!», поэтому пароль сверяется еще и со словарем
+  const isTooCommon = missingRequirements.length === 0 && isEasyToGuess(regPassword, personal);
+  if (isTooCommon) missingRequirements.push("ещё символов, этот пароль легко угадать");
+
+  const isPasswordFullyValid = missingRequirements.length === 0;
 
   let totalScorePercent = 0;
   if (regPassword) {
@@ -70,7 +74,7 @@ export function evaluatePasswordStrength(regPassword: string): PasswordEvaluatio
     if (ruleDigit) pts += 60;
     if (ruleSpecial) pts += 60;
     if (ruleLength && ruleNoBadDigits) pts += 60;
-    if (!ruleNoBadDigits) pts = Math.min(pts, 130);
+    if (!ruleNoBadDigits || isTooCommon) pts = Math.min(pts, 130);
     totalScorePercent = Math.min(300, pts);
   }
 
