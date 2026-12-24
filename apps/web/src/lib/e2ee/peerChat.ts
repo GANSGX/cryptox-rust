@@ -150,7 +150,14 @@ export class PeerChat {
     try {
       const { content, logView } = decodePayload(this.secure.open(stored.envelope));
       if (info.sender === this.peerUserId) this.latestLogView = logView;
-      const item = { ...base, ...content };
+      // Автора цитаты вписал отправитель, а в чате писали только двое
+      const quoted = content.reply_to_sender ?? "";
+      const isAuthorKnown = quoted === this.peer || quoted === this.owner.username;
+      const item = {
+        ...base,
+        ...content,
+        reply_to_sender: isAuthorKnown ? quoted : "",
+      };
       this.opened.set(info.id, item);
       return item;
     } catch {

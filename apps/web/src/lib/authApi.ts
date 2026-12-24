@@ -223,7 +223,9 @@ export async function restoreSession(): Promise<RestoreResult> {
     setCurrentSession(await SecureSession.start(resp.username, account, saved.private_data));
     return { status: "signed-in", username: resp.username };
   } catch (err) {
-    if (err instanceof ClientError && err.isOffline) return { status: "offline" };
+    // Сбой сервера не повод стирать ключи. Закрытый сеанс проверит следующая попытка
+    if (err instanceof ClientError) return { status: "offline" };
+    // Данные на устройстве испорчены: нужен вход по паролю
     await wipeDeviceState(resp.username);
     return { status: "signed-out" };
   }

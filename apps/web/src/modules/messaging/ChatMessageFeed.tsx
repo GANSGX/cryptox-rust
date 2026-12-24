@@ -10,12 +10,11 @@ import {
   formatDateSeparatorLabel,
   formatShortTime,
   getBubbleShapeClasses,
-  getReplyQuoteClasses,
   isGroupedWithAdjacent,
   isSameCalendarDay,
-  stripVoiceEmojiPrefix,
 } from "./chatFormatters";
 import { isPendingId } from "./messageList";
+import { ReplyQuote } from "./ReplyQuote";
 
 export interface ChatMessageFeedProps {
   isDark: boolean;
@@ -177,34 +176,14 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                 >
                   {m.reply_to_text && (
                     <div className={cn(isPhotoBubble && "px-2 pt-1.5")}>
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          onClickQuotedMessage(m.reply_to_message_id);
-                        }}
-                        className={cn(
-                          "mb-1.5 flex w-full flex-col rounded-r-lg border-l-2 py-1 pr-2.5 pl-2.5 text-left transition-colors cursor-pointer",
-                          getReplyQuoteClasses(isMine, isDark),
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "truncate text-[13px] font-semibold leading-tight",
-                            isMine ? "text-sky-200" : "text-sky-400",
-                          )}
-                        >
-                          {resolveSenderDisplayName(m.reply_to_sender)}
-                        </span>
-                        <span
-                          className={cn(
-                            "truncate text-[13.5px] leading-snug",
-                            isMine ? "text-sky-100/85" : "text-zinc-400",
-                          )}
-                        >
-                          {stripVoiceEmojiPrefix(m.reply_to_text)}
-                        </span>
-                      </button>
+                      <ReplyQuote
+                        message={m}
+                        loadedMessages={messages}
+                        isMine={isMine}
+                        isDark={isDark}
+                        resolveSenderDisplayName={resolveSenderDisplayName}
+                        onClick={onClickQuotedMessage}
+                      />
                     </div>
                   )}
 
