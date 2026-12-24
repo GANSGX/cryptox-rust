@@ -6,7 +6,8 @@ mod common;
 
 use common::{
     TestServer,
-    device::{PASSWORD, clock, open_vault, to_peer},
+    accounts::open_vault,
+    device::{PASSWORD, clock, to_peer},
     request, start, start_at,
 };
 use cryptox_e2ee::{KeyChain, NewMessage, create_chat_key, seal_message};
@@ -192,4 +193,20 @@ async fn keys_are_replaced_only_with_the_owners_signature() {
         srv.login("anna", NEW_PASSWORD).await.unwrap();
         assert_eq!(srv.keys_of("anna").public().key_version, version);
     }
+}
+
+/// Прежние ключи получает каждый собеседник, поэтому их число растет медленно.
+#[tokio::test]
+async fn keys_cannot_be_replaced_without_end() {
+    let srv = start().await;
+    let recovery_key = srv.register("anna").await;
+    for _ in 0..5 {
+        srv.recover("anna", &recovery_key, NEW_PASSWORD)
+            .await
+            .unwrap();
+    }
+    let refused = srv.recover("anna", &recovery_key, PASSWORD).await;
+    assert!(refused.unwrap_err().contains("слишком много раз"));
+    // Отказ ничего не сломал: действует последний принятый пароль
+    srv.login("anna", NEW_PASSWORD).await.unwrap();
 }

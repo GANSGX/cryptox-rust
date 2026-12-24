@@ -160,6 +160,8 @@ pub fn start_reset(state: &GatewayState, req: &ClientWireRequestProto) -> OpResu
         .filter(|ticket| GatewayState::now_ms() < ticket.expires_at_ms)
         .map(|ticket| ticket.username.clone())
         .ok_or_else(expired_ticket)?;
+    let account = state.account(&username).ok_or_else(expired_ticket)?;
+    account.check_key_changes()?;
     let enroll = |kind, message: &[u8]| {
         state
             .gateway
