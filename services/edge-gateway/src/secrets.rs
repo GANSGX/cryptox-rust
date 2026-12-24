@@ -67,14 +67,38 @@ pub fn random_key() -> ServiceKey {
     key
 }
 
+/// Доступ остается у владельца, системы и администраторов. Файлы внутри наследуют эти права.
+#[cfg(windows)]
+fn close_to_others(dir: &Path) -> Result<(), String> {
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let output = std::process::Command::new(Path::new(&system).join(r"System32\icacls.exe"))
+        .arg(dir)
+        .args(["/inheritance:r", "/grant:r"])
+        .args(["*S-1-3-4", "*S-1-5-18", "*S-1-5-32-544"].map(|who| format!("{who}:(OI)(CI)F")))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+}
+
 fn create_private_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let is_new = !dir.exists();
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder
         .create(dir)
-        .map_err(|e| format!("не удалось создать папку {}: {e}", dir.display()))
+        .map_err(|e| format!("не удалось создать папку {}: {e}", dir.display()))?;
+    #[cfg(windows)]
+    if is_new && let Err(e) = close_to_others(dir) {
+        // На дисках без прав доступа, например FAT32, закрыть папку нельзя
+        tracing::warn!(error = %e, "папка ключей {} может быть открыта другим", dir.display());
+    }
+    Ok(())
 }
 
 pub fn write_new_key(file: &Path, key: &ServiceKey) -> Result<(), String> {
@@ -158,6 +182,22 @@ mod tests {
         fs::remove_file(dir.join(STORAGE_KEY_FILE)).unwrap();
         assert!(load().is_err());
         assert!(!dir.join(STORAGE_KEY_FILE).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_key_folder_is_closed_to_other_users() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("secrets");
+        ServerSecrets::create(&dir).unwrap();
+        for path in [dir.clone(), dir.join(STORAGE_KEY_FILE)] {
+            let shown = std::process::Command::new("icacls").arg(&path).output();
+            let rights = String::from_utf8_lossy(&shown.unwrap().stdout).into_owned();
+            // Владелец, система и администраторы, больше никого
+            assert_eq!(rights.matches("(F)").count(), 3, "{rights}");
+            assert_eq!(rights.matches(":(").count(), 3, "{rights}");
+        }
+        assert!(ServerSecrets::load(&dir).is_ok());
     }
 
     #[test]

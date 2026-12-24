@@ -34,12 +34,14 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::Semaphore;
 
 const L1_CACHE_ENTRIES: usize = 100_000;
 const DEFAULT_USER_STORAGE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 /// Обычной переписки на это место хватает на миллионы сообщений.
 const DEFAULT_USER_MESSAGES_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_MIN_FREE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_LOG_AUDITS: usize = 2;
 const OPAQUE_SECRET: SecretName = *b"opaque-setup-v1 ";
 const DEVICE_SECRET: SecretName = *b"device-cookie-v1";
 const LOG_SIGNING_SECRET: SecretName = *b"keylog-sign-v1  ";
@@ -118,6 +120,8 @@ pub struct GatewayState {
     /// Разрешения задать новый пароль после входа по ключу восстановления.
     pub reset_tickets: DashMap<[u8; 32], ResetTicket>,
     pub limits: Limits,
+    /// Сколько публичных проверок журнала считается одновременно: каждая занимает процессор.
+    pub log_audits: Semaphore,
     pub diagnostics: bool,
     pub trust_proxy: bool,
 }
@@ -183,6 +187,7 @@ impl GatewayState {
             disk,
             backups: backups.map(Arc::new),
             reset_tickets: DashMap::new(),
+            log_audits: Semaphore::new(MAX_LOG_AUDITS),
             limits: Limits::new(
                 options.auth_attempts_per_minute,
                 options.registrations_per_hour,
