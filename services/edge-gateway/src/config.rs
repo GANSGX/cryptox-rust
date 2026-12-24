@@ -62,8 +62,8 @@ impl DataPaths {
     }
 
     /// Доступный извне сервер не запускается, если ключи лежат рядом с базой.
-    fn check_separation(&self, bind: SocketAddr) -> Result<(), String> {
-        if bind.ip().is_loopback() {
+    fn check_separation(&self, is_public: bool) -> Result<(), String> {
+        if !is_public {
             return Ok(());
         }
         if !self.is_chosen {
@@ -105,7 +105,9 @@ impl ServerConfig {
             .transpose()
             .map_err(|_| "CRYPTOX_ADMIN_BIND: ожидается адрес вида 127.0.0.1:9090")?;
         let paths = DataPaths::load(&lookup);
-        paths.check_separation(bind)?;
+        let trust_proxy = flag("CRYPTOX_TRUST_PROXY");
+        // За прокси сервер виден из сети, даже если сам слушает только 127.0.0.1
+        paths.check_separation(trust_proxy || !bind.ip().is_loopback())?;
         paths.check_backups()?;
         let backup_dir = paths.backups;
         let defaults = StateOptions::new(StorageOptions {
@@ -130,7 +132,7 @@ impl ServerConfig {
             admin_bind,
             options: StateOptions {
                 diagnostics: flag("CRYPTOX_ENABLE_DIAGNOSTICS"),
-                trust_proxy: flag("CRYPTOX_TRUST_PROXY"),
+                trust_proxy,
                 auth_attempts_per_minute,
                 user_storage_bytes,
                 backups,
@@ -151,14 +153,19 @@ mod tests {
         let path = |name: &str| root.path().join(name).to_str().unwrap().to_string();
         let db = path("data/a.redb");
         std::fs::create_dir(root.path().join("data")).unwrap();
-        let load = |bind: &str, secrets: Option<String>| {
+        let start = |bind: &str, secrets: Option<String>, proxy: Option<String>| {
             ServerConfig::load(|name| match name {
+                "CRYPTOX_TRUST_PROXY" => proxy.clone(),
                 "CRYPTOX_DB_PATH" => Some(db.clone()),
                 "CRYPTOX_BIND" => Some(bind.to_string()),
                 "CRYPTOX_SECRETS_DIR" => secrets.clone(),
                 _ => None,
             })
         };
+        let load = |bind: &str, secrets| start(bind, secrets, None);
+        let proxied = |secrets| start("127.0.0.1:1", secrets, Some("1".to_string()));
+        assert!(proxied(None).is_err());
+        assert!(proxied(Some(path("proxied"))).unwrap().options.trust_proxy);
         let local = load("127.0.0.1:1", None).unwrap();
         assert!(!local.options.diagnostics && !local.options.trust_proxy);
         assert!(load("0.0.0.0:1", None).is_err());
