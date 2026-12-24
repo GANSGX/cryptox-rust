@@ -4,7 +4,10 @@
 //! входа и ключи подписи журнала. В `systemd` обе записи удобно передать через
 //! `LoadCredentialEncrypted=`: тогда на диске они заперты ключом TPM.
 
-use crate::hex::{from_hex, to_hex};
+use crate::{
+    hex::{from_hex, to_hex},
+    key_file_access,
+};
 use cryptox_storage::ServiceKey;
 use rand_core::{OsRng, RngCore};
 use std::{
@@ -67,33 +70,6 @@ pub fn random_key() -> ServiceKey {
     key
 }
 
-/// Доступ остается у владельца, системы и администраторов. Файлы внутри наследуют эти права.
-#[cfg(windows)]
-fn close_to_others(dir: &Path) -> Result<(), String> {
-    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let icacls = Path::new(&system).join(r"System32\icacls.exe");
-    let change = |args: &[&str]| {
-        let run = std::process::Command::new(&icacls)
-            .arg(dir)
-            .args(args)
-            .output();
-        let output = run.map_err(|e| e.to_string())?;
-        if output.status.success() {
-            return Ok(());
-        }
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
-    };
-    // Права, записанные у самой папки, `/grant:r` не убирает, поэтому сначала сброс
-    change(&["/reset"])?;
-    change(&[
-        "/inheritance:r",
-        "/grant:r",
-        "*S-1-3-4:(OI)(CI)F",
-        "*S-1-5-18:(OI)(CI)F",
-        "*S-1-5-32-544:(OI)(CI)F",
-    ])
-}
-
 fn create_private_dir(dir: &Path) -> Result<(), String> {
     #[cfg(windows)]
     let is_new = !dir.exists();
@@ -105,7 +81,7 @@ fn create_private_dir(dir: &Path) -> Result<(), String> {
         .create(dir)
         .map_err(|e| format!("не удалось создать папку {}: {e}", dir.display()))?;
     #[cfg(windows)]
-    if is_new && let Err(e) = close_to_others(dir) {
+    if is_new && let Err(e) = key_file_access::close_dir(dir) {
         // На дисках без прав доступа, например FAT32, закрыть папку нельзя
         tracing::warn!(error = %e, "папка ключей {} может быть открыта другим", dir.display());
     }
@@ -134,32 +110,10 @@ pub fn read_key(file: &Path) -> Result<ServiceKey, String> {
         }
         Err(e) => return Err(format!("файл ключа {} не читается: {e}", file.display())),
     };
-    check_permissions(file)?;
+    key_file_access::check(file)?;
     from_hex(&raw)
         .map(Zeroizing::new)
         .ok_or_else(|| format!("файл ключа {} поврежден", file.display()))
-}
-
-#[cfg(unix)]
-fn check_permissions(file: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = fs::metadata(file)
-        .map_err(|e| format!("файл ключа {} не читается: {e}", file.display()))?
-        .permissions()
-        .mode();
-    if mode & 0o007 == 0 {
-        return Ok(());
-    }
-    Err(format!(
-        "файл ключа {} доступен всем пользователям системы, выполните chmod 600",
-        file.display()
-    ))
-}
-
-#[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps)]
-const fn check_permissions(_file: &Path) -> Result<(), String> {
-    Ok(())
 }
 
 /// Лежат ли секреты там же, где база: тогда их украдут вместе.
