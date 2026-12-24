@@ -103,6 +103,15 @@ cryptox-rust/
 - В браузере код приложения выдает сам сервер. От злонамеренного владельца сервера полностью защитят только приложения для ПК и телефона.
 - Независимого аудита шифрования еще не было.
 
+## 📚 Документы
+
+- [Устройство системы](docs/architecture/SYSTEM_BLUEPRINT.md) и [принятые решения](docs/architecture/adr/)
+- [Библиотеки и примеры для подражания](docs/architecture/STACK_AND_REFERENCES.md)
+- [Стандарты: что выполнено и чего нет](docs/standards/COMPLIANCE_MATRIX.md)
+- [Рынок РФ: вопросы к юристу и планы для компаний](docs/standards/RU_ENTERPRISE_COMPLIANCE_AND_DLP.md)
+- [Замеры](docs/benchmarks/README.md)
+- [Правила разработки](AGENTS.md)
+
 ## ✅ Реализовано
 
 <table>
