@@ -71,16 +71,27 @@ pub fn random_key() -> ServiceKey {
 #[cfg(windows)]
 fn close_to_others(dir: &Path) -> Result<(), String> {
     let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let output = std::process::Command::new(Path::new(&system).join(r"System32\icacls.exe"))
-        .arg(dir)
-        .args(["/inheritance:r", "/grant:r"])
-        .args(["*S-1-3-4", "*S-1-5-18", "*S-1-5-32-544"].map(|who| format!("{who}:(OI)(CI)F")))
-        .output()
-        .map_err(|e| e.to_string())?;
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    let icacls = Path::new(&system).join(r"System32\icacls.exe");
+    let change = |args: &[&str]| {
+        let run = std::process::Command::new(&icacls)
+            .arg(dir)
+            .args(args)
+            .output();
+        let output = run.map_err(|e| e.to_string())?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    };
+    // Права, записанные у самой папки, `/grant:r` не убирает, поэтому сначала сброс
+    change(&["/reset"])?;
+    change(&[
+        "/inheritance:r",
+        "/grant:r",
+        "*S-1-3-4:(OI)(CI)F",
+        "*S-1-5-18:(OI)(CI)F",
+        "*S-1-5-32-544:(OI)(CI)F",
+    ])
 }
 
 fn create_private_dir(dir: &Path) -> Result<(), String> {
@@ -188,6 +199,13 @@ mod tests {
     #[test]
     fn a_new_key_folder_is_closed_to_other_users() {
         let root = tempfile::tempdir().unwrap();
+        // Без прав для наследования Windows записывает создателя у самой новой папки
+        let owner = format!("{}:F", std::env::var("USERNAME").unwrap());
+        let closed = std::process::Command::new("icacls")
+            .arg(root.path())
+            .args(["/inheritance:r", "/grant:r", &owner])
+            .output();
+        assert!(closed.unwrap().status.success());
         let dir = root.path().join("secrets");
         ServerSecrets::create(&dir).unwrap();
         for path in [dir.clone(), dir.join(STORAGE_KEY_FILE)] {
