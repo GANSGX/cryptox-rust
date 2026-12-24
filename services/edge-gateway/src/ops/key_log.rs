@@ -56,8 +56,9 @@ pub fn fetch(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
         let proof = state.key_log.prove_state(request);
         return proof.map(log_response).map_err(|e| unavailable(&e));
     }
-    let name = state.resolve_identifier(&req.peer_username);
-    let account = state.account(&name).ok_or("Собеседник не найден")?;
+    let account = state
+        .peer(&req.peer_username)
+        .ok_or("Собеседник не найден")?;
     prove(state, &account, account.user_id == me.user_id, request)
 }
 

@@ -185,7 +185,15 @@ impl GatewayState {
         self.accounts.get(username).map(|r| Arc::clone(&*r))
     }
 
-    /// Приводит логин или почту к имени пользователя.
+    /// Имя собеседника из запроса. Почта здесь не подходит: иначе по ней можно было бы узнать,
+    /// чей это аккаунт.
+    #[must_use]
+    pub fn peer(&self, raw: &str) -> Option<Arc<Account>> {
+        let name = raw.trim().trim_start_matches('@').to_ascii_lowercase();
+        self.account(&name)
+    }
+
+    /// Приводит логин или почту к имени пользователя. Только для входа.
     #[must_use]
     pub fn resolve_identifier(&self, raw: &str) -> String {
         let trimmed = raw.trim().to_ascii_lowercase();

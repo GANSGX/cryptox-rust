@@ -17,8 +17,9 @@ pub struct Chat {
 impl Chat {
     /// Чат из запроса. Доступ к чужому невозможен: одним из участников всегда берется вызывающий.
     pub fn open(state: &GatewayState, req: &ClientWireRequestProto) -> Result<Self, String> {
-        let peer = state.resolve_identifier(&req.peer_username);
-        let peer = state.account(&peer).ok_or("Собеседник не найден")?;
+        let peer = state
+            .peer(&req.peer_username)
+            .ok_or("Собеседник не найден")?;
         Self::between(state, caller(state, req)?, peer)
     }
 

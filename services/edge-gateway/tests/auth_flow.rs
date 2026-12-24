@@ -4,7 +4,10 @@
 
 mod common;
 
-use common::{device::PASSWORD, request, start, start_at, start_with};
+use common::{
+    device::{PASSWORD, to_peer},
+    request, start, start_at, start_with,
+};
 use cryptox_e2ee::password::Login;
 use cryptox_proto::{
     AuthRequestProto, ClientWireOp, ClientWireRequestProto, ClientWireResponseProto,
@@ -72,6 +75,56 @@ async fn recovery_replaces_the_password_ends_sessions_and_survives_restart() {
     assert_eq!(srv.history("anna", "boris").await[0].text, "до сброса");
     // Ключ восстановления остается прежним
     srv.recover("anna", &recovery_key, PASSWORD).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_login_started_before_the_reset_cannot_finish_after_it() {
+    let srv = start().await;
+    let recovery_key = srv.register("anna").await;
+    let password = CredentialKind::Password;
+    let (_, stolen) = srv.prove("anna", password, PASSWORD).await.unwrap();
+    // Второе разрешение на сброс тоже получено заранее
+    let recovery = CredentialKind::RecoveryKey;
+    let (_, ticket) = srv.prove("anna", recovery, &recovery_key).await.unwrap();
+    let finish = |auth: AuthRequestProto| ClientWireRequestProto {
+        auth: Some(auth),
+        ..request(ClientWireOp::FinishLogin, "anna")
+    };
+    let ticket = srv.proto(finish(ticket)).await.auth.unwrap().login_id;
+
+    srv.recover("anna", &recovery_key, NEW_PASSWORD)
+        .await
+        .unwrap();
+    let reply = srv.proto_with("", &finish(stolen)).await;
+    let done = ClientWireResponseProto::decode(reply.body.as_slice()).unwrap();
+    assert!(!done.ok && done.auth.is_none());
+    assert!(reply.cookie().is_none() && reply.device_cookie().is_none());
+    let keys = srv.keys_of("anna").rotate().unwrap();
+    let late = srv
+        .prepare_reset("anna", &keys, &recovery_key, PASSWORD, ticket)
+        .await;
+    assert!(late.is_err(), "прежнее разрешение осталось в силе");
+    srv.login("anna", NEW_PASSWORD).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_email_does_not_reveal_its_owner() {
+    let srv = start().await;
+    srv.register("anna").await;
+    srv.register("mallory").await;
+    for op in [
+        ClientWireOp::FetchChatKeys,
+        ClientWireOp::FetchKeyLog,
+        ClientWireOp::FetchChatHistory,
+    ] {
+        let resp = srv.proto(to_peer(op, "mallory", "anna@mail.ru")).await;
+        assert!(!resp.ok && resp.username.is_empty(), "{op:?}");
+        assert!(resp.public_keys.is_none(), "{op:?}");
+        assert!(
+            srv.proto(to_peer(op, "mallory", "@Anna")).await.ok,
+            "{op:?}"
+        );
+    }
 }
 
 #[tokio::test]
