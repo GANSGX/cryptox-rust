@@ -40,6 +40,13 @@ export function useRealtimeChatSync(
     [activeUsername, loadLatest, markReadLocally, scheduleRefresh],
   );
 
+  /** Часть событий потеряна: перечитывает список и открытый чат. */
+  const catchUp = () => {
+    forgetScanned(selectedPeerRef.current);
+    scheduleRefresh();
+    void syncOpenChat(selectedPeerRef.current, true);
+  };
+
   const handleEvent = (event: ClientWireWsEvent) => {
     const other = event.sender === activeUsername ? event.recipient : event.sender;
     const isOpenChat = other === selectedPeerRef.current;
@@ -69,6 +76,9 @@ export function useRealtimeChatSync(
       case "recording_voice":
         activity.noteActivity(event.event_type, event.sender);
         break;
+      case "resync":
+        catchUp();
+        break;
       default:
         break;
     }
@@ -76,11 +86,7 @@ export function useRealtimeChatSync(
 
   const sendSignal = useRealtimeSocket({
     onEvent: handleEvent,
-    onReconnected: () => {
-      forgetScanned(selectedPeerRef.current);
-      scheduleRefresh();
-      void syncOpenChat(selectedPeerRef.current, true);
-    },
+    onReconnected: catchUp,
   });
 
   useEffect(() => {

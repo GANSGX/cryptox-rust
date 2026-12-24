@@ -1,6 +1,7 @@
 //! WebSocket-шлюз: пускает только с действующей сессией и отдает сокету события его владельца.
 
 use crate::{
+    event_hub::resync_event,
     session_auth::AuthSession,
     state::{Account, GatewayState},
 };
@@ -17,13 +18,16 @@ use prost::Message;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::broadcast::error::RecvError,
-    time::{Instant, timeout},
+    time::{Instant, sleep_until, timeout},
 };
 
 /// Проверка сессии заодно шлет `Ping`, чтобы оборванное соединение не числилось «в сети».
 const SESSION_RECHECK_INTERVAL: Duration = Duration::from_secs(15);
 const DEAD_PEER_TIMEOUT: Duration = Duration::from_secs(50);
 const MAX_SOCKETS_PER_USER: usize = 32;
+/// Поток событий не поместился в очередь. Клиент получит одно событие вместо всех, но не чаще:
+/// в ответ он перечитывает чаты.
+const CATCH_UP_PAUSE: Duration = Duration::from_secs(1);
 /// Клиент, который столько не читает, отключается: после переподключения он догонит историю.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_FRAME_BYTES: usize = 4 * 1024;
@@ -112,13 +116,14 @@ fn handle_client_event(state: &GatewayState, frame: &[u8], username: &str) {
     let Ok(event) = ClientWireWsEventProto::decode(frame) else {
         return;
     };
+    if !state.limits.allow_signal(username, GatewayState::now_ms()) {
+        return;
+    }
     match event.event_type.as_str() {
         "presence_online" => touch_presence(state, username),
         "typing" | "recording_voice" => {
             let knows = |account: Arc<Account>| account.has_partner(&event.recipient);
-            if state.limits.allow_signal(username, GatewayState::now_ms())
-                && state.account(username).is_some_and(knows)
-            {
+            if state.account(username).is_some_and(knows) {
                 state.events.publish_signal(
                     &event.event_type,
                     username,
@@ -152,6 +157,7 @@ async fn handle_ws_connection(
     };
     let mut recheck = tokio::time::interval(SESSION_RECHECK_INTERVAL);
     let mut last_heard = Instant::now();
+    let mut catch_up_at: Option<Instant> = None;
 
     loop {
         let outbound = tokio::select! {
@@ -175,11 +181,20 @@ async fn handle_ws_connection(
                     Some(Ok(_)) => None,
                 }
             }
-            event = events.recv() => match event {
+            event = events.recv(), if catch_up_at.is_none() => match event {
                 Ok(raw) => Some(WsMessage::Binary(raw)),
-                // Часть событий потеряна: закрываем сокет, при переподключении клиент догонит историю
-                Err(RecvError::Lagged(_) | RecvError::Closed) => break,
+                Err(RecvError::Lagged(_)) => {
+                    catch_up_at = Some(Instant::now() + CATCH_UP_PAUSE);
+                    None
+                }
+                Err(RecvError::Closed) => break,
             },
+            () = sleep_until(catch_up_at.unwrap_or_else(Instant::now)), if catch_up_at.is_some() => {
+                catch_up_at = None;
+                // Сначала новая подписка: иначе событие, пришедшее между шагами, потерялось бы
+                events = events.resubscribe();
+                Some(WsMessage::Binary(resync_event(username)))
+            }
         };
 
         // После выхода или сброса пароля открытый сокет не должен получать новые события

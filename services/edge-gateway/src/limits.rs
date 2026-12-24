@@ -40,6 +40,12 @@ const PROOF: Quota = quota(600, 300);
 /// «Печатает» и «записывает голосовое» со всех соединений человека вместе.
 const SIGNAL: Quota = quota(40, 300);
 
+/// Сообщения человеку, который еще ни разу не ответил. Считаются отдельно для каждой пары.
+const UNANSWERED: Quota = quota(100, 60);
+
+/// Скольким новым людям можно написать за час: рассылка незнакомцам упрется в этот предел.
+const NEW_CHATS_PER_HOUR: u32 = 60;
+
 type ByUser = RateLimiter<String>;
 
 pub struct Limits {
@@ -54,6 +60,8 @@ pub struct Limits {
     upload: ByUser,
     proof: ByUser,
     signal: ByUser,
+    unanswered: ByUser,
+    new_chats: ByUser,
     rejected: AtomicU64,
 }
 
@@ -72,6 +80,8 @@ impl Limits {
             upload: RateLimiter::new(UPLOAD),
             proof: RateLimiter::new(PROOF),
             signal: RateLimiter::new(SIGNAL),
+            unanswered: RateLimiter::new(UNANSWERED),
+            new_chats: RateLimiter::hourly(NEW_CHATS_PER_HOUR),
             rejected: AtomicU64::new(0),
         }
     }
@@ -108,6 +118,18 @@ impl Limits {
         self.count(self.signal.allow(username.to_string(), now_ms))
     }
 
+    /// Можно ли написать еще человеку, который ни разу не ответил.
+    pub fn allow_unanswered(&self, sender: &str, recipient: &str, now_ms: u64) -> bool {
+        // В именах нет пробелов, поэтому разные пары не смешаются
+        let pair = format!("{sender} {recipient}");
+        self.count(self.unanswered.allow(pair, now_ms))
+    }
+
+    /// Можно ли начать переписку еще с одним человеком.
+    pub fn allow_new_chat(&self, sender: &str, now_ms: u64) -> bool {
+        self.count(self.new_chats.allow(sender.to_string(), now_ms))
+    }
+
     /// Сколько запросов отклонено с запуска.
     pub fn rejected(&self) -> u64 {
         self.rejected.load(Ordering::Relaxed)
@@ -124,6 +146,8 @@ impl Limits {
             &self.upload,
             &self.proof,
             &self.signal,
+            &self.unanswered,
+            &self.new_chats,
         ] {
             limiter.forget_idle(now_ms);
         }

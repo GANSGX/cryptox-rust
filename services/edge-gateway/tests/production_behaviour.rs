@@ -50,7 +50,9 @@ async fn long_chat_is_paged_and_old_messages_stay_editable() {
     srv.register("anna").await;
     srv.register("boris").await;
     let chat = srv.ready_chat("anna", "boris").await;
-    for n in 0..300 {
+    // Без ответа собеседника столько сообщений подряд сервер не принял бы
+    srv.send("boris", "anna", "m0").await;
+    for n in 1..300 {
         let envelope = chat.seal(&format!("m{n}"), Vec::new(), None, clock());
         assert!(srv.send_envelope("anna", "boris", envelope).await.ok);
     }

@@ -4,7 +4,7 @@ use super::{GatewayState, account_keys::saved_chain};
 use cryptox_e2ee::KeyChain;
 use cryptox_proto::{DeviceId, PersistedUserAccountProto, SignedSessionToken, UserId};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
 };
 
@@ -19,8 +19,8 @@ pub struct Account {
     keys: RwLock<Arc<KeyChain>>,
     /// Внутренний 24-часовой токен. Читать через `active_token()`.
     service_token: RwLock<SignedSessionToken>,
-    /// Имена людей, с которыми есть переписка.
-    partners: RwLock<BTreeSet<String>>,
+    /// Люди, с которыми есть переписка, и писал ли им владелец сам.
+    partners: RwLock<BTreeMap<String, bool>>,
     /// То же, что лежит на диске. Меняется через `GatewayState::replace_keys`.
     record: Mutex<PersistedUserAccountProto>,
 }
@@ -63,20 +63,28 @@ impl Account {
     #[must_use]
     pub fn chat_partners(&self) -> Vec<String> {
         let partners = self.partners.read().unwrap_or_else(PoisonError::into_inner);
-        partners.iter().cloned().collect()
+        partners.keys().cloned().collect()
     }
 
     #[must_use]
     pub fn has_partner(&self, username: &str) -> bool {
         let partners = self.partners.read().unwrap_or_else(PoisonError::into_inner);
-        partners.contains(username)
+        partners.contains_key(username)
     }
 
-    pub(super) fn add_partner(&self, username: &str) {
-        self.partners
+    /// Писал ли владелец этому человеку сам.
+    #[must_use]
+    pub fn has_written_to(&self, username: &str) -> bool {
+        let partners = self.partners.read().unwrap_or_else(PoisonError::into_inner);
+        partners.get(username).copied().unwrap_or_default()
+    }
+
+    pub(super) fn add_partner(&self, username: &str, has_written: bool) {
+        let mut partners = self
+            .partners
             .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(username.to_string());
+            .unwrap_or_else(PoisonError::into_inner);
+        *partners.entry(username.to_string()).or_default() |= has_written;
     }
 
     /// Текущий внутренний токен для вызовов сервисов.
