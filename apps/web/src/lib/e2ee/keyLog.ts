@@ -9,6 +9,14 @@ export const KEYS_CHANGED_EVENT = "cryptox:keys-changed";
 /** Записи о самом себе проверяются при входе и дальше с этим шагом. */
 const OWN_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const COMPARE_INTERVAL_MS = 10 * 60 * 1000;
+/** Проверка запомненных ключей. Такого имени у человека быть не может. */
+const ALL_KEYS = "@keys";
+
+export interface ConfirmedKeys {
+  keys: Uint8Array;
+  /** Поколение журнала, которое их подтвердило. */
+  generation: number;
+}
 
 export interface LogOwner {
   readonly username: string;
@@ -69,6 +77,11 @@ export class KeyLogGuard {
     return this.log.memory();
   }
 
+  /** Меняется после каждого восстановления сервера из копии. Ноль: журнала еще не видели. */
+  generation(): number {
+    return this.log.generation();
+  }
+
   /** Едет внутри сообщений: собеседник сверяет его со своим. */
   view(): Uint8Array {
     return this.log.view();
@@ -104,12 +117,17 @@ export class KeyLogGuard {
   }
 
   /** Действующие ключи человека, подтвержденные журналом. */
-  confirm(peer: string): Promise<Uint8Array> {
+  confirm(peer: string): Promise<ConfirmedKeys> {
     return this.enqueue(async () => {
       const resp = await this.ask({ peer_username: peer });
       this.judge(this.log.check_peer(resp.public_keys, resp.key_log, Date.now()), peer);
-      return resp.public_keys;
+      return { keys: resp.public_keys, generation: this.log.generation() };
     });
+  }
+
+  /** Повторяет проверку запомненных ключей, пока сервер на нее не ответит. */
+  pursueKeys(work: () => Promise<void>): void {
+    this.pursue(ALL_KEYS, work);
   }
 
   /** Сверяет журнал с тем, который видел собеседник, когда писал сообщение. */
@@ -192,7 +210,7 @@ export class KeyLogGuard {
   }
 
   /** Подмена собственных ключей или самого журнала закрывает все чаты. */
-  private block(username: string): void {
+  block(username: string): void {
     if (username === this.owner.username) this.isBroken = true;
     else this.blockedPeers.add(username);
     window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));

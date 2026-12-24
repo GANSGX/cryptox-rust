@@ -2,8 +2,9 @@
 
 use crate::tables::ACCOUNTS_TABLE;
 use crate::{EncryptedStorageEngine, StorageError, redb_err};
-use cryptox_proto::{PersistedUserAccountProto, TenantId};
+use cryptox_proto::{EncryptedVaultBlob, PersistedUserAccountProto, TenantId};
 use prost::Message;
+use redb::WriteTransaction;
 use std::sync::atomic::Ordering;
 use zeroize::Zeroizing;
 
@@ -11,6 +12,30 @@ impl EncryptedStorageEngine {
     pub fn put_user_account(
         &self,
         account: &PersistedUserAccountProto,
+    ) -> Result<(), StorageError> {
+        self.write_account(account, |_| Ok(()))
+    }
+
+    /// Сохраняет новый аккаунт вместе с первой версией его личных данных: или все, или ничего.
+    pub fn create_user_account(
+        &self,
+        account: &PersistedUserAccountProto,
+        private_data: &EncryptedVaultBlob,
+    ) -> Result<(), StorageError> {
+        self.write_account(account, |txn| {
+            let saved = self.write_private_data(txn, private_data)?;
+            if saved == *private_data {
+                Ok(())
+            } else {
+                Err(StorageError::InvalidKey("личные данные уже есть"))
+            }
+        })
+    }
+
+    fn write_account(
+        &self,
+        account: &PersistedUserAccountProto,
+        also: impl FnOnce(&WriteTransaction) -> Result<(), StorageError>,
     ) -> Result<(), StorageError> {
         let tenant_id = TenantId::from_slice(&account.tenant_id)?;
         let blind_key = self.compute_blind_username_key(tenant_id, &account.username)?;
@@ -25,6 +50,7 @@ impl EncryptedStorageEngine {
                 .insert(blind_key, sealed.as_slice())
                 .map_err(redb_err)?;
         }
+        also(&write_txn)?;
         write_txn.commit().map_err(redb_err)?;
 
         self.group_commits.fetch_add(1, Ordering::Relaxed);

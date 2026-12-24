@@ -26,28 +26,28 @@ export class SecureSession {
     readonly account: Account,
   ) {
     this.pins = new PeerPins(this);
-    this.log = new KeyLogGuard(this, () => this.pins.scheduleSave());
+    this.log = new KeyLogGuard(this, () => {
+      this.pins.scheduleSave();
+      this.pins.recheck();
+    });
   }
 
-  /**
-   * `localData`: копия личных данных с этого устройства.
-   * `hasNewKeys`: ключи аккаунта сменились только что.
-   */
+  /** `localData`: копия личных данных с этого устройства. */
   static async start(
     username: string,
     account: Account,
     localData: Uint8Array,
-    hasNewKeys = false,
   ): Promise<SecureSession> {
     const session = new SecureSession(username, await loadCrypto(), account);
-    await session.pins.load(localData, hasNewKeys);
+    await session.pins.load(localData);
     session.log.watch();
     return session;
   }
 
-  /** У только что созданного аккаунта личных данных на сервере еще нет. */
+  /** Аккаунт только что создан, загружать нечего. */
   static async startNew(username: string, account: Account): Promise<SecureSession> {
     const session = new SecureSession(username, await loadCrypto(), account);
+    session.pins.startNew();
     session.log.watch();
     return session;
   }
