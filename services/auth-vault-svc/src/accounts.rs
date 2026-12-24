@@ -9,6 +9,10 @@ use cryptox_proto::{CredentialKind, RegisterUserRequest, TenantId, UserId};
 use dashmap::mapref::entry::Entry;
 use opaque_ke::{RegistrationRequest, RegistrationUpload, ServerRegistration};
 
+/// Номер пароля аккаунта.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CredentialsVersion(u64);
+
 fn validate_username(username: &str) -> Result<(), AuthVaultError> {
     let is_valid = (3..=32).contains(&username.len())
         && username
@@ -64,6 +68,7 @@ impl AuthVaultService {
         let (tenant_id, user_id) = verify_public_keys(keys)?;
         let credentials = StoredCredentials {
             user_id,
+            version: CredentialsVersion::default(),
             password_record: stored_record(&req.password_record)?,
             recovery_record: stored_record(&req.recovery_record)?,
         };
@@ -91,7 +96,21 @@ impl AuthVaultService {
         stored_record(record).map(|_| ())
     }
 
-    /// Меняет пароль и запись ключа восстановления вместе: обе открывают новый секрет.
+    /// Действует ли еще пароль, с которым начали вход.
+    #[must_use]
+    pub fn is_current(
+        &self,
+        tenant_id: TenantId,
+        username: &str,
+        version: CredentialsVersion,
+    ) -> bool {
+        self.accounts
+            .get(&(tenant_id, username.to_string()))
+            .is_some_and(|account| account.version == version)
+    }
+
+    /// Меняет пароль и запись ключа восстановления вместе: обе открывают новый секрет. Входы,
+    /// начатые с прежними, уже не завершатся.
     pub fn replace_credentials(
         &self,
         tenant_id: TenantId,
@@ -99,7 +118,6 @@ impl AuthVaultService {
         password_record: &[u8],
         recovery_record: &[u8],
     ) -> Result<(), AuthVaultError> {
-        self.check_available()?;
         let password_record = stored_record(password_record)?;
         let recovery_record = stored_record(recovery_record)?;
         let key = (tenant_id, username.to_string());
@@ -108,6 +126,7 @@ impl AuthVaultService {
                 .accounts
                 .get_mut(&key)
                 .ok_or(AuthVaultError::UserNotFound)?;
+            account.version.0 += 1;
             account.password_record = password_record;
             account.recovery_record = recovery_record;
         }

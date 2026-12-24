@@ -1,6 +1,6 @@
 //! Регистрация. Ключи, пароль и ключ восстановления создаются на устройстве.
 
-use super::{OpResult, PublicOutcome, account_response, ok_response};
+use super::{OpResult, PublicOutcome, SignedIn, account_response, ok_response};
 use crate::state::{GatewayState, NewAccount, NewPassword};
 use cryptox_proto::{
     AuthResponseProto, ClientWireRequestProto, ClientWireResponseProto, CredentialKind,
@@ -120,6 +120,6 @@ pub fn finish(state: &GatewayState, req: ClientWireRequestProto) -> Result<Publi
     })?;
     Ok(PublicOutcome {
         response: account_response(&account),
-        signed_in: Some(account.username.clone()),
+        signed_in: Some(SignedIn::with_new_password(account.username.clone())),
     })
 }

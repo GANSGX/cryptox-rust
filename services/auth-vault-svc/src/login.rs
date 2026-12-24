@@ -1,8 +1,8 @@
 //! Вход в два шага.
 
 use crate::{
-    AuthVaultError, AuthVaultService, DeviceNonce, LOGIN_TTL_MS, MAX_PENDING_LOGINS,
-    attempts::AttemptKey,
+    AuthVaultError, AuthVaultService, CredentialsVersion, DeviceNonce, LOGIN_TTL_MS,
+    MAX_PENDING_LOGINS, attempts::AttemptKey,
 };
 use cryptox_e2ee::password::{LOGIN_CONTEXT, OpaqueSuite, credential_id};
 use cryptox_proto::{CredentialKind, TenantId, UserId};
@@ -17,7 +17,7 @@ pub const LOGIN_ID_LEN: usize = 32;
 pub(crate) struct PendingLogin {
     state: ServerLogin<OpaqueSuite>,
     /// `None` для неизвестного пользователя: такой вход никогда не завершится успехом.
-    user_id: Option<UserId>,
+    account: Option<(UserId, CredentialsVersion)>,
     tenant_id: TenantId,
     username: String,
     kind: CredentialKind,
@@ -48,6 +48,8 @@ pub struct FinishedLogin {
     pub user_id: UserId,
     pub username: String,
     pub kind: CredentialKind,
+    /// С каким паролем вошли: его могли сменить, пока открывалась сессия.
+    pub version: CredentialsVersion,
 }
 
 fn parameters() -> ServerLoginParameters<'static, 'static> {
@@ -107,9 +109,9 @@ impl AuthVaultService {
             };
             ServerRegistration::<OpaqueSuite>::deserialize(record)
                 .ok()
-                .map(|record| (record, account.user_id))
+                .map(|record| (record, (account.user_id, account.version)))
         });
-        let (record, user_id) = known.unzip();
+        let (record, account) = known.unzip();
         let started = ServerLogin::start(
             &mut OsRng,
             &self.opaque_setup(),
@@ -126,7 +128,7 @@ impl AuthVaultService {
             login_id,
             PendingLogin {
                 state: started.state,
-                user_id,
+                account,
                 tenant_id: key.0,
                 username: key.1,
                 kind: attempt.kind,
@@ -162,7 +164,10 @@ impl AuthVaultService {
             .state
             .finish(proof, parameters())
             .map_err(|_| AuthVaultError::InvalidCredentials)?;
-        let user_id = login.user_id.ok_or(AuthVaultError::InvalidCredentials)?;
+        let (user_id, version) = login.account.ok_or(AuthVaultError::InvalidCredentials)?;
+        if !self.is_current(login.tenant_id, &login.username, version) {
+            return Err(AuthVaultError::InvalidCredentials);
+        }
         if self.verifier.is_user_revoked(login.tenant_id, user_id) {
             return Err(AuthVaultError::SessionRevoked);
         }
@@ -174,6 +179,7 @@ impl AuthVaultService {
             user_id,
             username: login.username,
             kind: login.kind,
+            version,
         })
     }
 }

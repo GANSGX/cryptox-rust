@@ -19,6 +19,7 @@ mod send;
 pub use media::purge_stale_uploads;
 
 use crate::state::{Account, GatewayState};
+use auth_vault_svc::CredentialsVersion;
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, ClientWireResponseProto};
 use std::sync::Arc;
 
@@ -27,8 +28,23 @@ pub type OpResult = Result<ClientWireResponseProto, String>;
 /// Результат операции, доступной без входа.
 pub struct PublicOutcome {
     pub response: ClientWireResponseProto,
-    /// Чью сессию открыть.
-    pub signed_in: Option<String>,
+    pub signed_in: Option<SignedIn>,
+}
+
+/// Чью сессию открыть.
+pub struct SignedIn {
+    pub username: String,
+    /// Пароль, с которым вошли. `None`, если он только что задан.
+    pub password: Option<CredentialsVersion>,
+}
+
+impl SignedIn {
+    const fn with_new_password(username: String) -> Self {
+        Self {
+            username,
+            password: None,
+        }
+    }
 }
 
 impl PublicOutcome {

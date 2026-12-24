@@ -3,7 +3,7 @@
 //! Пароль и ключ восстановления остаются на устройстве. После входа по ключу восстановления
 //! сервер выдает не сессию, а разрешение задать новый пароль.
 
-use super::{OpResult, PublicOutcome, account_response, ok_response};
+use super::{OpResult, PublicOutcome, SignedIn, account_response, ok_response};
 use crate::state::{AccountRecovery, GatewayState, NewPassword, ResetTicket};
 use auth_vault_svc::{AuthVaultError, LoginAttempt};
 use cryptox_proto::{
@@ -101,7 +101,10 @@ pub fn finish(state: &GatewayState, req: &ClientWireRequestProto) -> Result<Publ
         CredentialKind::Password => (
             account.read(|record| record.password_vault.clone()),
             Vec::new(),
-            Some(done.username),
+            Some(SignedIn {
+                username: done.username,
+                password: Some(done.version),
+            }),
         ),
         CredentialKind::RecoveryKey => (
             account.read(|record| record.recovery_vault.clone()),
@@ -211,11 +214,15 @@ pub fn finish_reset(
             vault: recovery_vault,
         },
     };
-    state.replace_keys(&account, recovery)?;
+    let replaced = state.replace_keys(&account, recovery);
     // Тот, кто знал старый пароль, теряет доступ на всех устройствах
+    state
+        .reset_tickets
+        .retain(|_, other| other.username != account.username);
     state.sessions.revoke_user(&account.username);
+    replaced?;
     Ok(PublicOutcome {
         response: account_response(&account),
-        signed_in: Some(ticket.username),
+        signed_in: Some(SignedIn::with_new_password(ticket.username)),
     })
 }

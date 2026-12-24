@@ -13,6 +13,7 @@ mod login;
 mod token_verifier;
 mod tokens;
 
+pub use accounts::CredentialsVersion;
 pub use attempts::{
     ATTEMPT_WINDOW_MS, DeviceNonce, FIRST_LOCKOUT_MS, MAX_FAILED_LOGIN_ATTEMPTS, MAX_LOCKOUT_MS,
 };
@@ -40,6 +41,8 @@ pub const MAX_VERIFIED_TOKEN_CACHE_ENTRIES: usize = 131_072;
 
 struct StoredCredentials {
     user_id: UserId,
+    /// Растет при каждой смене пароля: вход, начатый до нее, не завершится.
+    version: CredentialsVersion,
     password_record: Vec<u8>,
     recovery_record: Vec<u8>,
 }
