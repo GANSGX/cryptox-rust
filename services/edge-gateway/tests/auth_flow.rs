@@ -291,3 +291,28 @@ async fn sso_without_a_provider_and_diagnostics_are_closed() {
     let health = srv.raw("GET", "/healthz", "", "text/plain", b"").await;
     assert_eq!(health.body, b"ok");
 }
+
+#[tokio::test]
+async fn an_account_needs_private_data_and_an_honest_name() {
+    let srv = start().await;
+    let prepare = async || srv.prepare_register("anna", "").await.unwrap();
+    let (_, mut request, _) = prepare().await;
+    request.private_data = None;
+    assert!(!srv.proto(request).await.ok);
+    let (_, mut request, _) = prepare().await;
+    request.private_data.as_mut().unwrap().vault_version = 2;
+    assert!(!srv.proto(request).await.ok);
+    // Переворот текста, невидимый пробел и перевод строки
+    for name in ["Ann\u{202E}a", "An\u{200B}na", "Anna\nadmin"] {
+        let (_, mut request, _) = prepare().await;
+        request.auth.as_mut().unwrap().display_name = name.to_string();
+        assert!(!srv.proto(request).await.ok, "{name:?}");
+    }
+    // Неудачные попытки не заняли имя, а составные эмодзи в имени разрешены
+    let (_, mut request, _) = prepare().await;
+    let name = "Анна \u{1F469}\u{200D}\u{1F4BB}";
+    request.auth.as_mut().unwrap().display_name = name.to_string();
+    let done = srv.proto(request).await;
+    assert!(done.ok, "{}", done.error_message);
+    assert_eq!(done.display_name, name);
+}

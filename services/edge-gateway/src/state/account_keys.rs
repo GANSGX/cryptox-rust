@@ -15,6 +15,26 @@ pub struct AccountRecovery {
     pub recovery: NewPassword,
 }
 
+/// Прежние ключи хранятся вечно и уходят каждому собеседнику, поэтому менять их без конца нельзя.
+const MAX_KEY_CHANGES: usize = 5;
+const KEY_CHANGES_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// `changes`: время последних смен, от старых к новым.
+fn check_key_changes(changes: &[u64], now_ms: u64) -> Result<(), String> {
+    let is_recent = |at: &&u64| now_ms.saturating_sub(**at) < KEY_CHANGES_PERIOD_MS;
+    if changes.iter().filter(is_recent).count() < MAX_KEY_CHANGES {
+        return Ok(());
+    }
+    Err("Пароль сегодня меняли слишком много раз. Попробуйте завтра".to_string())
+}
+
+impl Account {
+    /// Можно ли сейчас сменить пароль и ключи.
+    pub fn check_key_changes(&self) -> Result<(), String> {
+        self.read(|record| check_key_changes(&record.key_changes_ms, GatewayState::now_ms()))
+    }
+}
+
 impl GatewayState {
     /// Записывает действующие ключи в журнал. Уже записанные пропускаются.
     pub fn log_keys(&self, account: &Account) -> Result<(), String> {
@@ -39,6 +59,8 @@ impl GatewayState {
 
         {
             let mut record = account.lock_record();
+            let now_ms = Self::now_ms();
+            check_key_changes(&record.key_changes_ms, now_ms)?;
             let chain = account.keys().extended(new.keys).map_err(|_| bad())?;
             let mut updated = record.clone();
             updated
@@ -46,6 +68,9 @@ impl GatewayState {
                 .extend(updated.public_key_bundle.take());
             updated.public_key_bundle = Some(chain.current().clone());
             updated.previous_masters.push(new.previous_master);
+            updated.key_changes_ms.push(now_ms);
+            let extra = updated.key_changes_ms.len().saturating_sub(MAX_KEY_CHANGES);
+            updated.key_changes_ms.drain(..extra);
             updated.password_record.clone_from(&new.password.record);
             updated.password_vault = Some(new.password.vault);
             updated.recovery_record.clone_from(&new.recovery.record);

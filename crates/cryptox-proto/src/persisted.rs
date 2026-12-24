@@ -35,4 +35,7 @@ pub struct PersistedUserAccountProto {
     /// Прежние главные секреты: каждый заперт следующим.
     #[prost(message, repeated, tag = "14")]
     pub previous_masters: Vec<EncryptedVaultBlob>,
+    /// Когда ключи менялись в последние разы, от старых к новым.
+    #[prost(uint64, repeated, tag = "15")]
+    pub key_changes_ms: Vec<u64>,
 }
