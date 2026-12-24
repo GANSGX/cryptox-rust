@@ -35,9 +35,10 @@ pub struct KeyLogWatcher {
 }
 
 /// Недавние состояния помнятся часто, давние редко: за год их набирается около трех десятков.
+/// Поэтому запись старше `MAX_LOSS_MS` пропустит только тот промежуток, что в полтора раза длиннее.
 const MIN_CHECKPOINT_GAP_MS: u64 = 60 * 60 * 1_000;
 
-/// Убирает состояние, если промежуток без него не больше возраста следующего.
+/// Убирает состояние, если промежуток без него не больше половины возраста следующего.
 fn thin_out(checkpoints: &mut Vec<KeyLogCheckpointProto>, now_ms: u64) {
     let mut at = checkpoints.len().saturating_sub(1);
     while at > 1 {
@@ -46,7 +47,7 @@ fn thin_out(checkpoints: &mut Vec<KeyLogCheckpointProto>, now_ms: u64) {
             checkpoints[at - 1].seen_at_ms,
             checkpoints[at + 1].seen_at_ms,
         );
-        let allowed = now_ms.saturating_sub(after).max(MIN_CHECKPOINT_GAP_MS);
+        let allowed = (now_ms.saturating_sub(after) / 2).max(MIN_CHECKPOINT_GAP_MS);
         if after.saturating_sub(before) <= allowed {
             checkpoints.remove(at);
         }
@@ -163,6 +164,10 @@ impl KeyLogWatcher {
         memory.restores.clone_from(&head.restores);
         memory.last_seen_ms = now_ms;
         let view = head.view();
+        // Журнал мог давно не расти, а важно, как давно устройство знает эти записи
+        let first_seen = memory.checkpoints.iter().find_map(|checkpoint| {
+            (checkpoint.view.as_ref() == Some(&view)).then_some(checkpoint.seen_at_ms)
+        });
         memory.checkpoints.retain(|checkpoint| {
             let known = checkpoint.view.as_ref();
             known.is_some_and(|known| *known != view && survived(&head.restores, known))
@@ -173,7 +178,7 @@ impl KeyLogWatcher {
         }
         memory.checkpoints.push(KeyLogCheckpointProto {
             view: Some(view),
-            seen_at_ms: now_ms,
+            seen_at_ms: first_seen.map_or(now_ms, |seen| seen.min(now_ms)),
         });
         thin_out(&mut memory.checkpoints, now_ms);
     }
@@ -262,8 +267,36 @@ impl KeyLogWatcher {
         };
         new_restores(&earlier.memory.restores, &self.memory.restores)?;
         self.memory.last_seen_ms = last_seen_ms;
+        self.adopt_checkpoints(&earlier.memory.checkpoints);
         let earlier = earlier.view();
         Ok(self.needs_comparison(&earlier).then_some(earlier))
+    }
+
+    /// Дополняет память состояниями, которые другое устройство увидело раньше.
+    fn adopt_checkpoints(&mut self, others: &[KeyLogCheckpointProto]) {
+        let memory = &mut self.memory;
+        for other in others {
+            let known = memory.checkpoints.iter_mut().find(|c| c.view == other.view);
+            if let Some(known) = known {
+                known.seen_at_ms = known.seen_at_ms.min(other.seen_at_ms);
+                continue;
+            }
+            let view = other.view.as_ref();
+            if view.is_some_and(|view| survived(&memory.restores, view)) {
+                memory.checkpoints.push(other.clone());
+            }
+        }
+        memory.checkpoints.sort_by_key(|checkpoint| {
+            let view = checkpoint.view.as_ref();
+            view.map_or((0, 0), |view| (view.generation, view.size))
+        });
+        thin_out(&mut memory.checkpoints, memory.last_seen_ms);
+    }
+
+    /// Поколение журнала, которое устройство видело последним. Ноль: журнала еще не видело.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.view().generation
     }
 
     /// Нужно ли сверять журнал собеседника. Свой уже проверен, а потерянное при восстановлении
@@ -303,6 +336,11 @@ impl KeyLogWatcher {
     ) -> Result<KeyLogViewProto, KeyLogError> {
         let head = audit.head.as_ref().ok_or(KeyLogError::Malformed)?;
         self.check_signer(head)?;
+        // Шаг из потерянного поколения сверить было бы не с чем, поэтому он не принимается
+        new_restores(&self.memory.restores, &head.restores)?;
+        if head.generation < self.generation() {
+            return Err(KeyLogError::Rewritten);
+        }
         // Иначе вместо неудобного шага сервер показал бы другой
         if audit.first_epoch != epoch {
             return Err(KeyLogError::Rewritten);
