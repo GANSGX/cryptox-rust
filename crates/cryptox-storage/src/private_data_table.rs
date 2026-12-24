@@ -3,7 +3,7 @@
 use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::PRIVATE_DATA_TABLE};
 use cryptox_proto::{EncryptedVaultBlob, TenantId, UserId};
 use prost::Message;
-use redb::ReadableTable;
+use redb::{ReadableTable, WriteTransaction};
 
 const TABLE_TAG: &[u8] = b"table:private_data_v1:";
 
@@ -36,21 +36,27 @@ impl EncryptedStorageEngine {
         &self,
         blob: &EncryptedVaultBlob,
     ) -> Result<EncryptedVaultBlob, StorageError> {
+        let txn = self.db.begin_write().map_err(redb_err)?;
+        let saved = self.write_private_data(&txn, blob)?;
+        txn.commit().map_err(redb_err)?;
+        Ok(saved)
+    }
+
+    pub(crate) fn write_private_data(
+        &self,
+        txn: &WriteTransaction,
+        blob: &EncryptedVaultBlob,
+    ) -> Result<EncryptedVaultBlob, StorageError> {
         let tenant_id = TenantId::from_slice(&blob.tenant_id)?;
         let key = owner_key(tenant_id, UserId::from_slice(&blob.user_id)?);
-        let txn = self.db.begin_write().map_err(redb_err)?;
-        {
-            let mut table = txn.open_table(PRIVATE_DATA_TABLE).map_err(redb_err)?;
-            let current = self.read_private_data(&table, tenant_id, &key)?;
-            let version = current.as_ref().map_or(0, |saved| saved.vault_version);
-            if blob.vault_version != version.saturating_add(1) {
-                return current.ok_or(StorageError::InvalidKey("версия личных данных"));
-            }
-            let sealed =
-                self.seal_disk_record(tenant_id, TABLE_TAG, &key, &blob.encode_to_vec())?;
-            table.insert(key, sealed.as_slice()).map_err(redb_err)?;
+        let mut table = txn.open_table(PRIVATE_DATA_TABLE).map_err(redb_err)?;
+        let current = self.read_private_data(&table, tenant_id, &key)?;
+        let version = current.as_ref().map_or(0, |saved| saved.vault_version);
+        if blob.vault_version != version.saturating_add(1) {
+            return current.ok_or(StorageError::InvalidKey("версия личных данных"));
         }
-        txn.commit().map_err(redb_err)?;
+        let sealed = self.seal_disk_record(tenant_id, TABLE_TAG, &key, &blob.encode_to_vec())?;
+        table.insert(key, sealed.as_slice()).map_err(redb_err)?;
         Ok(blob.clone())
     }
 

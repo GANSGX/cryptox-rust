@@ -1,5 +1,6 @@
 import { loadCrypto, type Account } from "./e2ee/crypto";
 import { loadDeviceState, wipeDeviceState } from "./e2ee/keyStore";
+import { PeerPins } from "./e2ee/peerPins";
 import { currentSession, SecureSession, setCurrentSession } from "./e2ee/secureSession";
 import { ClientError } from "./errors";
 import {
@@ -86,6 +87,7 @@ export async function register(input: NewAccount): Promise<string> {
     await callServer({
       op: ClientWireOp.FinishRegister,
       caller_username: username,
+      private_data: PeerPins.firstVersion(account),
       auth: {
         opaque_message: passwordDone.record,
         opaque_recovery_message: recoveryDone.record,
@@ -198,7 +200,7 @@ export async function recover(
     // Ответ мог потеряться уже после смены: тогда новый пароль подойдет
     return login(username, newPassword);
   }
-  await openSession(await SecureSession.start(username, account, NO_DATA, true));
+  await openSession(await SecureSession.start(username, account, NO_DATA));
   return username;
 }
 

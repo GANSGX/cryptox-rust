@@ -168,6 +168,7 @@ export class PeerChat {
   /** Шифрует сообщение. `replaces`: прежний конверт, если это правка. */
   async seal(content: MessageContent, replaces?: Uint8Array): Promise<Uint8Array> {
     await this.owner.log.settle(this.peer);
+    await this.owner.pins.settle(this.peer);
     const payload = encodePayload(content, this.owner.log.view());
     await this.prepareKey();
     return this.secure.seal(

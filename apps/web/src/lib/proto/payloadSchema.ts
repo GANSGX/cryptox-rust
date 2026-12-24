@@ -76,6 +76,8 @@ const PIN_SCHEMA: MessageSchema = {
   username: { tag: 1, type: "string" },
   fingerprint: { tag: 2, type: "bytes" },
   version: { tag: 3, type: "uint" },
+  generation: { tag: 4, type: "uint" },
+  unverified: { tag: 5, type: "bytes", repeated: true },
 };
 
 /** Личные данные аккаунта: лежат на сервере зашифрованными. */
@@ -87,8 +89,11 @@ export const PRIVATE_DATA_SCHEMA: MessageSchema = {
 export interface KeyPin {
   username: string;
   fingerprint: Uint8Array;
-  /** Номер версии ключей: из двух записей верна более поздняя. */
   version: number;
+  /** В каком поколении журнала ключи подтверждены. Ноль: их надо подтвердить. */
+  generation: number;
+  /** Другие ключи, которые запомнили устройства. Журнал обязан знать и их. */
+  unverified: Uint8Array[];
 }
 
 export interface PrivateData {

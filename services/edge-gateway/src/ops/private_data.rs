@@ -2,9 +2,19 @@
 
 use super::{OpResult, caller, ok_response};
 use crate::state::{GatewayState, read_failed, save_failed};
-use cryptox_proto::{ClientWireRequestProto, ClientWireResponseProto, NONCE_LEN};
+use cryptox_proto::{
+    ClientWireRequestProto, ClientWireResponseProto, EncryptedVaultBlob, NONCE_LEN,
+};
 
 const MAX_PRIVATE_DATA_BYTES: usize = 192 * 1024;
+
+/// Данные принадлежат этому человеку и не слишком велики. Открыть их сервер не может.
+pub fn is_acceptable(blob: &EncryptedVaultBlob, tenant_id: &[u8], user_id: &[u8]) -> bool {
+    blob.tenant_id == tenant_id
+        && blob.user_id == user_id
+        && blob.nonce.len() == NONCE_LEN
+        && (1..=MAX_PRIVATE_DATA_BYTES).contains(&blob.encrypted_payload.len())
+}
 
 pub fn fetch(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let me = caller(state, req)?;
@@ -25,12 +35,7 @@ pub fn store(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let blob = req
         .private_data
         .as_ref()
-        .filter(|blob| {
-            blob.tenant_id == state.tenant_id.as_bytes()
-                && blob.user_id == me.user_id.as_bytes()
-                && blob.nonce.len() == NONCE_LEN
-                && blob.encrypted_payload.len() <= MAX_PRIVATE_DATA_BYTES
-        })
+        .filter(|blob| is_acceptable(blob, state.tenant_id.as_bytes(), me.user_id.as_bytes()))
         .ok_or("Некорректные личные данные")?;
     let saved = state
         .storage

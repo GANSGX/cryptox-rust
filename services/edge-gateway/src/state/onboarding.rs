@@ -23,6 +23,8 @@ pub struct NewAccount {
     pub email: String,
     pub password: NewPassword,
     pub recovery: NewPassword,
+    /// Первая версия личных данных.
+    pub private_data: EncryptedVaultBlob,
 }
 
 pub(super) fn check_vault(
@@ -110,7 +112,7 @@ impl GatewayState {
             ..PersistedUserAccountProto::default()
         };
         let username = record.username.clone();
-        if let Err(e) = self.storage.put_user_account(&record) {
+        if let Err(e) = self.storage.create_user_account(&record, &new.private_data) {
             tracing::error!(error = %e, "не удалось сохранить новый аккаунт");
             auth.forget_user(self.tenant_id, &username);
             return Err("Не удалось сохранить аккаунт".to_string());
