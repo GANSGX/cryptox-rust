@@ -18,7 +18,7 @@ CryptoX: мессенджер для всех со сквозным шифров
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`. В рабочем коде нет `unsafe`, `.unwrap()` и `.expect()`.
 - `cargo test --workspace`
-- `pnpm exec tsc --noEmit` в `apps/web`. Без вложенных тернарных операторов (`typescript:S3358`), у интерактивных элементов есть роль и клавиатура (`typescript:S6848`).
+- `pnpm exec tsc --noEmit` и `pnpm test` в `apps/web`. Без вложенных тернарных операторов (`typescript:S3358`), у интерактивных элементов есть роль и клавиатура (`typescript:S6848`).
 - После правок в `apps/web` или `crates/cryptox-e2ee*` пересоберите и закоммитьте `ui.html` и `e2ee.wasm`: они встроены в сервер.
 
 ## 4. Интерфейс
