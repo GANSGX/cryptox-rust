@@ -16,7 +16,10 @@
 | Перенести сообщение в другой чат | `cryptox-e2ee/tests/chat.rs`, `encrypted_chat.rs` |
 | Подменить или откатить ключи человека | `key-log-svc/tests`, `user-directory-svc/tests` |
 | Показать разным людям разные журналы ключей | `key-log-svc/tests` |
-| Прикрыть подмену журнала восстановлением из копии | `key-log-svc/tests/restores.rs` |
+| Прикрыть подмену журнала восстановлением из копии | `key-log-svc/tests/restores.rs`, `apps/web/tests/peerPins.test.mjs` |
+| Скрыть от нового устройства запомненные ключи | `apps/web/tests/peerPins.test.mjs` |
+| Занять чужой диск в обход квот | `edge-gateway/tests/disk_quotas.rs`, `cryptox-e2ee/src/chat_key.rs` |
+| Завалить человека сообщениями | `edge-gateway/tests/message_flood.rs` |
 | Читать новые сообщения старыми ключами после взлома | `edge-gateway/tests/account_keys.rs` |
 
 Новое устройство в тесте получает только то, что отдаёт сервер, и пароль. Этого должно хватить, чтобы открыть всю историю.
