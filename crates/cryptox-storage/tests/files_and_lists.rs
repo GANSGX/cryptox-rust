@@ -182,8 +182,10 @@ fn hidden_messages_and_chat_lists_are_personal_and_survive_a_restart() {
     for id in &ids[..2] {
         engine.hide_message(c.tenant, c.channel, *id, bob).unwrap();
     }
+    let carol = UserId::from_slice(&[0xCA; 16]).unwrap();
     engine.put_chat(c.tenant, alice, bob).unwrap();
     engine.put_chat(c.tenant, bob, alice).unwrap();
+    engine.put_chat(c.tenant, alice, carol).unwrap();
     drop(engine);
 
     let engine = open(&path);
@@ -200,8 +202,12 @@ fn hidden_messages_and_chat_lists_are_personal_and_survive_a_restart() {
     assert_eq!(hidden((ids[0], ids[2]), bob), 1);
 
     let mut chats = engine.load_all_chats(c.tenant).unwrap();
-    chats.sort_by_key(|(owner, _)| *owner == bob);
-    assert_eq!(chats, [(alice, bob), (bob, alice)]);
+    chats.retain(|chat| chat.has_written);
+    chats.sort_by_key(|chat| (chat.owner == bob, chat.partner == carol));
+    let pairs: Vec<_> = chats.iter().map(|c| (c.owner, c.partner)).collect();
+    // Кэрол писали, но сама она не отвечала
+    assert_eq!(pairs, [(alice, bob), (alice, carol), (bob, alice)]);
+    assert_eq!(engine.load_all_chats(c.tenant).unwrap().len(), 4);
     assert!(
         engine
             .load_all_chats(TenantId::new_v7())

@@ -95,7 +95,7 @@ fn account_response(account: &Account) -> ClientWireResponseProto {
 
 fn check_space(state: &GatewayState, op: i32) -> Result<(), &'static str> {
     let grows = ClientWireOp::try_from_proto(op).is_some_and(needs_space);
-    if grows && state.disk.is_low() {
+    if grows && state.disk.is_low(state.storage.disk_traffic()) {
         return Err(DISK_IS_FULL);
     }
     Ok(())

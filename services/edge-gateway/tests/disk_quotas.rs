@@ -8,6 +8,7 @@ use common::{
     device::{PASSWORD, clock, to_peer},
     request, start_with,
 };
+use cryptox_e2ee::create_chat_key;
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto};
 use edge_gateway::hex::to_hex;
 
@@ -46,6 +47,73 @@ async fn messages_have_their_own_limit_and_deleting_returns_the_space() {
         storage.message_bytes(srv.state.tenant_id, account.user_id)
     };
     assert!(used("anna").unwrap() < 30_000);
+}
+
+/// Диск заполнен, файл базы не уменьшается, но удаленное место внутри него снова доступно.
+#[tokio::test]
+async fn deleting_files_lets_people_write_again_on_a_full_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("a.redb");
+    let srv = common::start_at(&db).await;
+    srv.register("anna").await;
+    srv.register("boris").await;
+    let chat = srv.ready_chat("anna", "boris").await;
+    let media_id = [3; 16];
+    for index in 0..160 {
+        let resp = srv
+            .proto(ClientWireRequestProto {
+                media_id: to_hex(&media_id),
+                chunk_index: index,
+                chunk_data: vec![7; 128 * 1024],
+                ..request(ClientWireOp::UploadMediaChunk, "anna")
+            })
+            .await;
+        assert!(resp.ok, "{}", resp.error_message);
+    }
+    let file = chat.seal("файл", vec![media_id.to_vec()], None, clock());
+    assert!(srv.send_envelope("anna", "boris", file.clone()).await.ok);
+    srv.stop().await;
+
+    let srv = start_with(|options| {
+        options.storage.path.clone_from(&db);
+        options.min_free_bytes = u64::MAX;
+    })
+    .await;
+    srv.login("anna", PASSWORD).await.unwrap();
+    let write = async || {
+        let chat = srv.chat("anna", "boris").await;
+        let envelope = chat.seal("еще", Vec::new(), None, clock());
+        srv.send_envelope("anna", "boris", envelope).await.ok
+    };
+    assert!(!write().await);
+    let before = std::fs::metadata(&db).unwrap().len();
+    let id = to_hex(&file.message_id);
+    assert!(srv.delete("anna", "boris", &id, true).await);
+    assert!(write().await);
+    assert!(std::fs::metadata(&db).unwrap().len() <= before);
+}
+
+#[tokio::test]
+async fn chat_keys_use_the_space_of_their_creator() {
+    let srv = start_with(|options| options.user_messages_bytes = 5_000).await;
+    for name in ["anna", "boris", "vera", "gleb"] {
+        srv.register(name).await;
+    }
+    let anna = srv.keys_of("anna");
+    let publish = async |peer: &str| {
+        let keys = srv.keys_of(peer);
+        let (record, _) = create_chat_key(&anna, keys.public(), 1, clock()).unwrap();
+        srv.proto(ClientWireRequestProto {
+            chat_key: Some(record),
+            ..to_peer(ClientWireOp::PublishChatKey, "anna", peer)
+        })
+        .await
+        .ok
+    };
+    // Ключ занимает около 2,7 КБ, и третий уже не помещается
+    assert!(publish("boris").await);
+    assert!(publish("vera").await);
+    assert!(!publish("gleb").await);
 }
 
 #[tokio::test]

@@ -24,7 +24,7 @@ use crate::{
     session_registry::SessionRegistry,
 };
 use cryptox_proto::TenantId;
-use cryptox_storage::{EncryptedStorageEngine, SecretName};
+use cryptox_storage::{DiskTraffic, EncryptedStorageEngine, SecretName, compact_database};
 use dashmap::DashMap;
 use key_log_svc::{KeyLog, KeyLogKeys};
 use media_ledger::MediaLedger;
@@ -136,6 +136,12 @@ impl GatewayState {
         let tenant_id = tenant_id()?;
         let StorageOptions { path, secrets } = options.storage;
         let disk = DiskSpace::new(path.clone(), options.min_free_bytes);
+        if path.exists() && disk.is_low(DiskTraffic::default()) {
+            tracing::warn!("места на диске мало, база сжимается");
+            if let Err(e) = compact_database(&path) {
+                tracing::error!(error = %e, "база не сжата");
+            }
+        }
         let storage =
             EncryptedStorageEngine::open_or_create(path, &secrets.storage_key, L1_CACHE_ENTRIES)
                 .map(Arc::new)

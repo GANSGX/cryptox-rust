@@ -29,6 +29,7 @@ mod usage_table;
 mod watermark_table;
 
 pub use backup::{BackupInfo, restore_backup, verify_backup};
+pub use chat_table::SavedChat;
 pub use key_ring::{add_root_key, retire_other_root_keys};
 pub use media_table::{ChunkOutcome, MediaId, NewChunk, StoredMedia};
 pub use message_table::HistoryRange;
@@ -117,6 +118,23 @@ pub struct EncryptedStorageEngine {
     l2_reads: AtomicU64,
     group_commits: AtomicU64,
     records_written: AtomicU64,
+    /// Сколько байт записей зашифровано для диска и сколько байт файлов удалено с запуска.
+    sealed_bytes: AtomicU64,
+    removed_bytes: AtomicU64,
+}
+
+/// Сколько записано на диск и сколько удалено с запуска.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskTraffic {
+    pub written: u64,
+    /// Только файлы: место от коротких записей возвращается не сразу.
+    pub removed: u64,
+}
+
+/// Сжимает файл базы, чтобы вернуть системе место от удаленного. База должна быть закрыта.
+pub fn compact_database(path: &Path) -> Result<bool, StorageError> {
+    let mut db = Database::open(path).map_err(redb_err)?;
+    db.compact().map_err(redb_err)
 }
 
 impl EncryptedStorageEngine {
@@ -168,6 +186,8 @@ impl EncryptedStorageEngine {
             l2_reads: AtomicU64::new(0),
             group_commits: AtomicU64::new(0),
             records_written: AtomicU64::new(0),
+            sealed_bytes: AtomicU64::new(0),
+            removed_bytes: AtomicU64::new(0),
         })
     }
 
@@ -178,6 +198,14 @@ impl EncryptedStorageEngine {
             l2_disk_reads: self.l2_reads.load(Ordering::Relaxed),
             disk_group_commits: self.group_commits.load(Ordering::Relaxed),
             disk_records_written: self.records_written.load(Ordering::Relaxed),
+        }
+    }
+
+    #[must_use]
+    pub fn disk_traffic(&self) -> DiskTraffic {
+        DiskTraffic {
+            written: self.sealed_bytes.load(Ordering::Relaxed),
+            removed: self.removed_bytes.load(Ordering::Relaxed),
         }
     }
 

@@ -5,6 +5,7 @@ use crate::{
     aead::{self, Key},
 };
 use cryptox_proto::TenantId;
+use std::sync::atomic::Ordering;
 use zeroize::Zeroizing;
 
 impl EncryptedStorageEngine {
@@ -59,11 +60,14 @@ impl EncryptedStorageEngine {
         primary_key_bytes: &[u8],
         plaintext_record: &[u8],
     ) -> Result<Vec<u8>, StorageError> {
-        aead::seal(
+        let sealed = aead::seal(
             &self.derive_tenant_disk_key(tenant_id),
             &[table_tag, primary_key_bytes].concat(),
             plaintext_record,
-        )
+        )?;
+        let bytes = (primary_key_bytes.len() + sealed.len()) as u64;
+        self.sealed_bytes.fetch_add(bytes, Ordering::Relaxed);
+        Ok(sealed)
     }
 
     pub(crate) fn open_disk_record(

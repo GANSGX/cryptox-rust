@@ -214,7 +214,7 @@ mod tests {
         let db = root.path().join("a.redb");
         let storage = EncryptedStorageEngine::open_or_create(&db, &[1; 32], 64).unwrap();
         let full = DiskSpace::new(db.clone(), u64::MAX);
-        assert!(full.is_low() && backups.run(&storage, &full).is_err());
+        assert!(full.is_low(storage.disk_traffic()) && backups.run(&storage, &full).is_err());
         let made = backups.run(&storage, &DiskSpace::new(db, 0)).unwrap();
         assert_eq!(
             list(&dir).unwrap(),

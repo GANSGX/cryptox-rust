@@ -1,10 +1,7 @@
-//! Сколько места занимают сообщения каждого человека. Меняется в той же транзакции, что и сами
+//! Сколько места занимают сообщения каждого человека и созданные им ключи чатов. Меняется в той же транзакции, что и сами
 //! сообщения, поэтому после сбоя не расходится с ними.
 
-use crate::{
-    EncryptedStorageEngine, StorageError, message_table::MessageKey, redb_err,
-    tables::MESSAGE_BYTES_TABLE,
-};
+use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::MESSAGE_BYTES_TABLE};
 use cryptox_proto::{TenantId, UserId};
 use redb::{ReadableTable, WriteTransaction};
 
@@ -17,9 +14,9 @@ fn owner_key(tenant_id: TenantId, user_id: UserId) -> [u8; 32] {
     key
 }
 
-/// Место одной записи журнала вместе с ее ключом.
-pub(crate) fn row_bytes(sealed: &[u8]) -> u64 {
-    (size_of::<MessageKey>() + sealed.len()) as u64
+/// Место одной записи вместе с ее ключом в таблице.
+pub(crate) const fn row_bytes(key: &[u8], sealed: &[u8]) -> u64 {
+    (key.len() + sealed.len()) as u64
 }
 
 impl EncryptedStorageEngine {
@@ -39,7 +36,7 @@ impl EncryptedStorageEngine {
             .map_err(|_| StorageError::DiskTamperDetected)
     }
 
-    /// Сколько места занимают сообщения, которые написал этот человек.
+    /// Сколько места занимают сообщения и ключи чатов, которые создал этот человек.
     pub fn message_bytes(&self, tenant_id: TenantId, user_id: UserId) -> Result<u64, StorageError> {
         let txn = self.db.begin_read().map_err(redb_err)?;
         let table = txn.open_table(MESSAGE_BYTES_TABLE).map_err(redb_err)?;

@@ -12,8 +12,6 @@ use std::{ops::Bound, sync::atomic::Ordering};
 const TABLE_TAG: &[u8] = b"table:messages_timeline_v2:";
 const MAX_PAGE: usize = 200;
 
-pub(crate) type MessageKey = [u8; 48];
-
 /// Период и курсор выборки. Ноль в границе означает «без ограничения».
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HistoryRange {
@@ -111,7 +109,7 @@ impl EncryptedStorageEngine {
                 let is_attached =
                     self.attach_media(txn, tenant_id, &message.sender, &message.media_ids)?;
                 if is_attached {
-                    let added = row_bytes(&message.sealed);
+                    let added = row_bytes(&message.key, &message.sealed);
                     self.count_message_bytes(txn, tenant_id, &message.sender, 0, added)?;
                 }
                 Ok(is_attached)
@@ -152,7 +150,7 @@ impl EncryptedStorageEngine {
                 .map_err(redb_err)?
                 .map(|record| {
                     let old = self.open_message(tenant_id, &key, record.value())?;
-                    Ok::<_, StorageError>((old, row_bytes(record.value())))
+                    Ok::<_, StorageError>((old, row_bytes(&key, record.value())))
                 })
                 .transpose()?;
             let old_bytes = current.as_ref().map_or(0, |(_, bytes)| *bytes);
@@ -165,7 +163,7 @@ impl EncryptedStorageEngine {
                 return Ok(false);
             }
             table.insert(key, sealed.as_slice()).map_err(redb_err)?;
-            let new_bytes = row_bytes(&sealed);
+            let new_bytes = row_bytes(&key, &sealed);
             self.count_message_bytes(
                 &txn,
                 tenant_id,
@@ -197,7 +195,7 @@ impl EncryptedStorageEngine {
             .map_err(redb_err)?
             .map(|sealed| {
                 let message = self.open_message(tenant_id, &key, sealed.value())?;
-                Ok::<_, StorageError>((message, row_bytes(sealed.value())))
+                Ok::<_, StorageError>((message, row_bytes(&key, sealed.value())))
             })
             .transpose()?;
         let Some((message, bytes)) = removed else {
@@ -211,6 +209,7 @@ impl EncryptedStorageEngine {
         }
         self.forget_hidden(&txn, tenant_id, channel_id, message_id)?;
         txn.commit().map_err(redb_err)?;
+        self.note_removed(files.iter());
         for id in ids {
             self.forget_cached_media(tenant_id, id);
         }
