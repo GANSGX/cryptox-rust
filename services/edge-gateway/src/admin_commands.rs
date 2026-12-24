@@ -6,6 +6,7 @@ use crate::{
     secrets::{STORAGE_KEY_FILE, ServerSecrets, random_key, read_key, write_new_key},
     state::{GatewayState, tenant_id},
 };
+use cryptox_keylog::CLOCK_SLACK_MS;
 use cryptox_storage::{
     ServiceKey, StorageError, add_root_key, restore_backup, retire_other_root_keys, verify_backup,
 };
@@ -45,16 +46,28 @@ fn restore(paths: &DataPaths, file: &Path) -> Result<String, String> {
     }
     let keys = ServerSecrets::load(&paths.secrets)?;
     let tenant = tenant_id()?;
+    let now_ms = GatewayState::now_ms();
+    let mut accepted_from = now_ms;
     let info = restore_backup(file, &keys.storage_key, &paths.db, |engine| {
-        // Приложения видели более поздний журнал ключей и иначе приняли бы сервер за взломанный
-        key_log_svc::start_new_generation(engine, tenant, GatewayState::now_ms())
+        accepted_from = key_log_svc::record_restore(engine, tenant, now_ms)
+            .map_err(|e| StorageError::File(e.to_string()))?;
+        Ok(())
     })
     .map_err(|e| e.to_string())?;
-    Ok(format!(
+    let mut report = format!(
         "База восстановлена, записей: {}. Людям нужно войти заново. Пароли и переписка те, что \
          были на момент копии",
         info.records
-    ))
+    );
+    let early = accepted_from.saturating_sub(now_ms + CLOCK_SLACK_MS);
+    if early > 0 {
+        report.push_str(&format!(
+            "\nЭту базу недавно уже восстанавливали. Приложения, которые видели прежнюю, не дадут \
+             писать еще {} ч: так они защищаются от подмены ключей",
+            early.div_ceil(3_600_000)
+        ));
+    }
+    Ok(report)
 }
 
 fn explain(path: &Path, e: &StorageError) -> String {

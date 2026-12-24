@@ -1,6 +1,7 @@
-import { KeysChangedError } from "../errors";
+import { ClientError, KeysChangedError } from "../errors";
 import { ClientWireOp, type ClientWireRequest, type ClientWireResponse } from "../protoWire";
 import type { Account, Crypto, KeyLog, LogVerdict } from "./crypto";
+import { PersistentCheck } from "./persistentCheck";
 
 /** Событие `window`: проверка ключей закрыла один или все чаты. */
 export const KEYS_CHANGED_EVENT = "cryptox:keys-changed";
@@ -22,8 +23,9 @@ function randomBelow(limit: number): number {
 }
 
 /**
- * Проверяет сервер по открытому журналу ключей. Подмена ключей закрывает чат, а обрыв связи
- * или сбой сервера остаются обычными ошибками.
+ * Проверяет сервер по открытому журналу ключей. Подмена ключей закрывает чат. Если сервер не
+ * отвечает на проверку, она повторяется, а писать до ее конца нельзя: иначе нечестному серверу
+ * хватило бы промолчать.
  */
 export class KeyLogGuard {
   private readonly log: KeyLog;
@@ -31,6 +33,10 @@ export class KeyLogGuard {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly blockedPeers = new Set<string>();
   private readonly comparedAt = new Map<string, number>();
+  /** Проверки, которые еще не закончены. Ключ: собеседник или сам владелец. */
+  private readonly pending = new Map<string, PersistentCheck>();
+  /** Каким видел журнал собеседник в последнем сообщении. */
+  private readonly peerViews = new Map<string, Uint8Array>();
   /** Журналы других своих устройств, которые осталось сверить. */
   private readonly unverified: Uint8Array[] = [];
   private isBroken = false;
@@ -47,9 +53,7 @@ export class KeyLogGuard {
 
   /** Начинает проверять записи о самом себе в фоне. */
   watch(): void {
-    const check = () => {
-      this.checkOwn().catch(() => undefined);
-    };
+    const check = () => this.pursue(this.owner.username, () => this.checkOwn());
     check();
     this.timer = window.setInterval(check, OWN_CHECK_INTERVAL_MS);
   }
@@ -57,6 +61,7 @@ export class KeyLogGuard {
   close(): void {
     this.isClosed = true;
     window.clearInterval(this.timer);
+    this.pending.forEach((check) => check.stop());
     void this.queue.then(() => this.log.free());
   }
 
@@ -72,6 +77,17 @@ export class KeyLogGuard {
   /** Бросает `KeysChangedError`, если писать этому человеку небезопасно. */
   assertUsable(peer: string): void {
     if (this.isBroken || this.blockedPeers.has(peer)) throw new KeysChangedError(peer);
+  }
+
+  /** Дожидается начатых проверок. Бросает ошибку, если писать этому человеку небезопасно. */
+  async settle(peer: string): Promise<void> {
+    for (const name of [this.owner.username, peer]) {
+      const isDone = (await this.pending.get(name)?.settle()) ?? true;
+      if (!isDone) {
+        throw new ClientError("Не удалось проверить ключи собеседника. Повторите отправку", true);
+      }
+    }
+    this.assertUsable(peer);
   }
 
   /** Добавляет то, что запомнило другое устройство этого аккаунта. */
@@ -91,7 +107,7 @@ export class KeyLogGuard {
   confirm(peer: string): Promise<Uint8Array> {
     return this.enqueue(async () => {
       const resp = await this.ask({ peer_username: peer });
-      this.judge(this.log.check_peer(resp.public_keys, resp.key_log), peer);
+      this.judge(this.log.check_peer(resp.public_keys, resp.key_log, Date.now()), peer);
       return resp.public_keys;
     });
   }
@@ -101,38 +117,58 @@ export class KeyLogGuard {
     const last = this.comparedAt.get(peer) ?? 0;
     const isRecent = Date.now() - last < COMPARE_INTERVAL_MS;
     if (isRecent || view.length === 0 || !this.log.needs_comparison(view)) return;
-    this.comparedAt.set(peer, Date.now());
-    this.enqueue(async () => {
-      const verdict = await this.compare(view);
-      // Представление прислал собеседник, поэтому закрывается только чат с ним
-      if (verdict !== this.owner.crypto.LogVerdict.Honest) this.block(peer);
-    }).catch(() => undefined);
+    this.peerViews.set(peer, view);
+    this.pursue(peer, () =>
+      this.enqueue(async () => {
+        const verdict = await this.compare(this.peerViews.get(peer) ?? view);
+        // Представление прислал собеседник, поэтому закрывается только чат с ним
+        if (verdict !== this.owner.crypto.LogVerdict.Honest) this.block(peer);
+        this.comparedAt.set(peer, Date.now());
+      }),
+    );
+  }
+
+  /** Начинает проверку, если такая же еще не идет. */
+  private pursue(name: string, work: () => Promise<void>): void {
+    if (this.isClosed || this.pending.has(name)) return;
+    const check = new PersistentCheck(work, () => this.pending.delete(name));
+    this.pending.set(name, check);
+    check.start();
   }
 
   private checkOwn(): Promise<void> {
-    const { username, account, crypto: wasm } = this.owner;
+    const { username, account } = this.owner;
     return this.enqueue(async () => {
       const resp = await this.ask({ peer_username: username });
-      this.judge(this.log.check_owner(account, resp.key_log), username);
+      this.judge(this.log.check_owner(account, resp.key_log, Date.now()), username);
       for (let view = this.unverified.at(0); view; view = this.unverified.at(0)) {
         const verdict = await this.compare(view);
         this.judge(verdict, username);
         this.unverified.shift();
       }
       const steps = this.log.size() - 1;
-      if (steps < 1) return;
-      const audited = await this.owner.call({
-        op: ClientWireOp.AuditKeyLog,
-        log_epoch: randomBelow(steps),
-      });
-      if (this.log.audit(audited.key_log_audit) !== wasm.LogVerdict.Honest) this.block(username);
+      if (steps >= 1) await this.auditStep(randomBelow(steps));
     });
+  }
+
+  private async auditStep(epoch: number): Promise<void> {
+    const { username } = this.owner;
+    const resp = await this.owner.call({ op: ClientWireOp.AuditKeyLog, log_epoch: epoch });
+    let view: Uint8Array;
+    try {
+      view = this.log.audit(epoch, resp.key_log_audit);
+    } catch {
+      this.block(username);
+      throw new KeysChangedError(username);
+    }
+    // Пока шел запрос, журнал мог вырасти
+    if (this.log.needs_comparison(view)) this.judge(await this.compare(view), username);
   }
 
   private async compare(view: Uint8Array): Promise<LogVerdict> {
     const peerSize = this.owner.crypto.log_view_size(view);
     const resp = await this.ask({ peer_log_size: peerSize });
-    const verdict = this.log.compare(view, resp.key_log);
+    const verdict = this.log.compare(view, resp.key_log, Date.now());
     this.onChange();
     return verdict;
   }
@@ -140,7 +176,7 @@ export class KeyLogGuard {
   private ask(req: Partial<ClientWireRequest>): Promise<ClientWireResponse> {
     return this.owner.call({
       op: ClientWireOp.FetchKeyLog,
-      known_log_size: this.log.size(),
+      known_log: this.log.known(),
       ...req,
     });
   }

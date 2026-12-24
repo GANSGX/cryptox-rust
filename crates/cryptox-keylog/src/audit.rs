@@ -13,7 +13,7 @@ use akd::{
     storage::{StorageManager, memory::AsyncInMemoryDatabase},
 };
 use akd_core::proto::specs::types as wire;
-use cryptox_proto::{KeyLogAuditProto, KeyLogEntryProto, KeyLogHeadProto, KeyLogViewProto};
+use cryptox_proto::{KeyLogAuditProto, KeyLogEntryProto, KeyLogHeadProto};
 use protobuf::Message;
 
 /// Корень каталога, собранного из этих узлов. `last_epoch`: состояние перед добавлением листьев.
@@ -95,11 +95,11 @@ fn verify_transitions(
     Ok(())
 }
 
-/// Выборочная проверка на устройстве. `view`: журнал, который устройство уже проверило.
-pub fn verify_audit(view: &KeyLogViewProto, audit: &KeyLogAuditProto) -> Result<(), KeyLogError> {
+/// Выборочная проверка: шаг действительно лежит в журнале, который описывает заголовок ответа.
+pub fn verify_audit(audit: &KeyLogAuditProto) -> Result<(), KeyLogError> {
     let head = audit.head.as_ref().ok_or(KeyLogError::Malformed)?;
     verify_head(head)?;
-    if head.view() != *view || audit.entries.len() != audit.inclusions.len() {
+    if audit.entries.len() != audit.inclusions.len() {
         return Err(KeyLogError::Malformed);
     }
     for (epoch, (entry, proof)) in
@@ -135,6 +135,13 @@ impl AuditedLog {
     /// Уже проверенные состояния, их надо сохранять между запусками.
     pub fn entries(&self) -> impl Iterator<Item = &KeyLogEntryProto> {
         self.tree.items().iter().map(|leaf| &leaf.0)
+    }
+
+    /// Оставляет первые `size` состояний: остальные потеряны при восстановлении из копии.
+    #[must_use]
+    pub fn keep(self, size: u64) -> Self {
+        let kept = usize::try_from(size).unwrap_or(usize::MAX);
+        Self::resume(self.entries().take(kept).cloned().collect())
     }
 
     /// Проверяет следующий участок. Он начинается с последнего уже проверенного состояния.

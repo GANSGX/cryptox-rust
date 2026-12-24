@@ -1,7 +1,9 @@
 //! Запрос приложения.
 
 use super::ClientWireOp;
-use crate::{ChatKeyProto, EncryptedEnvelope, EncryptedVaultBlob, PublicKeyBundle};
+use crate::{
+    ChatKeyProto, EncryptedEnvelope, EncryptedVaultBlob, KeyLogKnownProto, PublicKeyBundle,
+};
 use prost::Message;
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -47,9 +49,9 @@ pub struct ClientWireRequestProto {
     /// Прислать ключи чата с номерами больше этого.
     #[prost(uint32, tag = "19")]
     pub after_epoch: u32,
-    /// Размер журнала ключей, который помнит устройство.
-    #[prost(uint64, tag = "20")]
-    pub known_log_size: u64,
+    /// Что устройство помнит о журнале ключей.
+    #[prost(message, optional, tag = "20")]
+    pub known_log: Option<KeyLogKnownProto>,
     /// Размер журнала, который видел собеседник.
     #[prost(uint64, tag = "21")]
     pub peer_log_size: u64,

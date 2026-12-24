@@ -29,6 +29,8 @@ pub struct Backups {
     running: Mutex<()>,
     is_stopping: AtomicBool,
     last_success_ms: AtomicU64,
+    /// Копии, снятые раньше, уже не годятся.
+    outdated_before_ms: AtomicU64,
 }
 
 /// Дата по Гринвичу для имени файла: `20261223-165315`. Такие имена сортируются по времени.
@@ -104,11 +106,21 @@ impl Backups {
             running: Mutex::new(()),
             is_stopping: AtomicBool::new(false),
             last_success_ms: AtomicU64::new(last),
+            outdated_before_ms: AtomicU64::new(0),
         })
     }
 
+    /// Базу восстановили из копии. В прежних копиях этого нет, и после восстановления из них
+    /// приложения сочли бы сервер взломанным, поэтому новая нужна сразу.
+    pub fn note_restore(&self, restored_at_ms: u64) {
+        self.outdated_before_ms
+            .store(restored_at_ms, Ordering::Relaxed);
+    }
+
     pub fn is_due(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.last_success_ms()) >= self.options.every_ms
+        let last = self.last_success_ms();
+        last < self.outdated_before_ms.load(Ordering::Relaxed)
+            || now_ms.saturating_sub(last) >= self.options.every_ms
     }
 
     /// Ноль, если копий еще не было.
@@ -205,5 +217,7 @@ mod tests {
         // После перезапуска расписание не начинается заново
         let reopened = Backups::open(options).unwrap();
         assert!(!reopened.is_due(GatewayState::now_ms()));
+        reopened.note_restore(GatewayState::now_ms() + 1);
+        assert!(reopened.is_due(GatewayState::now_ms()));
     }
 }

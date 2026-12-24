@@ -2,10 +2,14 @@
 //!
 //! Запускать нужно не на самом сервере: смысл контролёра в том, что его не взломают вместе с ним.
 
-use cryptox_keylog::{AuditedLog, KeyLogError};
+use cryptox_keylog::{AuditedLog, KeyLogError, new_restores, verify_head, verify_restores};
 use cryptox_proto::{KeyLogAuditProto, KeyLogEntryProto, KeyLogHeadProto};
 use prost::Message;
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -21,10 +25,10 @@ pub enum AuditError {
     Violation(#[from] KeyLogError),
 
     #[error(
-        "журнал начат заново: было поколение {known}, стало {offered}. Так бывает только после \
-         восстановления базы из копии. Если это так, повторите с --accept-generation {offered}"
+        "сервер сообщает, что базу восстановили из копии, потеряно записей журнала: {lost}. Если \
+         это так, повторите с --accept-generation {offered}"
     )]
-    NewGeneration { known: u64, offered: u64 },
+    NewGeneration { offered: u64, lost: u64 },
 }
 
 /// Проверенный журнал, каким он лежит в файле.
@@ -53,6 +57,13 @@ fn save(path: &Path, head: Option<KeyLogHeadProto>, log: &AuditedLog) -> io::Res
     fs::write(&draft, saved.encode_to_vec())?;
     fs::File::options().write(true).open(&draft)?.sync_all()?;
     fs::rename(&draft, path)
+}
+
+fn now_ms() -> u64 {
+    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
+    since_epoch.map_or(0, |time| {
+        u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+    })
 }
 
 fn check_signer(known: &KeyLogHeadProto, offered: &KeyLogHeadProto) -> Result<(), KeyLogError> {
@@ -90,25 +101,22 @@ pub fn follow(
             }
         };
         let head = audit.head.clone().ok_or(KeyLogError::Malformed)?;
-        if let Some(known) = &known {
-            check_signer(known, &head)?;
-            if head.generation < known.generation {
-                return Err(KeyLogError::Rewritten.into());
+        verify_head(&head)?;
+        verify_restores(&head, now_ms())?;
+        if let Some(previous) = &known {
+            check_signer(previous, &head)?;
+            if let Some(restore) = new_restores(&previous.restores, &head.restores)?.first() {
+                if accepted_generation != Some(head.generation) {
+                    return Err(AuditError::NewGeneration {
+                        offered: head.generation,
+                        lost: log.size().saturating_sub(restore.kept_size),
+                    });
+                }
+                // Все, что было до копии, обязано остаться прежним: это покажет общий корень
+                log = log.keep(restore.kept_size);
+                known = Some(head);
+                continue;
             }
-        }
-        let known_generation = known
-            .as_ref()
-            .map_or(head.generation, |head| head.generation);
-        if head.generation > known_generation {
-            if accepted_generation != Some(head.generation) {
-                return Err(AuditError::NewGeneration {
-                    known: known_generation,
-                    offered: head.generation,
-                });
-            }
-            log = AuditedLog::default();
-            known = Some(head);
-            continue;
         }
         if head.size < log.size() {
             return Err(KeyLogError::Rewritten.into());

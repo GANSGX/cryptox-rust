@@ -61,7 +61,7 @@ export const REQUEST_SCHEMA: MessageSchema = {
   private_data: { tag: 17, type: "bytes" },
   include_keys: { tag: 18, type: "bool" },
   after_epoch: { tag: 19, type: "uint" },
-  known_log_size: { tag: 20, type: "uint" },
+  known_log: { tag: 20, type: "bytes" },
   peer_log_size: { tag: 21, type: "uint" },
   log_epoch: { tag: 22, type: "uint" },
 };

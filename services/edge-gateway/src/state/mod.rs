@@ -145,6 +145,11 @@ impl GatewayState {
             .load_all_media(tenant_id)
             .map_err(|e| format!("не удалось прочитать список файлов: {e}"))?;
         let media = MediaLedger::new(options.user_storage_bytes, saved_media);
+        let backups = options.backups.map(Backups::open).transpose()?;
+        if let Some((backups, restored_at)) = backups.as_ref().zip(key_log.restored_at()) {
+            // Время восстановления бывает записано на будущее
+            backups.note_restore(restored_at.min(Self::now_ms()));
+        }
         let state = Arc::new(Self {
             tenant_id,
             gateway,
@@ -158,11 +163,7 @@ impl GatewayState {
             sessions,
             device_marks,
             media,
-            backups: options
-                .backups
-                .map(Backups::open)
-                .transpose()?
-                .map(Arc::new),
+            backups: backups.map(Arc::new),
             reset_tickets: DashMap::new(),
             limits: Limits::new(options.auth_attempts_per_minute),
             diagnostics: options.diagnostics,

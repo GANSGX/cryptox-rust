@@ -6,7 +6,7 @@ use prost::Message;
 /// Состояние журнала, подписанное сервером.
 #[derive(Clone, PartialEq, Eq, Message)]
 pub struct KeyLogHeadProto {
-    /// Растет, когда базу восстановили из копии: журнал продолжается с более раннего места.
+    /// Поколение журнала: время последнего восстановления из копии или 1, если их не было.
     #[prost(uint64, tag = "1")]
     pub generation: u64,
     /// Число записанных состояний каталога.
@@ -26,6 +26,18 @@ pub struct KeyLogHeadProto {
     pub log_public_key: Vec<u8>,
     #[prost(bytes = "vec", tag = "7")]
     pub signature: Vec<u8>,
+    /// Все восстановления из копии, от старых к новым. Скрыть или переписать их нельзя.
+    #[prost(message, repeated, tag = "8")]
+    pub restores: Vec<KeyLogRestoreProto>,
+}
+
+/// Базу восстановили из копии: записи журнала после `kept_size` потеряны.
+#[derive(Clone, Copy, PartialEq, Eq, Message)]
+pub struct KeyLogRestoreProto {
+    #[prost(uint64, tag = "1")]
+    pub generation: u64,
+    #[prost(uint64, tag = "2")]
+    pub kept_size: u64,
 }
 
 /// Одно состояние каталога ключей.
@@ -65,6 +77,10 @@ impl KeyLogHeadProto {
         ] {
             push_field(&mut buf, field);
         }
+        for restore in &self.restores {
+            push_field(&mut buf, &restore.generation.to_be_bytes());
+            push_field(&mut buf, &restore.kept_size.to_be_bytes());
+        }
         buf
     }
 
@@ -78,8 +94,8 @@ impl KeyLogHeadProto {
     }
 }
 
-/// Каким журнал видит одно устройство. Едет внутри зашифрованных сообщений: сервер, который
-/// показывает людям разные журналы, выдает себя первым же сообщением.
+/// Каким журнал видит одно устройство. Едет внутри зашифрованных сообщений: по нему собеседники
+/// сверяют, что сервер показывает им один и тот же журнал.
 #[derive(Clone, PartialEq, Eq, Message)]
 pub struct KeyLogViewProto {
     #[prost(uint64, tag = "1")]
@@ -90,15 +106,50 @@ pub struct KeyLogViewProto {
     pub tree_root: Vec<u8>,
 }
 
+/// Состояние журнала, которое устройство проверило.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct KeyLogCheckpointProto {
+    #[prost(message, optional, tag = "1")]
+    pub view: Option<KeyLogViewProto>,
+    /// Когда проверило, по часам устройства.
+    #[prost(uint64, tag = "2")]
+    pub seen_at_ms: u64,
+}
+
 /// То, что устройство помнит о журнале между запусками.
 #[derive(Clone, PartialEq, Eq, Message)]
 pub struct KeyLogMemoryProto {
-    #[prost(message, optional, tag = "1")]
-    pub view: Option<KeyLogViewProto>,
+    /// От старых к новым. Старые нужны, чтобы после восстановления из копии доказать общую часть.
+    #[prost(message, repeated, tag = "4")]
+    pub checkpoints: Vec<KeyLogCheckpointProto>,
+    #[prost(message, repeated, tag = "5")]
+    pub restores: Vec<KeyLogRestoreProto>,
+    /// Когда устройство последний раз видело журнал целым, по его часам.
+    #[prost(uint64, tag = "6")]
+    pub last_seen_ms: u64,
     #[prost(bytes = "vec", tag = "2")]
     pub log_public_key: Vec<u8>,
     #[prost(bytes = "vec", tag = "3")]
     pub vrf_public_key: Vec<u8>,
+}
+
+/// Что устройство уже проверило: с этих мест сервер доказывает рост журнала.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct KeyLogKnownProto {
+    #[prost(uint64, tag = "1")]
+    pub generation: u64,
+    /// От новых к старым.
+    #[prost(uint64, repeated, tag = "2")]
+    pub sizes: Vec<u64>,
+}
+
+/// Журнал только дополнен с размера `from_size`.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct KeyLogGrowthProto {
+    #[prost(uint64, tag = "1")]
+    pub from_size: u64,
+    #[prost(bytes = "vec", tag = "2")]
+    pub proof: Vec<u8>,
 }
 
 /// Ответ журнала. Деревья доказательств закодированы библиотеками `akd` и `ct-merkle`.
@@ -109,9 +160,9 @@ pub struct KeyLogProofProto {
     /// Последнее состояние каталога действительно лежит в дереве.
     #[prost(bytes = "vec", tag = "2")]
     pub latest_inclusion: Vec<u8>,
-    /// Журнал только дополнен с размера, который помнит устройство.
-    #[prost(bytes = "vec", tag = "3")]
-    pub consistency: Vec<u8>,
+    /// Рост с размеров, которые помнит устройство.
+    #[prost(message, repeated, tag = "8")]
+    pub growth: Vec<KeyLogGrowthProto>,
     /// То же для размера, который видел собеседник.
     #[prost(bytes = "vec", tag = "4")]
     pub peer_consistency: Vec<u8>,

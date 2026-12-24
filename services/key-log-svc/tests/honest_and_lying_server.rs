@@ -3,10 +3,10 @@
 #![allow(clippy::unwrap_used)]
 
 use cryptox_e2ee::AccountKeys;
-use cryptox_keylog::{AuditedLog, KeyLogError, KeyLogWatcher, Subject, verify_audit};
+use cryptox_keylog::{AuditedLog, KeyLogError, KeyLogWatcher, Subject};
 use cryptox_proto::{KeyLogProofProto, PublicKeyBundle, TenantId};
 use cryptox_storage::EncryptedStorageEngine;
-use key_log_svc::{KeyLog, KeyLogKeys, ProofRequest, start_new_generation};
+use key_log_svc::{KeyLog, KeyLogKeys, ProofRequest};
 use std::{path::Path, sync::Arc};
 
 const NOW: u64 = 1_790_000_000_000;
@@ -33,7 +33,7 @@ fn person(name: &str) -> AccountKeys {
 
 fn seen_by(watcher: &KeyLogWatcher) -> ProofRequest {
     ProofRequest {
-        known_size: watcher.view().size,
+        known: watcher.known(),
         peer_size: 0,
     }
 }
@@ -47,8 +47,8 @@ fn check_peer(
     watcher: &mut KeyLogWatcher,
     keys: &PublicKeyBundle,
 ) -> KeyLogProofProto {
-    let proof = log.prove_current(keys, seen_by(watcher)).unwrap().unwrap();
-    watcher.check(&Subject::Peer(keys), &proof).unwrap();
+    let proof = log.prove_current(keys, &seen_by(watcher)).unwrap().unwrap();
+    watcher.check(&Subject::Peer(keys), &proof, NOW).unwrap();
     proof
 }
 
@@ -61,7 +61,7 @@ fn honest_log_passes_every_check_and_survives_a_restart() {
     {
         let log = open_on(open_storage(&path));
         assert!(
-            log.prove_current(anna.public(), ProofRequest::default())
+            log.prove_current(anna.public(), &ProofRequest::default())
                 .unwrap()
                 .is_none()
         );
@@ -81,10 +81,10 @@ fn honest_log_passes_every_check_and_survives_a_restart() {
 
     let mut own = KeyLogWatcher::resume(device.memory().clone());
     let proof = log
-        .prove_history(anna.public(), seen_by(&own))
+        .prove_history(anna.public(), &seen_by(&own))
         .unwrap()
         .unwrap();
-    own.check(&Subject::Owner(&versions(&anna)), &proof)
+    own.check(&Subject::Owner(&versions(&anna)), &proof, NOW)
         .unwrap();
 }
 
@@ -97,12 +97,12 @@ fn replaced_keys_are_noticed_by_the_peer_and_by_the_owner() {
 
     // Подмена мимо журнала: доказательство есть только для настоящих ключей
     let proof = log
-        .prove_current(anna.public(), ProofRequest::default())
+        .prove_current(anna.public(), &ProofRequest::default())
         .unwrap()
         .unwrap();
     let mut peer = KeyLogWatcher::default();
     assert_eq!(
-        peer.check(&Subject::Peer(fake.public()), &proof),
+        peer.check(&Subject::Peer(fake.public()), &proof, NOW),
         Err(KeyLogError::KeysMismatch)
     );
 
@@ -110,11 +110,11 @@ fn replaced_keys_are_noticed_by_the_peer_and_by_the_owner() {
     log.publish(&[fake.public().clone()], NOW).unwrap();
     let mut owner = KeyLogWatcher::default();
     let proof = log
-        .prove_history(fake.public(), ProofRequest::default())
+        .prove_history(fake.public(), &ProofRequest::default())
         .unwrap()
         .unwrap();
     assert_eq!(
-        owner.check(&Subject::Owner(&versions(&anna)), &proof),
+        owner.check(&Subject::Owner(&versions(&anna)), &proof, NOW),
         Err(KeyLogError::KeysMismatch)
     );
 }
@@ -141,10 +141,10 @@ fn a_second_version_of_the_log_is_exposed() {
     assert!(for_anna.needs_comparison(&theirs));
     let compared = |log: &KeyLog, me: &mut KeyLogWatcher| {
         let request = ProofRequest {
-            known_size: me.view().size,
+            known: me.known(),
             peer_size: theirs.size,
         };
-        me.compare(&theirs, &log.prove_state(request).unwrap())
+        me.compare(&theirs, &log.prove_state(&request).unwrap(), NOW)
     };
     assert_eq!(compared(&one, &mut for_anna), Err(KeyLogError::Rewritten));
     // И когда журнал ушел вперед
@@ -152,28 +152,31 @@ fn a_second_version_of_the_log_is_exposed() {
     assert_eq!(compared(&one, &mut for_anna), Err(KeyLogError::Rewritten));
     // Перейти со своего журнала на чужой тоже нельзя
     two.publish(&[vera.public().clone()], NOW).unwrap();
-    let proof = two.prove_state(seen_by(&for_anna)).unwrap();
-    assert!(for_anna.compare(&theirs, &proof).is_err());
+    let proof = two.prove_state(&seen_by(&for_anna)).unwrap();
+    assert!(for_anna.compare(&theirs, &proof, NOW).is_err());
 
     // Два устройства одного человека запомнили разные журналы
     let mut merged = KeyLogWatcher::resume(for_anna.memory().clone());
     let other = merged.absorb(for_boris.memory().clone()).unwrap().unwrap();
     let request = ProofRequest {
-        known_size: merged.view().size,
+        known: merged.known(),
         peer_size: other.size,
     };
-    let proof = one.prove_state(request).unwrap();
-    assert_eq!(merged.compare(&other, &proof), Err(KeyLogError::Rewritten));
+    let proof = one.prove_state(&request).unwrap();
+    assert_eq!(
+        merged.compare(&other, &proof, NOW),
+        Err(KeyLogError::Rewritten)
+    );
 
     // Собеседник с тем же журналом проходит, даже если он отстал или опередил
     let mut late = KeyLogWatcher::default();
     check_peer(&two, &mut late, vera.public());
     let request = ProofRequest {
-        known_size: for_boris.view().size,
+        known: for_boris.known(),
         peer_size: late.view().size,
     };
-    let proof = two.prove_state(request).unwrap();
-    for_boris.compare(&late.view(), &proof).unwrap();
+    let proof = two.prove_state(&request).unwrap();
+    for_boris.compare(&late.view(), &proof, NOW).unwrap();
 
     // Свои устройства: остается более позднее состояние, раннее сверяется
     let mut first = KeyLogWatcher::default();
@@ -182,55 +185,25 @@ fn a_second_version_of_the_log_is_exposed() {
         .unwrap();
     let vera = late.view();
     let mut ahead = KeyLogWatcher::resume(late.memory().clone());
-    let proof = two.prove_state(seen_by(&ahead)).unwrap();
+    let proof = two.prove_state(&seen_by(&ahead)).unwrap();
     ahead
         .compare(
             &vera,
             &KeyLogProofProto {
-                peer_consistency: proof.consistency.clone(),
+                peer_consistency: proof.growth[0].proof.clone(),
                 ..proof
             },
+            NOW,
         )
         .unwrap();
     assert_eq!(first.absorb(ahead.memory().clone()), Ok(Some(vera.clone())));
     assert_eq!(first.view(), ahead.view());
     let request = ProofRequest {
-        known_size: first.view().size,
+        known: first.known(),
         peer_size: vera.size,
     };
-    let proof = two.prove_state(request).unwrap();
-    first.compare(&vera, &proof).unwrap();
-}
-
-#[test]
-fn a_restored_copy_is_accepted_only_as_a_new_generation() {
-    let dir = tempfile::tempdir().unwrap();
-    let (old, copy) = (dir.path().join("live.redb"), dir.path().join("copy.redb"));
-    let mut device = KeyLogWatcher::default();
-    let anna = person("anna");
-    {
-        let log = open_on(open_storage(&old));
-        log.publish(&[anna.public().clone()], NOW).unwrap();
-    }
-    std::fs::copy(&old, &copy).unwrap();
-    {
-        let log = open_on(open_storage(&old));
-        log.publish(&[person("boris").public().clone()], NOW)
-            .unwrap();
-        check_peer(&log, &mut device, anna.public());
-    }
-    let storage = open_storage(&copy);
-    let restored = open_on(Arc::clone(&storage));
-    let proof = restored
-        .prove_current(anna.public(), seen_by(&device))
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        device.check(&Subject::Peer(anna.public()), &proof),
-        Err(KeyLogError::Rewritten)
-    );
-    start_new_generation(&storage, tenant(), NOW + 10).unwrap();
-    check_peer(&open_on(storage), &mut device, anna.public());
+    let proof = two.prove_state(&request).unwrap();
+    first.compare(&vera, &proof, NOW).unwrap();
 }
 
 #[test]
@@ -255,12 +228,17 @@ fn auditors_follow_every_step_and_reject_forged_ones() {
     auditor.matches(&head).unwrap();
 
     let good = log.audit(2, 1).unwrap();
-    verify_audit(&device.view(), &good).unwrap();
+    assert_eq!(device.check_audit(2, &good), Ok(device.view()));
+    assert!(device.check_audit(1, &good).is_err(), "показан другой шаг");
     let mut hidden = good.clone();
     hidden.entries[1].directory_root[0] ^= 1;
-    assert!(verify_audit(&device.view(), &hidden).is_err());
+    assert!(device.check_audit(2, &hidden).is_err());
     let mut moved = good;
     moved.first_epoch = 1;
-    assert!(verify_audit(&device.view(), &moved).is_err());
-    assert!(verify_audit(&device.view(), &log.audit(head.size, 1).unwrap()).is_err());
+    assert!(device.check_audit(1, &moved).is_err());
+    assert!(
+        device
+            .check_audit(head.size, &log.audit(head.size, 1).unwrap())
+            .is_err()
+    );
 }

@@ -5,19 +5,22 @@ use akd::{AkdLabel, HistoryParams};
 use akd_core::proto::specs::types as wire;
 use cryptox_keylog::{LogTree, log_label};
 use cryptox_proto::{
-    KeyLogAuditProto, KeyLogEntryProto, KeyLogHeadProto, KeyLogProofProto, PublicKeyBundle,
+    KeyLogAuditProto, KeyLogEntryProto, KeyLogGrowthProto, KeyLogHeadProto, KeyLogKnownProto,
+    KeyLogProofProto, PublicKeyBundle,
 };
 use ed25519_dalek::Signer;
 use protobuf::Message;
 
 /// Переходов каталога в одном ответе контролёру.
 const MAX_AUDITED_STEPS: u64 = 32;
+/// Доказательств роста в одном ответе.
+const MAX_GROWTH_PROOFS: usize = 48;
 
 /// Что помнят устройства.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct ProofRequest {
-    /// Размер журнала, который устройство уже проверило. 0: не видело ни одного.
-    pub known_size: u64,
+    /// Что устройство уже проверило. Пусто: не видело журнала.
+    pub known: KeyLogKnownProto,
     /// Размер журнала, который видел собеседник.
     pub peer_size: u64,
 }
@@ -64,7 +67,8 @@ impl KeyLog {
             .checked_sub(1)
             .ok_or(LogServiceError::Corrupted)?;
         let mut head = KeyLogHeadProto {
-            generation: self.generation,
+            generation: self.generation(),
+            restores: self.restores.clone(),
             size: tree.len(),
             tree_root: tree.root().as_bytes().to_vec(),
             latest: Some(entry(tree, last)?),
@@ -80,15 +84,39 @@ impl KeyLog {
         Ok(head)
     }
 
+    /// После восстановления из копии неизвестно, какое из проверенных состояний сохранилось,
+    /// поэтому доказывается рост с каждого.
+    fn growth(
+        &self,
+        tree: &LogTree,
+        known: &KeyLogKnownProto,
+    ) -> Result<Vec<KeyLogGrowthProto>, LogServiceError> {
+        let is_same_generation = known.generation == self.generation();
+        let needed = if is_same_generation {
+            1
+        } else {
+            MAX_GROWTH_PROOFS
+        };
+        let sizes = known.sizes.iter().take(needed);
+        sizes
+            .map(|size| {
+                Ok(KeyLogGrowthProto {
+                    from_size: *size,
+                    proof: growth_since(tree, *size)?,
+                })
+            })
+            .collect()
+    }
+
     fn state_proof(
         &self,
         tree: &LogTree,
-        request: ProofRequest,
+        request: &ProofRequest,
     ) -> Result<KeyLogProofProto, LogServiceError> {
         let head = self.sign_head(tree)?;
         Ok(KeyLogProofProto {
             latest_inclusion: inclusion(tree, head.size - 1)?,
-            consistency: growth_since(tree, request.known_size)?,
+            growth: self.growth(tree, &request.known)?,
             peer_consistency: growth_since(tree, request.peer_size)?,
             head: Some(head),
             ..KeyLogProofProto::default()
@@ -96,7 +124,7 @@ impl KeyLog {
     }
 
     /// Состояние журнала без сведений о людях.
-    pub fn prove_state(&self, request: ProofRequest) -> Result<KeyLogProofProto, LogServiceError> {
+    pub fn prove_state(&self, request: &ProofRequest) -> Result<KeyLogProofProto, LogServiceError> {
         self.state_proof(&self.read(), request)
     }
 
@@ -104,7 +132,7 @@ impl KeyLog {
     pub fn prove_current(
         &self,
         keys: &PublicKeyBundle,
-        request: ProofRequest,
+        request: &ProofRequest,
     ) -> Result<Option<KeyLogProofProto>, LogServiceError> {
         let tree = self.read();
         let Some((lookup, _)) = found(pollster::block_on(self.directory.lookup(label(keys))))?
@@ -124,7 +152,7 @@ impl KeyLog {
     pub fn prove_history(
         &self,
         keys: &PublicKeyBundle,
-        request: ProofRequest,
+        request: &ProofRequest,
     ) -> Result<Option<KeyLogProofProto>, LogServiceError> {
         let tree = self.read();
         let params = HistoryParams::Complete;

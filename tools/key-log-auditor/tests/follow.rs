@@ -7,7 +7,7 @@ use cryptox_keylog::KeyLogError;
 use cryptox_proto::TenantId;
 use cryptox_storage::EncryptedStorageEngine;
 use key_log_auditor::{AuditError, follow};
-use key_log_svc::{KeyLog, KeyLogKeys, start_new_generation};
+use key_log_svc::{KeyLog, KeyLogKeys, record_restore};
 use std::{path::Path, sync::Arc};
 
 const NOW: u64 = 1_790_000_000_000;
@@ -16,10 +16,10 @@ fn tenant() -> TenantId {
     TenantId::from_parts(NOW, [7; 10])
 }
 
-fn open(path: &Path, generation: Option<u64>) -> KeyLog {
+fn open(path: &Path, restored_at: Option<u64>) -> KeyLog {
     let storage = Arc::new(EncryptedStorageEngine::open_or_create(path, &[9; 32], 64).unwrap());
-    if let Some(generation) = generation {
-        start_new_generation(&storage, tenant(), generation).unwrap();
+    if let Some(now) = restored_at {
+        record_restore(&storage, tenant(), now).unwrap();
     }
     let keys = KeyLogKeys {
         signing: [1; 32].into(),
@@ -86,16 +86,42 @@ fn every_entry_is_followed_and_a_rewritten_log_is_exposed() {
         Err(AuditError::Violation(KeyLogError::Rewritten))
     ));
 
-    // Новое поколение не проходит молча
-    let restored = open(&dir.path().join("restored.redb"), Some(5));
-    add(&restored, 3);
+    // Восстановлением чужой журнал не прикрыть
+    drop(forged);
+    let forged = open(&dir.path().join("forged.redb"), Some(NOW));
+    let kept = std::fs::read(&state).unwrap();
     assert!(matches!(
-        run(&restored, &state, None),
-        Err(AuditError::NewGeneration {
-            known: 1,
-            offered: 5
-        })
+        run(&forged, &state, Some(NOW)),
+        Err(AuditError::Violation(KeyLogError::Rewritten))
     ));
-    assert_eq!(run(&restored, &state, Some(5)).unwrap(), 4);
+    std::fs::write(&state, kept).unwrap();
+}
+
+#[test]
+fn a_restore_is_reported_and_followed_from_the_kept_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, copy) = (dir.path().join("live.redb"), dir.path().join("copy.redb"));
+    let state = dir.path().join("checked.log");
+    add(&open(&live, None), 20);
+    std::fs::copy(&live, &copy).unwrap();
+    let log = open(&live, None);
+    add(&log, 10);
+    assert_eq!(run(&log, &state, None).unwrap(), 31);
+
+    let restored = open(&copy, Some(NOW));
+    add(&restored, 3);
+    let outcome = run(&restored, &state, None);
+    assert!(
+        matches!(
+            outcome,
+            Err(AuditError::NewGeneration {
+                offered: NOW,
+                lost: 10
+            })
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(run(&restored, &state, Some(NOW)).unwrap(), 24);
+    assert_eq!(run(&restored, &state, None).unwrap(), 24);
     assert!(run(&log, &state, None).is_err(), "назад дороги нет");
 }

@@ -75,7 +75,7 @@ export interface ClientWireRequest {
   private_data?: Uint8Array;
   include_keys?: boolean;
   after_epoch?: number;
-  known_log_size?: number;
+  known_log?: Uint8Array;
   peer_log_size?: number;
   log_epoch?: number;
 }

@@ -12,8 +12,10 @@ use akd::{
     storage::StorageManager,
 };
 use async_trait::async_trait;
-use cryptox_keylog::{LogConfig, LogTree, TreeLeaf, log_label};
-use cryptox_proto::{KeyLogEntryProto, PublicKeyBundle, TenantId};
+use cryptox_keylog::{
+    FIRST_GENERATION, LogConfig, LogTree, MIN_RESTORE_GAP_MS, TreeLeaf, log_label,
+};
+use cryptox_proto::{KeyLogEntryProto, KeyLogRestoreProto, PublicKeyBundle, TenantId};
 use cryptox_storage::{EncryptedStorageEngine, ServiceKey, StorageError};
 use database::LogDatabase;
 use ed25519_dalek::SigningKey;
@@ -21,7 +23,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use thiserror::Error;
 
 const ENTRY_PREFIX: u8 = b'e';
-const GENERATION_KEY: &[u8] = b"generation";
+const RESTORES_KEY: &[u8] = b"restores";
 
 #[derive(Debug, Error)]
 pub enum LogServiceError {
@@ -65,7 +67,7 @@ pub struct KeyLog {
     tenant_id: TenantId,
     signing: SigningKey,
     vrf_public_key: Vec<u8>,
-    generation: u64,
+    restores: Vec<KeyLogRestoreProto>,
     /// Запись держит блокировку до конца: доказательства строятся только по целому каталогу.
     tree: RwLock<LogTree>,
 }
@@ -90,29 +92,54 @@ fn decode_entry(raw: &[u8]) -> Result<KeyLogEntryProto, LogServiceError> {
     })
 }
 
-/// Начинает новое поколение журнала. Нужно после восстановления базы из копии: приложения
-/// видели более позднее состояние и иначе решили бы, что журнал переписан.
-pub fn start_new_generation(
+/// Записывает в журнал, что базу восстановили из копии: приложения видели более позднее состояние
+/// и иначе решили бы, что журнал переписан. Возвращает время, начиная с которого приложения
+/// примут это восстановление: чаще, чем раз в `MIN_RESTORE_GAP_MS`, они их не принимают.
+pub fn record_restore(
     storage: &EncryptedStorageEngine,
     tenant_id: TenantId,
     now_ms: u64,
-) -> Result<(), StorageError> {
-    let record = (GENERATION_KEY.to_vec(), now_ms.to_be_bytes().to_vec());
-    storage.put_key_log_records(tenant_id, &[record])
+) -> Result<u64, LogServiceError> {
+    let mut restores = read_restores(storage, tenant_id)?;
+    let earliest = restores
+        .last()
+        .map_or(0, |last| last.generation.saturating_add(MIN_RESTORE_GAP_MS));
+    let generation = now_ms.max(earliest);
+    let kept_size = storage.scan_key_log(tenant_id, &[ENTRY_PREFIX])?.len() as u64;
+    if kept_size == 0 {
+        // Журнала в копии еще нет, терять было нечего
+        return Ok(now_ms);
+    }
+    restores.push(KeyLogRestoreProto {
+        generation,
+        kept_size,
+    });
+    let raw = restores
+        .iter()
+        .flat_map(|r| [r.generation.to_be_bytes(), r.kept_size.to_be_bytes()])
+        .flatten()
+        .collect();
+    storage.put_key_log_records(tenant_id, &[(RESTORES_KEY.to_vec(), raw)])?;
+    Ok(generation)
 }
 
-fn read_generation(
+fn read_restores(
     storage: &EncryptedStorageEngine,
     tenant_id: TenantId,
-) -> Result<u64, LogServiceError> {
-    match storage.get_key_log_record(tenant_id, GENERATION_KEY)? {
-        None => Ok(1),
-        Some(raw) => raw
-            .as_slice()
-            .try_into()
-            .map(u64::from_be_bytes)
-            .map_err(|_| LogServiceError::Corrupted),
+) -> Result<Vec<KeyLogRestoreProto>, LogServiceError> {
+    let raw = storage
+        .get_key_log_record(tenant_id, RESTORES_KEY)?
+        .unwrap_or_default();
+    let (numbers, rest) = raw.as_chunks::<8>();
+    let (pairs, odd) = numbers.as_chunks::<2>();
+    if !rest.is_empty() || !odd.is_empty() {
+        return Err(LogServiceError::Corrupted);
     }
+    let restore = |[generation, kept_size]: &[[u8; 8]; 2]| KeyLogRestoreProto {
+        generation: u64::from_be_bytes(*generation),
+        kept_size: u64::from_be_bytes(*kept_size),
+    };
+    Ok(pairs.iter().map(restore).collect())
 }
 
 impl KeyLog {
@@ -142,14 +169,14 @@ impl KeyLog {
         for raw in storage.scan_key_log(tenant_id, &[ENTRY_PREFIX])? {
             tree.push(TreeLeaf(decode_entry(&raw)?));
         }
-        let generation = read_generation(&storage, tenant_id)?;
+        let restores = read_restores(&storage, tenant_id)?;
         let log = Self {
             directory,
             storage,
             tenant_id,
             signing: SigningKey::from_bytes(&keys.signing),
             vrf_public_key,
-            generation,
+            restores,
             tree: RwLock::new(tree),
         };
         log.publish(&[], now_ms)?;
@@ -199,6 +226,18 @@ impl KeyLog {
 
     fn read(&self) -> RwLockReadGuard<'_, LogTree> {
         self.tree.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Когда базу последний раз восстановили из копии.
+    #[must_use]
+    pub fn restored_at(&self) -> Option<u64> {
+        self.restores.last().map(|restore| restore.generation)
+    }
+
+    fn generation(&self) -> u64 {
+        self.restores
+            .last()
+            .map_or(FIRST_GENERATION, |r| r.generation)
     }
 
     #[must_use]

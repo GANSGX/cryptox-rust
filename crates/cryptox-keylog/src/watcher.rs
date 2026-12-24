@@ -4,6 +4,10 @@ use crate::{
     KeyLogError, LogConfig,
     head::{digest, verify_entry, verify_growth, verify_head},
     log_label,
+    restores::{
+        CLOCK_SLACK_MS, MAX_LOSS_MS, is_known_generation, new_restores, survived, verify_restores,
+    },
+    verify_audit,
 };
 use akd_core::{
     AkdLabel, HistoryProof, LookupProof,
@@ -11,7 +15,8 @@ use akd_core::{
     verify::{HistoryVerificationParams, key_history_verify, lookup_verify},
 };
 use cryptox_proto::{
-    KeyLogHeadProto, KeyLogMemoryProto, KeyLogProofProto, KeyLogViewProto, PublicKeyBundle,
+    KeyLogAuditProto, KeyLogCheckpointProto, KeyLogHeadProto, KeyLogKnownProto, KeyLogMemoryProto,
+    KeyLogProofProto, KeyLogViewProto, PublicKeyBundle,
 };
 use protobuf::Message;
 
@@ -27,6 +32,25 @@ pub enum Subject<'a> {
 #[derive(Default)]
 pub struct KeyLogWatcher {
     memory: KeyLogMemoryProto,
+}
+
+/// Недавние состояния помнятся часто, давние редко: за год их набирается около трех десятков.
+const MIN_CHECKPOINT_GAP_MS: u64 = 60 * 60 * 1_000;
+
+/// Убирает состояние, если промежуток без него не больше возраста следующего.
+fn thin_out(checkpoints: &mut Vec<KeyLogCheckpointProto>, now_ms: u64) {
+    let mut at = checkpoints.len().saturating_sub(1);
+    while at > 1 {
+        at -= 1;
+        let (before, after) = (
+            checkpoints[at - 1].seen_at_ms,
+            checkpoints[at + 1].seen_at_ms,
+        );
+        let allowed = now_ms.saturating_sub(after).max(MIN_CHECKPOINT_GAP_MS);
+        if after.saturating_sub(before) <= allowed {
+            checkpoints.remove(at);
+        }
+    }
 }
 
 fn parse<M: Message, T>(raw: &[u8], convert: impl Fn(&M) -> Option<T>) -> Result<T, KeyLogError> {
@@ -54,41 +78,104 @@ impl KeyLogWatcher {
         &self.memory
     }
 
+    /// Последнее проверенное состояние.
     #[must_use]
     pub fn view(&self) -> KeyLogViewProto {
-        self.memory.view.clone().unwrap_or_default()
+        let last = self.memory.checkpoints.last();
+        last.and_then(|checkpoint| checkpoint.view.clone())
+            .unwrap_or_default()
+    }
+
+    /// Что отправить серверу, чтобы он доказал рост журнала.
+    #[must_use]
+    pub fn known(&self) -> KeyLogKnownProto {
+        KeyLogKnownProto {
+            generation: self.view().generation,
+            sizes: self.views().rev().map(|view| view.size).collect(),
+        }
+    }
+
+    fn views(&self) -> impl DoubleEndedIterator<Item = &KeyLogViewProto> {
+        let checkpoints = self.memory.checkpoints.iter();
+        checkpoints.filter_map(|checkpoint| checkpoint.view.as_ref())
+    }
+
+    fn check_signer(&self, head: &KeyLogHeadProto) -> Result<(), KeyLogError> {
+        let is_same = head.log_public_key == self.memory.log_public_key
+            && head.vrf_public_key == self.memory.vrf_public_key;
+        if is_same || self.memory.checkpoints.is_empty() {
+            Ok(())
+        } else {
+            Err(KeyLogError::WrongSigner)
+        }
+    }
+
+    /// Могло ли восстановление случиться на самом деле, условия описаны в `restores`.
+    fn check_new_restores(&self, head: &KeyLogHeadProto) -> Result<(), KeyLogError> {
+        let Some(restore) = new_restores(&self.memory.restores, &head.restores)?.first() else {
+            return Ok(());
+        };
+        let was_seen_later =
+            self.memory.last_seen_ms > restore.generation.saturating_add(CLOCK_SLACK_MS);
+        let lost_old_records = self.memory.checkpoints.iter().any(|checkpoint| {
+            let is_old = checkpoint.seen_at_ms.saturating_add(MAX_LOSS_MS) < restore.generation;
+            let view = checkpoint.view.as_ref();
+            is_old && view.is_some_and(|view| !survived(&head.restores, view))
+        });
+        if was_seen_later || lost_old_records {
+            return Err(KeyLogError::Rewritten);
+        }
+        Ok(())
     }
 
     /// Проверяет заголовок и запоминает его. Прошлое журнала не должно измениться.
-    fn accept(&mut self, proof: &KeyLogProofProto) -> Result<KeyLogHeadProto, KeyLogError> {
+    fn accept(
+        &mut self,
+        proof: &KeyLogProofProto,
+        now_ms: u64,
+    ) -> Result<KeyLogHeadProto, KeyLogError> {
         let head = proof.head.as_ref().ok_or(KeyLogError::Malformed)?;
         verify_head(head)?;
+        verify_restores(head, now_ms)?;
         let (_, epoch) = directory_state(head)?;
         let latest = head.latest.as_ref().ok_or(KeyLogError::Malformed)?;
         verify_entry(head, epoch, latest, &proof.latest_inclusion)?;
 
-        let view = head.view();
-        if let Some(known) = &self.memory.view {
-            if head.log_public_key != self.memory.log_public_key
-                || head.vrf_public_key != self.memory.vrf_public_key
-            {
-                return Err(KeyLogError::WrongSigner);
-            }
-            // После восстановления из копии журнал продолжается с более раннего места, поэтому
-            // сравнить его с прежним нельзя. Запомненные ключи собеседников остаются в силе
-            if view.generation < known.generation {
-                return Err(KeyLogError::Rewritten);
-            }
-            if view.generation == known.generation {
-                verify_growth(known, &view, &proof.consistency)?;
+        self.check_signer(head)?;
+        if !self.memory.checkpoints.is_empty() {
+            self.check_new_restores(head)?;
+            // Самое позднее из того, что обязано было сохраниться
+            let base = self.views().rev().find(|v| survived(&head.restores, v));
+            if let Some(base) = base {
+                let growth = proof.growth.iter().find(|g| g.from_size == base.size);
+                let growth = growth.map_or(&[][..], |growth| growth.proof.as_slice());
+                verify_growth(base, &head.view(), growth)?;
             }
         }
-        self.memory = KeyLogMemoryProto {
-            view: Some(view),
-            log_public_key: head.log_public_key.clone(),
-            vrf_public_key: head.vrf_public_key.clone(),
-        };
+        self.remember(head, now_ms);
         Ok(head.clone())
+    }
+
+    fn remember(&mut self, head: &KeyLogHeadProto, now_ms: u64) {
+        let memory = &mut self.memory;
+        memory.log_public_key.clone_from(&head.log_public_key);
+        memory.vrf_public_key.clone_from(&head.vrf_public_key);
+        memory.restores.clone_from(&head.restores);
+        memory.last_seen_ms = now_ms;
+        let view = head.view();
+        memory.checkpoints.retain(|checkpoint| {
+            let known = checkpoint.view.as_ref();
+            known.is_some_and(|known| *known != view && survived(&head.restores, known))
+        });
+        for checkpoint in &mut memory.checkpoints {
+            // Часы могли спешить и потом исправиться
+            checkpoint.seen_at_ms = checkpoint.seen_at_ms.min(now_ms);
+        }
+        memory.checkpoints.push(KeyLogCheckpointProto {
+            view: Some(view),
+            seen_at_ms: now_ms,
+        });
+        thin_out(&mut memory.checkpoints, now_ms);
     }
 
     /// Принимает новое состояние журнала и проверяет, какие ключи числятся за человеком.
@@ -96,8 +183,9 @@ impl KeyLogWatcher {
         &mut self,
         subject: &Subject<'_>,
         proof: &KeyLogProofProto,
+        now_ms: u64,
     ) -> Result<(), KeyLogError> {
-        let head = self.accept(proof)?;
+        let head = self.accept(proof, now_ms)?;
         let (root, epoch) = directory_state(&head)?;
         let vrf = &head.vrf_public_key;
         let label = |keys: &PublicKeyBundle| AkdLabel(log_label(&keys.tenant_id, &keys.username));
@@ -149,33 +237,43 @@ impl KeyLogWatcher {
         &mut self,
         other: KeyLogMemoryProto,
     ) -> Result<Option<KeyLogViewProto>, KeyLogError> {
-        let Some(theirs) = other.view.clone() else {
+        let other = Self::resume(other);
+        if other.memory.checkpoints.is_empty() {
             return Ok(None);
-        };
-        let Some(mine) = self.memory.view.clone() else {
-            self.memory = other;
+        }
+        if self.memory.checkpoints.is_empty() {
+            *self = other;
             return Ok(None);
-        };
-        if other.log_public_key != self.memory.log_public_key
-            || other.vrf_public_key != self.memory.vrf_public_key
+        }
+        if other.memory.log_public_key != self.memory.log_public_key
+            || other.memory.vrf_public_key != self.memory.vrf_public_key
         {
             return Err(KeyLogError::WrongSigner);
         }
-        let is_later = (theirs.generation, theirs.size) > (mine.generation, mine.size);
-        let earlier = if is_later {
-            self.memory = other;
-            mine
-        } else {
-            theirs
+        let last_seen_ms = self.memory.last_seen_ms.max(other.memory.last_seen_ms);
+        let order = |watcher: &Self| {
+            let view = watcher.view();
+            (view.generation, view.size)
         };
+        let earlier = if order(&other) > order(self) {
+            std::mem::replace(self, other)
+        } else {
+            other
+        };
+        new_restores(&earlier.memory.restores, &self.memory.restores)?;
+        self.memory.last_seen_ms = last_seen_ms;
+        let earlier = earlier.view();
         Ok(self.needs_comparison(&earlier).then_some(earlier))
     }
 
-    /// Нужно ли сверять журнал собеседника: свой и более ранний уже сверены.
+    /// Нужно ли сверять журнал собеседника. Свой уже проверен, а потерянное при восстановлении
+    /// сверить не с чем.
     #[must_use]
     pub fn needs_comparison(&self, theirs: &KeyLogViewProto) -> bool {
-        let mine = self.view();
-        theirs.size > 0 && theirs.generation >= mine.generation && *theirs != mine
+        let restores = &self.memory.restores;
+        let is_lost =
+            is_known_generation(restores, theirs.generation) && !survived(restores, theirs);
+        theirs.size > 0 && *theirs != self.view() && !is_lost
     }
 
     /// Принимает новое состояние журнала и проверяет, что собеседник видит тот же журнал.
@@ -183,14 +281,33 @@ impl KeyLogWatcher {
         &mut self,
         theirs: &KeyLogViewProto,
         proof: &KeyLogProofProto,
+        now_ms: u64,
     ) -> Result<(), KeyLogError> {
-        let mine = self.accept(proof)?.view();
-        if theirs.generation < mine.generation {
-            return Ok(());
-        }
-        if theirs.generation > mine.generation {
+        let head = self.accept(proof, now_ms)?;
+        // У собеседника есть восстановление, о котором этому устройству не сказали
+        if !is_known_generation(&head.restores, theirs.generation) {
             return Err(KeyLogError::Rewritten);
         }
-        verify_growth(theirs, &mine, &proof.peer_consistency)
+        if !survived(&head.restores, theirs) {
+            return Ok(());
+        }
+        verify_growth(theirs, &head.view(), &proof.peer_consistency)
+    }
+
+    /// Проверяет шаг журнала, который выбрало устройство. Возвращает состояние, к которому он относится: его
+    /// осталось сверить через `compare`, если журнал успел вырасти.
+    pub fn check_audit(
+        &self,
+        epoch: u64,
+        audit: &KeyLogAuditProto,
+    ) -> Result<KeyLogViewProto, KeyLogError> {
+        let head = audit.head.as_ref().ok_or(KeyLogError::Malformed)?;
+        self.check_signer(head)?;
+        // Иначе вместо неудобного шага сервер показал бы другой
+        if audit.first_epoch != epoch {
+            return Err(KeyLogError::Rewritten);
+        }
+        verify_audit(audit)?;
+        Ok(head.view())
     }
 }

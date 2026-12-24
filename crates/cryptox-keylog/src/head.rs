@@ -30,7 +30,7 @@ fn root_of(view: &KeyLogViewProto) -> Result<RootHash<Sha256>, KeyLogError> {
 }
 
 /// Проверяет подпись заголовка.
-pub(crate) fn verify_head(head: &KeyLogHeadProto) -> Result<(), KeyLogError> {
+pub fn verify_head(head: &KeyLogHeadProto) -> Result<(), KeyLogError> {
     let key = VerifyingKey::from_bytes(&digest(&head.log_public_key)?)
         .map_err(|_| KeyLogError::Malformed)?;
     let signature = Signature::from_slice(&head.signature).map_err(|_| KeyLogError::Malformed)?;

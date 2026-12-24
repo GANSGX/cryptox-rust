@@ -66,7 +66,8 @@ async fn people_return_to_their_chats_after_the_database_is_lost() {
     let db = dir.path().join("restored.redb");
     let tenant = edge_gateway::state::tenant_id().unwrap();
     restore_backup(&copy, &STORAGE_KEY, &db, |engine| {
-        key_log_svc::start_new_generation(engine, tenant, common::device::clock())
+        key_log_svc::record_restore(engine, tenant, common::device::clock()).unwrap();
+        Ok(())
     })
     .unwrap();
     let srv = start_at(&db).await;

@@ -15,7 +15,7 @@ fn prove(
     state: &GatewayState,
     account: &Account,
     is_owner: bool,
-    request: ProofRequest,
+    request: &ProofRequest,
 ) -> Result<ClientWireResponseProto, String> {
     // Вторая попытка нужна, если ключи сменились между чтением и доказательством или их
     // не успели записать в журнал
@@ -49,17 +49,17 @@ fn log_response(proof: KeyLogProofProto) -> ClientWireResponseProto {
 pub fn fetch(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let me = caller(state, req)?;
     let request = ProofRequest {
-        known_size: req.known_log_size,
+        known: req.known_log.clone().unwrap_or_default(),
         peer_size: req.peer_log_size,
     };
     if req.peer_username.is_empty() {
-        let proof = state.key_log.prove_state(request);
+        let proof = state.key_log.prove_state(&request);
         return proof.map(log_response).map_err(|e| unavailable(&e));
     }
     let account = state
         .peer(&req.peer_username)
         .ok_or("Собеседник не найден")?;
-    prove(state, &account, account.user_id == me.user_id, request)
+    prove(state, &account, account.user_id == me.user_id, &request)
 }
 
 /// Доказывает, что после состояния `log_epoch` журнал только дополнился.

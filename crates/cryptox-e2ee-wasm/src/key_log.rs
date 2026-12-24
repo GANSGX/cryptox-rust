@@ -1,7 +1,7 @@
 //! Проверка открытого журнала ключей.
 
-use crate::{Account, input, key_chain};
-use cryptox_keylog::{KeyLogError, KeyLogWatcher, Subject, verify_audit};
+use crate::{Account, key_chain};
+use cryptox_keylog::{KeyLogError, KeyLogWatcher, Subject};
 use cryptox_proto::{KeyLogAuditProto, KeyLogMemoryProto, KeyLogProofProto, KeyLogViewProto};
 use prost::Message;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -29,6 +29,12 @@ const fn verdict(result: Result<(), KeyLogError>) -> LogVerdict {
 #[allow(clippy::cast_precision_loss)]
 const fn size_of(view: &KeyLogViewProto) -> f64 {
     view.size as f64
+}
+
+/// `now_ms` во всех проверках: часы устройства. Время сервера не годится, проверяется он сам.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+const fn whole(number: f64) -> u64 {
+    number as u64
 }
 
 fn view(raw: &[u8]) -> Result<KeyLogViewProto, String> {
@@ -80,25 +86,36 @@ impl KeyLog {
         size_of(&self.0.view())
     }
 
+    /// Что устройство помнит о журнале, для запроса к серверу.
     #[must_use]
-    pub fn check_peer(&mut self, chain: &[u8], proof: &[u8]) -> LogVerdict {
+    pub fn known(&self) -> Vec<u8> {
+        self.0.known().encode_to_vec()
+    }
+
+    #[must_use]
+    pub fn check_peer(&mut self, chain: &[u8], proof: &[u8], now_ms: f64) -> LogVerdict {
         match (key_chain(chain), KeyLogProofProto::from_wire_bytes(proof)) {
             (Err(_), _) => LogVerdict::WrongKeys,
             (_, Err(_)) => LogVerdict::BrokenLog,
-            (Ok(chain), Ok(proof)) => {
-                verdict(self.0.check(&Subject::Peer(chain.current()), &proof))
-            }
+            (Ok(chain), Ok(proof)) => verdict(self.0.check(
+                &Subject::Peer(chain.current()),
+                &proof,
+                whole(now_ms),
+            )),
         }
     }
 
     /// Все ли записи о самом владельце сделаны им.
     #[must_use]
-    pub fn check_owner(&mut self, account: &Account, proof: &[u8]) -> LogVerdict {
+    pub fn check_owner(&mut self, account: &Account, proof: &[u8], now_ms: f64) -> LogVerdict {
         let Ok(proof) = KeyLogProofProto::from_wire_bytes(proof) else {
             return LogVerdict::BrokenLog;
         };
         let versions: Vec<_> = account.0.chain().versions().cloned().collect();
-        verdict(self.0.check(&Subject::Owner(&versions), &proof))
+        verdict(
+            self.0
+                .check(&Subject::Owner(&versions), &proof, whole(now_ms)),
+        )
     }
 
     /// Нужно ли сверять журнал, который видел другой человек.
@@ -108,19 +125,20 @@ impl KeyLog {
     }
 
     #[must_use]
-    pub fn compare(&mut self, theirs: &[u8], proof: &[u8]) -> LogVerdict {
+    pub fn compare(&mut self, theirs: &[u8], proof: &[u8], now_ms: f64) -> LogVerdict {
         match (view(theirs), KeyLogProofProto::from_wire_bytes(proof)) {
-            (Ok(theirs), Ok(proof)) => verdict(self.0.compare(&theirs, &proof)),
+            (Ok(theirs), Ok(proof)) => verdict(self.0.compare(&theirs, &proof, whole(now_ms))),
             _ => LogVerdict::BrokenLog,
         }
     }
 
-    /// Проверяет один шаг журнала. Ошибка, если журнал успел вырасти и сверять не с чем.
-    pub fn audit(&self, raw: &[u8]) -> Result<LogVerdict, String> {
+    /// Проверяет шаг журнала с номером `epoch`. Возвращает состояние журнала, к которому он относится:
+    /// его осталось сверить через `compare`. Ошибка: сервер ответил нечестно.
+    pub fn audit(&self, epoch: f64, raw: &[u8]) -> Result<Vec<u8>, String> {
         let audit = KeyLogAuditProto::from_wire_bytes(raw).map_err(|e| e.to_string())?;
-        if audit.head.as_ref().map(|head| head.view()) != Some(self.0.view()) {
-            return Err(input("журнал вырос")());
-        }
-        Ok(verdict(verify_audit(&self.0.view(), &audit)))
+        self.0
+            .check_audit(whole(epoch), &audit)
+            .map(|view| view.encode_to_vec())
+            .map_err(|e| e.to_string())
     }
 }

@@ -15,11 +15,15 @@
 mod audit;
 mod error;
 mod head;
+mod restores;
 mod watcher;
 
 pub use audit::{AuditedLog, verify_audit};
 pub use error::KeyLogError;
-pub use head::{LogTree, TreeLeaf};
+pub use head::{LogTree, TreeLeaf, verify_head};
+pub use restores::{
+    CLOCK_SLACK_MS, FIRST_GENERATION, MIN_RESTORE_GAP_MS, new_restores, verify_restores,
+};
 pub use watcher::{KeyLogWatcher, Subject};
 
 /// Настройки дерева каталога, общие для сервера и проверяющих.

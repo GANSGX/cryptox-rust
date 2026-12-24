@@ -10,7 +10,7 @@ use common::{
     request, start, start_at,
 };
 use cryptox_e2ee::{KeyChain, NewMessage, create_chat_key, seal_message};
-use cryptox_keylog::{KeyLogWatcher, Subject, verify_audit};
+use cryptox_keylog::{KeyLogWatcher, Subject};
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, CredentialKind, PublicKeyBundle};
 
 const NEW_PASSWORD: &str = "OtherPass#806";
@@ -19,7 +19,7 @@ const NEW_PASSWORD: &str = "OtherPass#806";
 async fn check(srv: &TestServer, watcher: &mut KeyLogWatcher, me: &str, about: &str) -> KeyChain {
     let resp = srv
         .proto(ClientWireRequestProto {
-            known_log_size: watcher.view().size,
+            known_log: Some(watcher.known()),
             ..to_peer(ClientWireOp::FetchKeyLog, me, about)
         })
         .await;
@@ -31,7 +31,9 @@ async fn check(srv: &TestServer, watcher: &mut KeyLogWatcher, me: &str, about: &
     } else {
         Subject::Peer(chain.current())
     };
-    watcher.check(&subject, &resp.key_log.unwrap()).unwrap();
+    watcher
+        .check(&subject, &resp.key_log.unwrap(), clock())
+        .unwrap();
     chain
 }
 
@@ -62,12 +64,13 @@ async fn devices_verify_everyone_through_the_log_across_restarts() {
     srv.register("gleb").await;
     let resp = srv
         .proto(ClientWireRequestProto {
-            known_log_size: anna.view().size,
+            known_log: Some(anna.known()),
             peer_log_size: theirs.size,
             ..request(ClientWireOp::FetchKeyLog, "anna")
         })
         .await;
-    anna.compare(&theirs, &resp.key_log.unwrap()).unwrap();
+    anna.compare(&theirs, &resp.key_log.unwrap(), clock())
+        .unwrap();
 
     let audit = |log_epoch| {
         srv.proto(ClientWireRequestProto {
@@ -77,7 +80,7 @@ async fn devices_verify_everyone_through_the_log_across_restarts() {
     };
     for epoch in 0..anna.view().size - 1 {
         let step = audit(epoch).await.key_log_audit.unwrap();
-        verify_audit(&anna.view(), &step).unwrap();
+        assert_eq!(anna.check_audit(epoch, &step), Ok(anna.view()));
     }
     assert!(!audit(1_000).await.ok);
     let nobody = to_peer(ClientWireOp::FetchKeyLog, "anna", "nobody");
