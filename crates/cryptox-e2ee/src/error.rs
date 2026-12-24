@@ -15,6 +15,9 @@ pub enum E2eeError {
     #[error("Неверный логин или пароль")]
     WrongCredential,
 
+    #[error("Пароль: только латиница, цифры и знаки")]
+    PasswordNotLatin,
+
     #[error("недопустимые данные: {0}")]
     InvalidInput(&'static str),
 
