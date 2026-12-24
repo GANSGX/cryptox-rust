@@ -129,8 +129,14 @@ pub fn create_chat_key(
     Ok((record, key))
 }
 
+/// Длина ключа, запечатанного X-Wing: 1088 байт ML-KEM-768 и 32 байта X25519.
+const ENCAPSULATED_LEN: usize = 1_120;
+/// 32 байта ключа и 16 байт проверки.
+const SEALED_LEN: usize = 48;
+
 /// Проверяет открытую часть ключа чата: он создан одним из двух участников и выдан ровно
-/// им обоим, причем на указанные здесь ключи. Доступно и серверу.
+/// им обоим, причем на указанные здесь ключи. Доступно и серверу: открыть поля он не может, но
+/// длину сверяет, иначе под видом ключа можно хранить что угодно.
 pub fn verify_chat_key_record(
     first: &PublicKeyBundle,
     second: &PublicKeyBundle,
@@ -143,7 +149,10 @@ pub fn verify_chat_key_record(
         && record.epoch > 0
         && record.members.len() == members.len()
         && record.members.iter().zip(members).all(|(member, keys)| {
-            member.user_id == keys.user_id && member.fingerprint == keys.fingerprint()
+            member.user_id == keys.user_id
+                && member.fingerprint == keys.fingerprint()
+                && member.encapsulated_key.len() == ENCAPSULATED_LEN
+                && member.sealed_key.len() == SEALED_LEN
         });
     let creator = members
         .into_iter()
@@ -200,4 +209,30 @@ pub fn open_chat_key(
         .try_into()
         .map_err(|_| E2eeError::Undecryptable)?;
     Ok(ChatKey::new(record, &Zeroizing::new(raw), &mine, &theirs))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_record_with_extra_data_is_rejected() {
+        let now = 1_790_000_000_000;
+        let tenant = TenantId::from_parts(now, [7; 10]);
+        let person = |name| AccountKeys::generate(tenant, name, now).unwrap();
+        let (anna, boris) = (person("anna"), person("boris"));
+        let (record, _) = create_chat_key(&anna, boris.public(), 1, now).unwrap();
+        let check = |change: fn(&mut ChatKeyMemberProto)| {
+            let mut record = record.clone();
+            change(&mut record.members[1]);
+            // Участник чата может подписать что угодно
+            record.signature = anna.sign(&record.canonical_signing_bytes());
+            verify_chat_key_record(anna.public(), boris.public(), &record)
+        };
+        assert!(check(|_| ()).is_ok());
+        assert!(check(|member| member.sealed_key = vec![7; 250_000]).is_err());
+        assert!(check(|member| member.encapsulated_key.push(0)).is_err());
+        assert!(check(|member| member.sealed_key.clear()).is_err());
+    }
 }

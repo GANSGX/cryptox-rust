@@ -19,7 +19,7 @@ const MAX_CHUNK_BYTES: usize = 131_072 + 64;
 /// Файл в 50 МБ, голосовые режутся на фрагменты по 32 КБ.
 const MAX_CHUNKS_PER_MEDIA: u32 = 50 * 1024 / 32;
 /// Те же 50 МБ и запас на служебные данные каждого фрагмента.
-const MAX_MEDIA_BYTES: u64 = 50 * 1024 * 1024 + MAX_CHUNKS_PER_MEDIA as u64 * 128;
+const MAX_MEDIA_BYTES: u64 = 50 * 1024 * 1024 + MAX_CHUNKS_PER_MEDIA as u64 * 512;
 const DEFAULT_FETCH_BATCH: usize = 16;
 const MAX_FETCH_BATCH: usize = 32;
 

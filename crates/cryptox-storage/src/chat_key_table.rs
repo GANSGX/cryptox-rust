@@ -1,6 +1,8 @@
 //! Ключи чатов. Сервер хранит их запечатанными для участников и открыть не может.
 
-use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::CHAT_KEYS_TABLE};
+use crate::{
+    EncryptedStorageEngine, StorageError, redb_err, tables::CHAT_KEYS_TABLE, usage_table::row_bytes,
+};
 use cryptox_proto::{ChannelId, ChatKeyProto, TenantId};
 use prost::Message;
 use redb::ReadableTable;
@@ -27,7 +29,7 @@ impl EncryptedStorageEngine {
     }
 
     /// Добавляет следующий ключ чата. Номера идут подряд, занятый не перезаписывается:
-    /// если собеседник успел раньше, возвращается его ключ.
+    /// если собеседник успел раньше, возвращается его ключ. Место считается за создателем.
     pub fn append_chat_key(&self, record: &ChatKeyProto) -> Result<ChatKeyProto, StorageError> {
         let tenant_id = TenantId::from_slice(&record.tenant_id)?;
         let channel_id = ChannelId::from_slice(&record.channel_id)?;
@@ -54,6 +56,8 @@ impl EncryptedStorageEngine {
             let sealed =
                 self.seal_disk_record(tenant_id, TABLE_TAG, &key, &record.encode_to_vec())?;
             table.insert(key, sealed.as_slice()).map_err(redb_err)?;
+            let added = row_bytes(&key, &sealed);
+            self.count_message_bytes(&txn, tenant_id, &record.creator_user_id, 0, added)?;
         }
         txn.commit().map_err(redb_err)?;
         Ok(record.clone())

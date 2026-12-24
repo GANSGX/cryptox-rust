@@ -15,6 +15,8 @@ use std::sync::{Arc, atomic::Ordering};
 const CHUNK_TAG: &[u8] = b"table:media_chunks_v1:";
 const MEDIA_TAG: &[u8] = b"table:media_v1:";
 const MAX_CHUNK_BYTES: usize = 262_144;
+/// Место, которое занимает на диске любой фрагмент, даже в один байт.
+const CHUNK_OVERHEAD_BYTES: u64 = 256;
 const MAX_CACHED_CHUNKS: usize = 2_048;
 const MAX_CHUNKS_PER_READ: usize = 32;
 
@@ -128,9 +130,10 @@ impl EncryptedStorageEngine {
             let replaced = chunks
                 .insert(key, sealed.as_slice())
                 .map_err(redb_err)?
-                .map_or(0, |old| old.value().len() as u64);
+                .map_or(0, |old| old.value().len() as u64 + CHUNK_OVERHEAD_BYTES);
             let before = media.bytes;
-            media.bytes = before.saturating_sub(replaced) + sealed.len() as u64;
+            media.bytes =
+                before.saturating_sub(replaced) + sealed.len() as u64 + CHUNK_OVERHEAD_BYTES;
             if media.bytes > chunk.max_media_bytes {
                 return Ok(ChunkOutcome::TooLarge);
             }
@@ -265,6 +268,12 @@ impl EncryptedStorageEngine {
         Ok(media)
     }
 
+    /// Место этих файлов внутри базы освободилось.
+    pub(crate) fn note_removed<'a>(&self, files: impl Iterator<Item = &'a StoredMedia>) {
+        let bytes = files.map(|media| media.bytes).sum();
+        self.removed_bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
     pub(crate) fn forget_cached_media(&self, tenant_id: TenantId, media_id: MediaId) {
         let prefix = media_key(tenant_id, media_id);
         self.l1_media_cache
@@ -289,6 +298,7 @@ impl EncryptedStorageEngine {
             return Ok(None);
         }
         txn.commit().map_err(redb_err)?;
+        self.note_removed(media.iter());
         self.forget_cached_media(tenant_id, media_id);
         Ok(media)
     }

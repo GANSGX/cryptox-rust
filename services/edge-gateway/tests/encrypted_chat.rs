@@ -169,13 +169,13 @@ async fn chat_keys_are_accepted_only_from_members_and_in_order() {
     let resp = publish("boris", "anna", late).await;
     assert_eq!(resp.chat_keys, [first]);
 
-    // Менять ключ раз за разом один человек не может, собеседник может ответить своим
+    // Менять ключ раз за разом нельзя ни одному, ни вдвоем по очереди
     assert!(!publish("anna", "boris", new_key(2, clock())).await.ok);
     let second = create_chat_key(&theirs.me, theirs.peer.current(), 2, clock())
         .unwrap()
         .0;
-    assert!(publish("boris", "anna", second).await.ok);
-    assert_eq!(srv.chat("anna", "boris").await.keys.latest_epoch(), 2);
+    assert!(!publish("boris", "anna", second).await.ok);
+    assert_eq!(srv.chat("anna", "boris").await.keys.latest_epoch(), 1);
 }
 
 #[tokio::test]
@@ -188,13 +188,14 @@ async fn private_data_is_opaque_and_devices_do_not_overwrite_each_other() {
             ..request(ClientWireOp::StorePrivateData, user)
         })
     };
-    assert!(store("anna", 1, b"phone").await.ok);
-    // Ноутбук не знал о версии 1 и получает ее в ответ
-    let conflict = store("anna", 1, b"laptop").await;
+    // Первая версия появилась вместе с аккаунтом
+    assert!(store("anna", 2, b"phone").await.ok);
+    // Ноутбук не знал о версии 2 и получает ее в ответ
+    let conflict = store("anna", 2, b"laptop").await;
     let current = open_private_data(&anna, &conflict.private_data.unwrap()).unwrap();
     assert_eq!(current.as_slice(), b"phone");
-    assert!(store("anna", 2, b"merged").await.ok);
-    assert!(!store("boris", 3, b"evil").await.ok);
+    assert!(store("anna", 3, b"merged").await.ok);
+    assert!(!store("boris", 4, b"evil").await.ok);
 
     let fetch = request(ClientWireOp::FetchPrivateData, "anna");
     let blob = srv.proto(fetch).await.private_data.unwrap();
@@ -203,5 +204,6 @@ async fn private_data_is_opaque_and_devices_do_not_overwrite_each_other() {
         b"merged"
     );
     let boris = request(ClientWireOp::FetchPrivateData, "boris");
-    assert!(srv.proto(boris).await.private_data.is_none());
+    let theirs = srv.proto(boris).await.private_data.unwrap();
+    assert_ne!(theirs.user_id, blob.user_id);
 }
