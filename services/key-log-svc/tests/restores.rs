@@ -217,3 +217,87 @@ fn a_forked_log_is_exposed_by_the_first_comparison() {
         assert!(exposed(&open(&copy, None)), "и еще одно следом");
     }
 }
+
+/// Сервер показал Анне поддельный ключ, а потом объявил всем одно и то же восстановление. Сверки
+/// с другими людьми после этого проходят, поэтому ключ приложение подтверждает заново.
+#[test]
+fn a_key_forged_before_a_common_restore_is_not_confirmed_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let (vera, boris, fake) = (person("vera"), person("boris"), person("boris"));
+    let mut anna_sees = KeyLogWatcher::default();
+    open(&path("base"), None)
+        .publish(&[vera.public().clone()], NOW)
+        .unwrap();
+    std::fs::copy(path("base"), path("forked")).unwrap();
+    {
+        let forked = open(&path("forked"), None);
+        forked.publish(&[fake.public().clone()], NOW).unwrap();
+        see(&forked, &mut anna_sees, fake.public(), NOW).unwrap();
+    }
+    let before = anna_sees.generation();
+
+    let now = NOW + HOUR;
+    let log = open(&path("base"), Some(now));
+    log.publish(&[boris.public().clone()], now).unwrap();
+    see(&log, &mut anna_sees, vera.public(), now).unwrap();
+    // По этой перемене приложение и узнает, что пора проверить ключи всех собеседников
+    assert_ne!(anna_sees.generation(), before);
+    let proof = log.prove_current(boris.public(), &request(&anna_sees, 0));
+    let mut again = KeyLogWatcher::resume(anna_sees.memory().clone());
+    assert_eq!(
+        again.check(&Subject::Peer(fake.public()), &proof.unwrap().unwrap(), now),
+        Err(KeyLogError::KeysMismatch)
+    );
+}
+
+#[test]
+fn records_known_for_long_cannot_be_lost_even_if_the_log_was_quiet() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, copy) = (dir.path().join("live"), dir.path().join("copy"));
+    let anna = person("anna");
+    add(&open(&live, None), &["vera"]);
+    std::fs::copy(&live, &copy).unwrap();
+    let log = open(&live, None);
+    log.publish(&[anna.public().clone()], NOW).unwrap();
+    let (mut daily, mut young) = (KeyLogWatcher::default(), KeyLogWatcher::default());
+    for day in 0..=40 {
+        see(&log, &mut daily, anna.public(), NOW + day * DAY).unwrap();
+    }
+    // Новое устройство узнает возраст записей от старого
+    see(&log, &mut young, anna.public(), NOW + 40 * DAY).unwrap();
+    young.absorb(daily.memory().clone()).unwrap();
+    drop(log);
+
+    let restored_at = NOW + 40 * DAY + HOUR;
+    let restored = open(&copy, Some(restored_at));
+    add(&restored, &["boris"]);
+    for mut device in [daily, young] {
+        let proof = state(&restored, &device, 0);
+        let mine = device.view();
+        assert_eq!(
+            device.compare(&mine, &proof, restored_at),
+            Err(KeyLogError::Rewritten)
+        );
+    }
+}
+
+#[test]
+fn an_audit_step_cannot_come_from_a_log_that_was_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let anna = person("anna");
+    let path = dir.path().join("log");
+    open(&path, None)
+        .publish(&[anna.public().clone()], NOW)
+        .unwrap();
+    let alien = open(&dir.path().join("alien"), None);
+    add(&alien, &["x1", "x2", "x3", "x4", "x5"]);
+
+    let mut device = KeyLogWatcher::default();
+    let log = open(&path, Some(NOW + HOUR));
+    add(&log, &["vera"]);
+    see(&log, &mut device, anna.public(), NOW + HOUR).unwrap();
+    let step = |log: &KeyLog| device.check_audit(1, &log.audit(1, 1).unwrap());
+    assert_eq!(step(&alien), Err(KeyLogError::Rewritten));
+    assert_eq!(step(&log), Ok(device.view()));
+}

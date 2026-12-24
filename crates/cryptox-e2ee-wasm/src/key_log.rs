@@ -86,6 +86,13 @@ impl KeyLog {
         size_of(&self.0.view())
     }
 
+    /// Поколение журнала: меняется после каждого восстановления сервера из копии.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn generation(&self) -> f64 {
+        self.0.generation() as f64
+    }
+
     /// Что устройство помнит о журнале, для запроса к серверу.
     #[must_use]
     pub fn known(&self) -> Vec<u8> {

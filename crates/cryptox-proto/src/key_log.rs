@@ -111,7 +111,7 @@ pub struct KeyLogViewProto {
 pub struct KeyLogCheckpointProto {
     #[prost(message, optional, tag = "1")]
     pub view: Option<KeyLogViewProto>,
-    /// Когда проверило, по часам устройства.
+    /// Когда увидело впервые, по часам устройства.
     #[prost(uint64, tag = "2")]
     pub seen_at_ms: u64,
 }
