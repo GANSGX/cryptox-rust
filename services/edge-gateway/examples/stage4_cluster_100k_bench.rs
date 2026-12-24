@@ -48,7 +48,7 @@ fn onboard(
 #[allow(clippy::expect_used)]
 fn main() {
     println!("==================================================================");
-    println!("🚀 CRYPTOX-RUST: НАГРУЗОЧНЫЙ СТЕНД ЭТАПА 4 (MESSAGING + PRESENCE 100K SLA)");
+    println!("🚀 CRYPTOX-RUST: ЗАМЕР СООБЩЕНИЙ И ОТМЕТОК");
     println!("==================================================================");
 
     let auth_svc = AuthVaultService::new();

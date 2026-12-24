@@ -1,6 +1,6 @@
 //! `edge-gateway` — Сетевой щит и точка входа клиентов с жесткой изоляцией отказов (Bulkhead Pattern).
 //!
-//! Главный архитектурный инвариант (Правило 02: `02-rust-microservices-bulkhead.md`):
+//! Главный архитектурный инвариант (`.agents/rules/02-services-and-isolation.md`):
 //! - **Hot Path (Критический контур чатов):** `send_wire_envelope`, `fetch_history_wire`, `subscribe_realtime`
 //!   идут напрямую через `AutonomousTokenVerifier` и `MessagingService`.
 //! - Второстепенные сервисы (`auth-vault-svc`, `user-directory-svc`, `presence-receipts-svc`)

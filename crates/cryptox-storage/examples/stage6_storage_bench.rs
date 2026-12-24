@@ -14,7 +14,7 @@ use tempfile::tempdir;
 #[allow(clippy::expect_used)]
 fn main() {
     println!("==================================================================");
-    println!("🚀 CRYPTOX-RUST: НАГРУЗОЧНЫЙ СТЕНД ЭТАПА 6 (ENCRYPTED DISK)");
+    println!("🚀 CRYPTOX-RUST: ЗАМЕР ЗАШИФРОВАННОГО ДИСКА");
     println!("==================================================================");
 
     let dir = tempdir().expect("tempdir");

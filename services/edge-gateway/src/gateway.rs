@@ -257,7 +257,7 @@ impl EdgeGateway {
     }
 
     /// **HOT PATH №1:** Принимает сырые бинарные фреймы `SignedSessionToken` и `EncryptedEnvelope`
-    /// из WebSocket / QUIC сокета, маршрутизирует сообщение в `messaging-svc` и возвращает бинарный `SendMessageAckProto`.
+    /// из WebSocket, маршрутизирует сообщение в `messaging-svc` и возвращает бинарный `SendMessageAckProto`.
     ///
     /// При этом попытка обновить онлайн-хартбит и водораздел прочтения в `presence-receipts-svc`
     /// выполняется через **3-фазный Bulkhead Circuit Breaker**: если `presence-receipts-svc` упал,
