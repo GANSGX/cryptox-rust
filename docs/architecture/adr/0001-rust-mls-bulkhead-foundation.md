@@ -1,7 +1,8 @@
 # ADR-0001: Выбор 100% Rust, архитектуры Bulkhead и модели Encrypted Cloud Key Vault
 
 - **Дата:** 2026-11-23
-- **Статус:** Принято (Accepted)
+- **Статус:** Частично заменено. Шифрование: [ADR-0002](0002-account-keys-instead-of-mls.md). Хранение и состав процесса: [ADR-0004](0004-single-server-storage-and-backups.md). В силе остались Rust и изоляция отказов
+- **Примечание:** ниже исходный текст решения. Крейта `cryptox-core`, токенов PASETO, `tonic` и MLS в проекте больше нет
 - **Затрагиваемые модули:** Все крейты `crates/*` и микросервисы `services/*`
 - **Связанные стандарты:** IETF RFC 9420, RFC 9750, RFC 9807, RFC 9562, NSA CNSA 2.0, NIST SP 800-207, OWASP ASVS v5.0 L3
 
