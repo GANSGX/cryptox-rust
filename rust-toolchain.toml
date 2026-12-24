@@ -1,0 +1,5 @@
+# Только стабильная версия: в ночной curve25519-dalek 4 включает код с ошибкой, RUSTSEC-2026-0620
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]
