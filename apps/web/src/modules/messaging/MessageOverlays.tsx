@@ -1,4 +1,5 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Copy, Pencil, Reply, Trash2 } from "lucide-react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
@@ -158,91 +159,95 @@ export const MessageOverlays: React.FC<MessageOverlaysProps> = ({
       )}
     </AnimatePresence>
 
-    <AnimatePresence>
-      {deleteModalMessage && (
-        <motion.div
-          key="delete-confirm-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.15 }}
-          onClick={onCloseDeleteModal}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4 backdrop-blur-xs"
-        >
+    {/* Внутри чата окно оказалось бы под списком чатов */}
+    {createPortal(
+      <AnimatePresence>
+        {deleteModalMessage && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.92, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: 8 }}
-            transition={{
-              type: "spring",
-              stiffness: 440,
-              damping: 30,
-              mass: 0.6,
-            }}
-            onClick={(ev) => ev.stopPropagation()}
-            className={cn(
-              "w-full max-w-[340px] rounded-2xl border p-5 shadow-2xl",
-              isDark
-                ? "border-zinc-800/90 bg-[#17212b] text-zinc-100"
-                : "border-zinc-200 bg-white text-zinc-900"
-            )}
+            key="delete-confirm-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            onClick={onCloseDeleteModal}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4 backdrop-blur-xs"
           >
-            <h3 className="text-[16px] font-semibold">Удалить сообщение</h3>
-            <p
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 8 }}
+              transition={{
+                type: "spring",
+                stiffness: 440,
+                damping: 30,
+                mass: 0.6,
+              }}
+              onClick={(ev) => ev.stopPropagation()}
               className={cn(
-                "mt-2 text-[13.5px] leading-relaxed",
-                isDark ? "text-zinc-300" : "text-zinc-600"
+                "w-full max-w-[340px] rounded-2xl border p-5 shadow-2xl",
+                isDark
+                  ? "border-zinc-800/90 bg-[#17212b] text-zinc-100"
+                  : "border-zinc-200 bg-white text-zinc-900"
               )}
             >
-              Вы точно хотите удалить это сообщение?
-            </p>
+              <h3 className="text-[16px] font-semibold">Удалить сообщение</h3>
+              <p
+                className={cn(
+                  "mt-2 text-[13.5px] leading-relaxed",
+                  isDark ? "text-zinc-300" : "text-zinc-600"
+                )}
+              >
+                Вы точно хотите удалить это сообщение?
+              </p>
 
-            <label className="mt-4 flex items-center gap-3 select-none cursor-pointer">
-              <input
-                type="checkbox"
-                checked={deleteForEveryone}
-                onChange={(e) => onChangeDeleteForEveryone(e.target.checked)}
-                className="h-4 w-4 rounded border-zinc-600 accent-sky-500 cursor-pointer"
-              />
-              <span
-                className={cn(
-                  "text-[13.5px]",
-                  isDark ? "text-zinc-200" : "text-zinc-800"
-                )}
-              >
-                Также удалить для {peerDisplayName}
-              </span>
-            </label>
+              <label className="mt-4 flex items-center gap-3 select-none cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteForEveryone}
+                  onChange={(e) => onChangeDeleteForEveryone(e.target.checked)}
+                  className="h-4 w-4 rounded border-zinc-600 accent-sky-500 cursor-pointer"
+                />
+                <span
+                  className={cn(
+                    "text-[13.5px]",
+                    isDark ? "text-zinc-200" : "text-zinc-800"
+                  )}
+                >
+                  Также удалить для {peerDisplayName}
+                </span>
+              </label>
 
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onCloseDeleteModal}
-                className={cn(
-                  "rounded-xl px-4 py-2 text-[13.5px] font-medium transition-colors cursor-pointer",
-                  isDark
-                    ? "text-sky-400 hover:bg-sky-500/10"
-                    : "text-sky-600 hover:bg-sky-50"
-                )}
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                onClick={onConfirmDelete}
-                className={cn(
-                  "rounded-xl px-4 py-2 text-[13.5px] font-medium text-rose-400 transition-colors cursor-pointer",
-                  isDark
-                    ? "hover:bg-rose-500/15"
-                    : "text-rose-600 hover:bg-rose-50"
-                )}
-              >
-                Удалить
-              </button>
-            </div>
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onCloseDeleteModal}
+                  className={cn(
+                    "rounded-xl px-4 py-2 text-[13.5px] font-medium transition-colors cursor-pointer",
+                    isDark
+                      ? "text-sky-400 hover:bg-sky-500/10"
+                      : "text-sky-600 hover:bg-sky-50"
+                  )}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  onClick={onConfirmDelete}
+                  className={cn(
+                    "rounded-xl px-4 py-2 text-[13.5px] font-medium text-rose-400 transition-colors cursor-pointer",
+                    isDark
+                      ? "hover:bg-rose-500/15"
+                      : "text-rose-600 hover:bg-rose-50"
+                  )}
+                >
+                  Удалить
+                </button>
+              </div>
+            </motion.div>
           </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        )}
+      </AnimatePresence>,
+      document.body
+    )}
   </>
 );
