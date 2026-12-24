@@ -1,14 +1,16 @@
 ---
 name: adr-architect
 description: >-
-  Создание документа архитектурного решения (Architectural Decision Record — ADR)
-  в папке docs/architecture/adr/ перед разработкой нового модуля или протокола.
+  Оформляет архитектурное решение (ADR) в docs/architecture/adr/. Используй до
+  изменения протокола, шифрования, хранения, состава сервисов или ключевой библиотеки.
 ---
 
-# Скилл: Оформление Architectural Decision Record (ADR)
+# Как оформить архитектурное решение
 
-Перед началом кодирования нового модуля или изменением сетевого/криптографического протокола:
-
-1. Проверь актуальную документацию библиотек через **Context7 MCP** (`context7_context7`).
-2. Проверь соответствие стандартам через `[docs/standards/COMPLIANCE_MATRIX.md](../../../docs/standards/COMPLIANCE_MATRIX.md)`.
-3. Создай новый файл `docs/architecture/adr/NNNN-short-title.md` по шаблону из `[resources/adr-template.md](./resources/adr-template.md)`.
+1. Прочитай [SYSTEM_BLUEPRINT.md](../../../docs/architecture/SYSTEM_BLUEPRINT.md) и прошлые решения в `docs/architecture/adr/`.
+2. Изучи, как задачу решают крупные мессенджеры. Проверь документацию и состояние библиотек по первоисточникам, а не по памяти.
+3. Сверься с [матрицей стандартов](../../../docs/standards/COMPLIANCE_MATRIX.md).
+4. Создай `docs/architecture/adr/NNNN-short-title.md` по [шаблону](resources/adr-template.md). Номер: следующий по порядку.
+5. Запиши, чем решение плохо. ADR без недостатков не закончен.
+6. Принятое решение не переписывают. Если оно устарело, создай новое, а в старом поменяй статус и поставь ссылку.
+7. Обнови документы, которые решение сделало неверными.
