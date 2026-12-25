@@ -6,11 +6,13 @@ mod common;
 
 use common::{
     TestServer,
-    accounts::open_vault,
+    accounts::{first_private_data, open_vault},
     device::{PASSWORD, clock, to_peer},
     request, start, start_at,
 };
-use cryptox_e2ee::{KeyChain, NewMessage, create_chat_key, seal_message};
+use cryptox_e2ee::{
+    KeyChain, NewMessage, create_chat_key, open_private_data, seal_message, seal_private_data,
+};
 use cryptox_keylog::{KeyLogWatcher, Subject};
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, CredentialKind, PublicKeyBundle};
 
@@ -161,27 +163,31 @@ async fn keys_are_replaced_only_with_the_owners_signature() {
         let keys = open_vault(&unlocked, &done);
         (keys, done.auth.unwrap().login_id)
     };
-    let finish = |auth| {
+    let finish = |auth, private_data| {
         srv.proto(ClientWireRequestProto {
             auth: Some(auth),
+            private_data,
             ..request(ClientWireOp::FinishPasswordReset, "anna")
         })
     };
     let boris = srv.keys_of("boris").rotate().unwrap();
-    for case in 0..4 {
+    for case in 0..6 {
         let (keys, login_id) = ticket().await;
         let next = keys.rotate().unwrap();
         let mut auth = srv
             .prepare_reset("anna", &next, &recovery_key, NEW_PASSWORD, login_id)
             .await
             .unwrap();
+        let mut private_data = Some(first_private_data(&next));
         match case {
             0 => auth.public_keys = Some(boris.public().clone()),
             1 => auth.public_keys.as_mut().unwrap().handover_signature[0] ^= 1,
             2 => auth.previous_master = None,
+            3 => private_data = None,
+            4 => private_data = Some(first_private_data(&keys)),
             _ => auth.public_keys = Some(next.rotate().unwrap().public().clone()),
         }
-        assert!(!finish(auth).await.ok, "случай {case}");
+        assert!(!finish(auth, private_data).await.ok, "случай {case}");
     }
     // Неудачные попытки ничего не испортили
     srv.login("anna", PASSWORD).await.unwrap();
@@ -193,6 +199,41 @@ async fn keys_are_replaced_only_with_the_owners_signature() {
         srv.login("anna", NEW_PASSWORD).await.unwrap();
         assert_eq!(srv.keys_of("anna").public().key_version, version);
     }
+}
+
+/// Вор с паролем испортил личные данные. После сброса пароля их больше нет, а запоздалая запись
+/// со старого устройства новые не затрет.
+#[tokio::test]
+async fn recovery_replaces_private_data_the_thief_could_spoil() {
+    let srv = start().await;
+    let recovery_key = srv.register("anna").await;
+    srv.login("anna", PASSWORD).await.unwrap();
+    let thief = srv.keys_of("anna");
+    let store = |blob| {
+        srv.proto(ClientWireRequestProto {
+            private_data: Some(blob),
+            ..request(ClientWireOp::StorePrivateData, "anna")
+        })
+    };
+    let poison = |version| seal_private_data(&thief, version, b"wrong pins").unwrap();
+    assert!(store(poison(2)).await.ok);
+
+    srv.recover("anna", &recovery_key, NEW_PASSWORD)
+        .await
+        .unwrap();
+    for user_password in [None, Some(NEW_PASSWORD)] {
+        if let Some(password) = user_password {
+            srv.login("anna", password).await.unwrap();
+        }
+        let resp = srv
+            .proto(request(ClientWireOp::FetchPrivateData, "anna"))
+            .await;
+        let blob = resp.private_data.unwrap();
+        let data = open_private_data(&srv.keys_of("anna"), &blob).unwrap();
+        assert!(data.is_empty());
+    }
+    let kept = store(poison(3)).await.private_data.unwrap();
+    assert!(open_private_data(&srv.keys_of("anna"), &kept).is_ok());
 }
 
 /// Прежние ключи получает каждый собеседник, поэтому их число растет медленно.

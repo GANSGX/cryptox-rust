@@ -3,9 +3,12 @@ import { ClientError } from "../errors";
 import { ClientWireOp } from "../protoWire";
 import { currentSession } from "./secureSession";
 
-/** Размер части файла до шифрования. */
-export const ATTACHMENT_CHUNK_SIZE_BYTES = 131_072;
-export const VOICE_CHUNK_SIZE_BYTES = 32_768;
+/**
+ * Размер части файла до шифрования. Вместе со служебными данными она занимает на диске сервера
+ * одну страницу: 128 и 32 КБ. Ровно столько брать нельзя, понадобилась бы вдвое большая.
+ */
+export const ATTACHMENT_CHUNK_SIZE_BYTES = 130_000;
+export const VOICE_CHUNK_SIZE_BYTES = 32_000;
 /** Максимальный размер одного вложения (50 МБ). */
 export const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 

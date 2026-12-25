@@ -58,12 +58,15 @@ export class PeerChat {
     this.secure.free();
   }
 
-  addKey(record: Uint8Array): void {
+  /** Возвращает `false`, если этот ключ чата доказывает, что собеседник подменен. */
+  addKey(record: Uint8Array): boolean {
     try {
       this.secure.add_key(this.owner.account, record);
+      return true;
     } catch {
       // Сообщения с этим ключом будут показаны как нерасшифрованные
       console.warn("Ключ чата не прошел проверку");
+      return !this.secure.disproves_peer(this.owner.account, record);
     }
   }
 
@@ -80,7 +83,11 @@ export class PeerChat {
       this.secure.update_peer(keys);
       this.publicKeys = keys;
     }
-    resp.chat_keys.forEach((record) => this.addKey(record));
+    for (const record of resp.chat_keys) {
+      if (this.addKey(record)) continue;
+      this.owner.log.block(this.peer);
+      throw new KeysChangedError(this.peer);
+    }
   }
 
   private async fetchKeys(): Promise<void> {

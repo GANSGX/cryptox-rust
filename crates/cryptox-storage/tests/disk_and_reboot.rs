@@ -42,6 +42,16 @@ fn chat() -> Chat {
     }
 }
 
+fn private_data(tenant: TenantId, user: UserId, version: u64, payload: u8) -> EncryptedVaultBlob {
+    EncryptedVaultBlob {
+        tenant_id: tenant.to_vec(),
+        user_id: user.to_vec(),
+        vault_version: version,
+        nonce: vec![0; 24],
+        encrypted_payload: vec![payload; 32],
+    }
+}
+
 impl Chat {
     fn message(&self, text: &str, at_ms: u64) -> EncryptedEnvelope {
         self.edit(text, None, at_ms)
@@ -80,7 +90,9 @@ fn stolen_disk_shows_no_names_and_no_text() {
     let service = ServiceKey::new([0x33; 32]);
     {
         let engine = open(&path, ROOT_KEY);
-        engine.put_user_account(&account).unwrap();
+        engine
+            .renew_user_account(&account, &private_data(c.tenant, UserId::new_v7(), 1, 0))
+            .unwrap();
         engine
             .put_server_secret(c.tenant, SECRET, &service, b"SERVER_LOGIN_SECRET")
             .unwrap();
@@ -261,13 +273,7 @@ fn private_data_is_not_lost_when_two_devices_write() {
     let dir = tempdir().unwrap();
     let engine = open(&dir.path().join("private.redb"), ROOT_KEY);
     let (tenant, user) = (TenantId::new_v7(), UserId::new_v7());
-    let blob = |version, payload: u8| EncryptedVaultBlob {
-        tenant_id: tenant.to_vec(),
-        user_id: user.to_vec(),
-        vault_version: version,
-        nonce: vec![0; 24],
-        encrypted_payload: vec![payload; 32],
-    };
+    let blob = |version, payload| private_data(tenant, user, version, payload);
     assert_eq!(engine.get_private_data(tenant, user).unwrap(), None);
     assert!(engine.store_private_data(&blob(2, 0)).is_err());
     engine.store_private_data(&blob(1, 1)).unwrap();

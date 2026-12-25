@@ -13,6 +13,8 @@ pub struct AccountRecovery {
     pub previous_master: EncryptedVaultBlob,
     pub password: NewPassword,
     pub recovery: NewPassword,
+    /// Личные данные, запертые новыми ключами.
+    pub private_data: EncryptedVaultBlob,
 }
 
 /// Прежние ключи хранятся вечно и уходят каждому собеседнику, поэтому менять их без конца нельзя.
@@ -45,7 +47,7 @@ impl GatewayState {
         })
     }
 
-    /// Меняет ключи аккаунта, пароль и сейфы одной записью. Прежние ключи знает тот, кто
+    /// Меняет ключи аккаунта, пароль, сейфы и личные данные одной записью. Прежние ключи знает тот, кто
     /// взломал аккаунт: новых сообщений они больше не откроют.
     pub fn replace_keys(&self, account: &Account, new: AccountRecovery) -> Result<(), String> {
         let bad = || "Некорректные данные аккаунта".to_string();
@@ -76,10 +78,12 @@ impl GatewayState {
             updated.recovery_record.clone_from(&new.recovery.record);
             updated.recovery_vault = Some(new.recovery.vault);
             // Сначала диск: если запись не удалась, действует все прежнее
-            self.storage.put_user_account(&updated).map_err(|e| {
-                tracing::error!(error = %e, "новые ключи не сохранены");
-                "Не удалось сохранить изменения, попробуйте еще раз".to_string()
-            })?;
+            self.storage
+                .renew_user_account(&updated, &new.private_data)
+                .map_err(|e| {
+                    tracing::error!(error = %e, "новые ключи не сохранены");
+                    "Не удалось сохранить изменения, попробуйте еще раз".to_string()
+                })?;
             *record = updated;
             account.set_keys(Arc::new(chain));
         }

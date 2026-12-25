@@ -167,6 +167,22 @@ pub fn verify_chat_key_record(
     )
 }
 
+/// Доказывает ли этот ключ чата, что `peer` подменен: владелец сам когда-то выдал его на другие
+/// ключи собеседника. Подделать такую запись не может ни сервер, ни вор пароля: сервер
+/// принимает ключи чатов только для настоящих участников.
+#[must_use]
+pub fn disproves_peer(me: &AccountKeys, peer: &KeyChain, record: &ChatKeyProto) -> bool {
+    let names_another = record.members.iter().any(|member| {
+        member.user_id != me.public().user_id && peer.find(&member.fingerprint).is_none()
+    });
+    let signed = record.canonical_signing_bytes();
+    names_another
+        && me
+            .chain()
+            .versions()
+            .any(|keys| verify_signature_with(keys, &signed, &record.signature).is_ok())
+}
+
 /// Проверяет и открывает ключ чата с `peer`. Подходят и прежние ключи участников: ими
 /// запечатана история.
 pub fn open_chat_key(

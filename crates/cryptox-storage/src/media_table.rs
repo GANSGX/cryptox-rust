@@ -6,6 +6,7 @@
 use crate::{
     EncryptedStorageEngine, StorageError, redb_err,
     tables::{MEDIA_CHUNKS_TABLE, MEDIA_TABLE},
+    usage_table::{freed_bytes, row_bytes},
 };
 use cryptox_proto::{TenantId, UserId};
 use prost::Message;
@@ -15,8 +16,6 @@ use std::sync::{Arc, atomic::Ordering};
 const CHUNK_TAG: &[u8] = b"table:media_chunks_v1:";
 const MEDIA_TAG: &[u8] = b"table:media_v1:";
 const MAX_CHUNK_BYTES: usize = 262_144;
-/// Место, которое занимает на диске любой фрагмент, даже в один байт.
-const CHUNK_OVERHEAD_BYTES: u64 = 256;
 const MAX_CACHED_CHUNKS: usize = 2_048;
 const MAX_CHUNKS_PER_READ: usize = 32;
 
@@ -28,6 +27,7 @@ pub struct StoredMedia {
     pub owner_user_id: Vec<u8>,
     #[prost(uint64, tag = "2")]
     pub started_ms: u64,
+    /// Место на диске, а не длина файла.
     #[prost(uint64, tag = "3")]
     pub bytes: u64,
     #[prost(bool, tag = "4")]
@@ -130,10 +130,9 @@ impl EncryptedStorageEngine {
             let replaced = chunks
                 .insert(key, sealed.as_slice())
                 .map_err(redb_err)?
-                .map_or(0, |old| old.value().len() as u64 + CHUNK_OVERHEAD_BYTES);
+                .map_or(0, |old| row_bytes(&key, old.value()));
             let before = media.bytes;
-            media.bytes =
-                before.saturating_sub(replaced) + sealed.len() as u64 + CHUNK_OVERHEAD_BYTES;
+            media.bytes = before.saturating_sub(replaced) + row_bytes(&key, &sealed);
             if media.bytes > chunk.max_media_bytes {
                 return Ok(ChunkOutcome::TooLarge);
             }
@@ -270,8 +269,7 @@ impl EncryptedStorageEngine {
 
     /// Место этих файлов внутри базы освободилось.
     pub(crate) fn note_removed<'a>(&self, files: impl Iterator<Item = &'a StoredMedia>) {
-        let bytes = files.map(|media| media.bytes).sum();
-        self.removed_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.note_freed(files.map(|media| freed_bytes(media.bytes)).sum());
     }
 
     pub(crate) fn forget_cached_media(&self, tenant_id: TenantId, media_id: MediaId) {

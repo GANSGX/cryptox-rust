@@ -49,15 +49,29 @@ impl EncryptedStorageEngine {
     ) -> Result<EncryptedVaultBlob, StorageError> {
         let tenant_id = TenantId::from_slice(&blob.tenant_id)?;
         let key = owner_key(tenant_id, UserId::from_slice(&blob.user_id)?);
-        let mut table = txn.open_table(PRIVATE_DATA_TABLE).map_err(redb_err)?;
+        let table = txn.open_table(PRIVATE_DATA_TABLE).map_err(redb_err)?;
         let current = self.read_private_data(&table, tenant_id, &key)?;
         let version = current.as_ref().map_or(0, |saved| saved.vault_version);
         if blob.vault_version != version.saturating_add(1) {
             return current.ok_or(StorageError::InvalidKey("версия личных данных"));
         }
-        let sealed = self.seal_disk_record(tenant_id, TABLE_TAG, &key, &blob.encode_to_vec())?;
-        table.insert(key, sealed.as_slice()).map_err(redb_err)?;
+        drop(table);
+        self.reset_private_data(txn, blob)?;
         Ok(blob.clone())
+    }
+
+    /// Записывает личные данные поверх любых прежних.
+    pub(crate) fn reset_private_data(
+        &self,
+        txn: &WriteTransaction,
+        blob: &EncryptedVaultBlob,
+    ) -> Result<(), StorageError> {
+        let tenant_id = TenantId::from_slice(&blob.tenant_id)?;
+        let key = owner_key(tenant_id, UserId::from_slice(&blob.user_id)?);
+        let sealed = self.seal_disk_record(tenant_id, TABLE_TAG, &key, &blob.encode_to_vec())?;
+        let mut table = txn.open_table(PRIVATE_DATA_TABLE).map_err(redb_err)?;
+        table.insert(key, sealed.as_slice()).map_err(redb_err)?;
+        Ok(())
     }
 
     pub fn get_private_data(

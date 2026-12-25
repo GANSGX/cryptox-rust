@@ -25,10 +25,12 @@ mod primitives;
 mod vault;
 
 pub use account::{AccountKeys, verify_public_keys};
-pub use chat_key::{ChatKey, create_chat_key, open_chat_key, verify_chat_key_record};
+pub use chat_key::{
+    ChatKey, create_chat_key, disproves_peer, open_chat_key, verify_chat_key_record,
+};
 pub use chat_key_ring::ChatKeyRing;
 pub use error::E2eeError;
 pub use key_chain::{KeyChain, verify_handover};
 pub use media::{MEDIA_KEY_LEN, new_media_key, open_media_chunk, seal_media_chunk};
 pub use message::{NewMessage, open_message, seal_message, verify_message_signature};
-pub use vault::{open_previous_private_data, open_private_data, seal_private_data};
+pub use vault::{first_private_version, open_private_data, seal_private_data};

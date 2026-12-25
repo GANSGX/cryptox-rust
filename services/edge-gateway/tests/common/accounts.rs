@@ -6,13 +6,13 @@ use super::{
     request,
 };
 use cryptox_e2ee::{
-    AccountKeys, KeyChain,
+    AccountKeys, KeyChain, first_private_version,
     password::{Enrollment, Login, UnlockedLogin, new_recovery_key},
     seal_private_data,
 };
 use cryptox_proto::{
     AuthRequestProto, AuthResponseProto, ClientWireOp, ClientWireRequestProto,
-    ClientWireResponseProto, CredentialKind, PublicKeyChainProto, TenantId,
+    ClientWireResponseProto, CredentialKind, EncryptedVaultBlob, PublicKeyChainProto, TenantId,
 };
 use prost::Message;
 use std::sync::Arc;
@@ -22,6 +22,12 @@ fn with_auth(op: ClientWireOp, user: &str, auth: AuthRequestProto) -> ClientWire
         auth: Some(auth),
         ..request(op, user)
     }
+}
+
+/// Личные данные, с которых начинаются эти ключи аккаунта.
+pub fn first_private_data(keys: &AccountKeys) -> EncryptedVaultBlob {
+    let version = first_private_version(keys.public().key_version);
+    seal_private_data(keys, version, &[]).unwrap()
 }
 
 fn step(resp: ClientWireResponseProto) -> Result<AuthResponseProto, String> {
@@ -96,7 +102,7 @@ impl TestServer {
             ..AuthRequestProto::default()
         };
         let request = ClientWireRequestProto {
-            private_data: Some(seal_private_data(&keys, 1, &[]).unwrap()),
+            private_data: Some(first_private_data(&keys)),
             ..with_auth(ClientWireOp::FinishRegister, user, finished)
         };
         Ok((keys, request, recovery_key))
@@ -167,8 +173,11 @@ impl TestServer {
         let finished = self
             .prepare_reset(user, &keys, key, password, done.auth.unwrap().login_id)
             .await?;
-        let op = ClientWireOp::FinishPasswordReset;
-        let done = self.proto(with_auth(op, user, finished)).await;
+        let request = ClientWireRequestProto {
+            private_data: Some(first_private_data(&keys)),
+            ..with_auth(ClientWireOp::FinishPasswordReset, user, finished)
+        };
+        let done = self.proto(request).await;
         if !done.ok {
             return Err(done.error_message);
         }

@@ -12,6 +12,7 @@ import { fromHex } from "../bytes";
 /** Предел сервера 64 КБ на зашифрованное сообщение, здесь с запасом на служебные данные. */
 const MAX_PAYLOAD_BYTES = 60_000;
 const MAX_REPLY_CHARS = 200;
+const MAX_FILE_NAME_CHARS = 255;
 const MEDIA_ID_PATTERN = /^[0-9a-f]{32}$/;
 const ATTACHMENT_KINDS = new Set(["photo", "video", "audio", "document"]);
 const GENERIC_MIME = "application/octet-stream";
@@ -27,6 +28,14 @@ function safeMime(raw: string, family: string): string {
   const mime = raw.trim().toLowerCase();
   const isSafe = /^[a-z]+\/[\w.+-]+(;\s*codecs=[\w.,"+-]+)?$/.test(mime) && !mime.includes("svg");
   return isSafe && mime.startsWith(`${family}/`) ? mime : GENERIC_MIME;
+}
+
+/**
+ * Имя файла тоже выбрал собеседник. Знаки, переворачивающие текст, выдали бы программу
+ * за картинку: `gpj.exe` выглядело бы как `exe.jpg`.
+ */
+function safeFileName(raw: string): string {
+  return raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, MAX_FILE_NAME_CHARS).trim();
 }
 
 function voiceFields(voice: VoicePayload): MessageContent {
@@ -47,7 +56,7 @@ function attachmentFields(file: AttachmentPayload): MessageContent {
     attachment_media_id: file.media_id,
     attachment_media_key: file.media_key,
     attachment_kind: kind,
-    attachment_file_name: file.file_name,
+    attachment_file_name: safeFileName(file.file_name),
     attachment_mime_type: safeMime(file.mime_type, kind === "photo" ? "image" : kind),
     attachment_total_bytes: file.total_bytes,
     attachment_total_chunks: file.total_chunks,

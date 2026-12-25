@@ -64,7 +64,7 @@ async fn deleting_files_lets_people_write_again_on_a_full_disk() {
             .proto(ClientWireRequestProto {
                 media_id: to_hex(&media_id),
                 chunk_index: index,
-                chunk_data: vec![7; 128 * 1024],
+                chunk_data: vec![7; 130_000],
                 ..request(ClientWireOp::UploadMediaChunk, "anna")
             })
             .await;
@@ -110,7 +110,7 @@ async fn chat_keys_use_the_space_of_their_creator() {
         .await
         .ok
     };
-    // Ключ занимает около 2,7 КБ, и третий уже не помещается
+    // Ключ занимает страницу в 4 КБ, и третий уже не помещается
     assert!(publish("boris").await);
     assert!(publish("vera").await);
     assert!(!publish("gleb").await);

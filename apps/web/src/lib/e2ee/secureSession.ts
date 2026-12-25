@@ -44,7 +44,7 @@ export class SecureSession {
     return session;
   }
 
-  /** Аккаунт только что создан, загружать нечего. */
+  /** Аккаунт или его ключи только что созданы, загружать нечего. */
   static async startNew(username: string, account: Account): Promise<SecureSession> {
     const session = new SecureSession(username, await loadCrypto(), account);
     session.pins.startNew();
@@ -88,7 +88,9 @@ export class SecureSession {
     return this.remember(card.username, async () => {
       const keys = await this.pins.trust(card.username, card.public_keys);
       const chat = new PeerChat(this, card.username, keys);
-      if (card.last_message_key.length > 0) chat.addKey(card.last_message_key);
+      const isTrusted = card.last_message_key.length === 0 || chat.addKey(card.last_message_key);
+      // Карточка могла устареть. Окончательно решат все ключи чата
+      if (!isTrusted) await chat.loadKeys();
       return chat;
     });
   }

@@ -9,11 +9,13 @@ use std::sync::atomic::Ordering;
 use zeroize::Zeroizing;
 
 impl EncryptedStorageEngine {
-    pub fn put_user_account(
+    /// Меняет аккаунт и заводит его личные данные заново: или все, или ничего.
+    pub fn renew_user_account(
         &self,
         account: &PersistedUserAccountProto,
+        private_data: &EncryptedVaultBlob,
     ) -> Result<(), StorageError> {
-        self.write_account(account, |_| Ok(()))
+        self.write_account(account, |txn| self.reset_private_data(txn, private_data))
     }
 
     /// Сохраняет новый аккаунт вместе с первой версией его личных данных: или все, или ничего.

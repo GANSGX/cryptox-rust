@@ -1,7 +1,7 @@
 //! Проверки на устройстве пользователя.
 
 use crate::{
-    KeyLogError, LogConfig,
+    KeyLogError, LogConfig, checkpoints,
     head::{digest, verify_entry, verify_growth, verify_head},
     log_label,
     restores::{
@@ -32,26 +32,6 @@ pub enum Subject<'a> {
 #[derive(Default)]
 pub struct KeyLogWatcher {
     memory: KeyLogMemoryProto,
-}
-
-/// Недавние состояния помнятся часто, давние редко: за год их набирается около трех десятков.
-/// Поэтому запись старше `MAX_LOSS_MS` пропустит только тот промежуток, что в полтора раза длиннее.
-const MIN_CHECKPOINT_GAP_MS: u64 = 60 * 60 * 1_000;
-
-/// Убирает состояние, если промежуток без него не больше половины возраста следующего.
-fn thin_out(checkpoints: &mut Vec<KeyLogCheckpointProto>, now_ms: u64) {
-    let mut at = checkpoints.len().saturating_sub(1);
-    while at > 1 {
-        at -= 1;
-        let (before, after) = (
-            checkpoints[at - 1].seen_at_ms,
-            checkpoints[at + 1].seen_at_ms,
-        );
-        let allowed = (now_ms.saturating_sub(after) / 2).max(MIN_CHECKPOINT_GAP_MS);
-        if after.saturating_sub(before) <= allowed {
-            checkpoints.remove(at);
-        }
-    }
 }
 
 fn parse<M: Message, T>(raw: &[u8], convert: impl Fn(&M) -> Option<T>) -> Result<T, KeyLogError> {
@@ -180,7 +160,7 @@ impl KeyLogWatcher {
             view: Some(view),
             seen_at_ms: first_seen.map_or(now_ms, |seen| seen.min(now_ms)),
         });
-        thin_out(&mut memory.checkpoints, now_ms);
+        checkpoints::thin_out(&mut memory.checkpoints, now_ms);
     }
 
     /// Принимает новое состояние журнала и проверяет, какие ключи числятся за человеком.
@@ -267,30 +247,14 @@ impl KeyLogWatcher {
         };
         new_restores(&earlier.memory.restores, &self.memory.restores)?;
         self.memory.last_seen_ms = last_seen_ms;
-        self.adopt_checkpoints(&earlier.memory.checkpoints);
+        checkpoints::adopt(
+            &mut self.memory.checkpoints,
+            &earlier.memory.checkpoints,
+            &self.memory.restores,
+            last_seen_ms,
+        );
         let earlier = earlier.view();
         Ok(self.needs_comparison(&earlier).then_some(earlier))
-    }
-
-    /// Дополняет память состояниями, которые другое устройство увидело раньше.
-    fn adopt_checkpoints(&mut self, others: &[KeyLogCheckpointProto]) {
-        let memory = &mut self.memory;
-        for other in others {
-            let known = memory.checkpoints.iter_mut().find(|c| c.view == other.view);
-            if let Some(known) = known {
-                known.seen_at_ms = known.seen_at_ms.min(other.seen_at_ms);
-                continue;
-            }
-            let view = other.view.as_ref();
-            if view.is_some_and(|view| survived(&memory.restores, view)) {
-                memory.checkpoints.push(other.clone());
-            }
-        }
-        memory.checkpoints.sort_by_key(|checkpoint| {
-            let view = checkpoint.view.as_ref();
-            view.map_or((0, 0), |view| (view.generation, view.size))
-        });
-        thin_out(&mut memory.checkpoints, memory.last_seen_ms);
     }
 
     /// Поколение журнала, которое устройство видело последним. Ноль: журнала еще не видело.

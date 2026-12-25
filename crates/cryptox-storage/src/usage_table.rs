@@ -14,9 +14,31 @@ fn owner_key(tenant_id: TenantId, user_id: UserId) -> [u8; 32] {
     key
 }
 
-/// Место одной записи вместе с ее ключом в таблице.
+const PAGE_BYTES: u64 = 4_096;
+/// Служебные данные redb возле каждой записи, с запасом.
+const ROW_OVERHEAD_BYTES: u64 = 64;
+
+const fn sizes(key: &[u8], sealed: &[u8]) -> u64 {
+    (key.len() + sealed.len()) as u64 + ROW_OVERHEAD_BYTES
+}
+
+/// Сколько места запись занимает на диске. Длинная получает отдельную страницу, а страницы
+/// бывают только по 4, 8, 16 КБ и так далее. Короткие делят страницу, но она заполнена
+/// примерно наполовину.
 pub(crate) const fn row_bytes(key: &[u8], sealed: &[u8]) -> u64 {
-    (key.len() + sealed.len()) as u64
+    let size = sizes(key, sealed);
+    if size * 2 <= PAGE_BYTES {
+        size * 2
+    } else if size <= PAGE_BYTES {
+        PAGE_BYTES
+    } else {
+        size.next_power_of_two()
+    }
+}
+
+/// Сколько места вернется сразу после удаления. Страницу с соседями redb оставляет.
+pub(crate) const fn freed_bytes(row_bytes: u64) -> u64 {
+    if row_bytes < PAGE_BYTES { 0 } else { row_bytes }
 }
 
 impl EncryptedStorageEngine {

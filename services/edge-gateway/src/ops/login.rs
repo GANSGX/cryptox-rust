@@ -3,7 +3,7 @@
 //! Пароль и ключ восстановления остаются на устройстве. После входа по ключу восстановления
 //! сервер выдает не сессию, а разрешение задать новый пароль.
 
-use super::{OpResult, PublicOutcome, SignedIn, account_response, ok_response};
+use super::{OpResult, PublicOutcome, SignedIn, account_response, ok_response, private_data};
 use crate::state::{AccountRecovery, GatewayState, NewPassword, ResetTicket};
 use auth_vault_svc::{AuthVaultError, LoginAttempt};
 use cryptox_proto::{
@@ -197,6 +197,11 @@ pub fn finish_reset(
     ) else {
         return Err("Некорректный запрос смены пароля".to_string());
     };
+    // Прежние личные данные мог испортить тот, кто украл пароль, поэтому они заводятся заново
+    let private_data = req
+        .private_data
+        .filter(|blob| private_data::is_first(blob, &keys))
+        .ok_or("Некорректный запрос смены пароля")?;
     // Разрешение одноразовое
     let (_, ticket) = state
         .reset_tickets
@@ -207,6 +212,7 @@ pub fn finish_reset(
     let recovery = AccountRecovery {
         keys,
         previous_master,
+        private_data,
         password: NewPassword {
             record: auth.opaque_message,
             vault: password_vault,

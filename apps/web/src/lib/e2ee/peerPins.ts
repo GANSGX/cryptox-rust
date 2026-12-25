@@ -53,18 +53,21 @@ export class PeerPins {
 
   constructor(private readonly owner: PinsOwner) {}
 
-  /** Личные данные нового аккаунта: сервер получает их вместе с самим аккаунтом. */
+  /**
+   * Личные данные новых ключей аккаунта: сервер получает их вместе с самими ключами. После
+   * сброса пароля список пуст: прежний мог испортить вор и навсегда закрыть хозяину чаты.
+   */
   static firstVersion(account: Account): Uint8Array {
-    return account.seal_private_data(1, NO_DATA);
+    return account.seal_private_data(account.first_private_version(), NO_DATA);
   }
 
-  /** Аккаунт только что создан: на сервере лежит `firstVersion`. */
+  /** Ключи только что созданы: на сервере лежит `firstVersion`. */
   startNew(): void {
-    this.cloudVersion = 1;
+    this.cloudVersion = this.owner.account.first_private_version();
   }
 
   async load(localData: Uint8Array): Promise<void> {
-    await this.merge(localData, true);
+    await this.merge(localData);
     const resp = await this.owner.callReliably({ op: ClientWireOp.FetchPrivateData });
     await this.mergeCloud(resp.private_data);
     this.recheck();
@@ -197,30 +200,28 @@ export class PeerPins {
   }
 
   /**
-   * Личные данные есть у каждого аккаунта с регистрации. Если сервер их не отдал или испортил,
-   * он прячет запомненные ключи, и начинать с чистого листа нельзя.
+   * Личные данные есть у каждого аккаунта и заперты действующими ключами. Если сервер их не
+   * отдал, испортил или прислал прежние, он прячет запомненные ключи: начинать с чистого листа
+   * нельзя.
    */
   private async mergeCloud(blob: Uint8Array): Promise<void> {
-    let opened: { version: number; is_current: boolean; data: Uint8Array };
+    let opened: { version: number; data: Uint8Array };
     try {
       const data = this.owner.account.open_private_data(blob);
-      opened = { version: data.version, is_current: data.is_current, data: data.data };
+      opened = { version: data.version, data: data.data };
       data.free();
     } catch {
       throw new ClientError("Сервер не отдал сохраненные данные аккаунта. Попробуйте позже");
     }
     this.cloudVersion = opened.version;
-    // Прежние ключи аккаунта мог украсть тот, кто подменил и данные: тогда все проверит журнал
-    await this.merge(opened.data, opened.is_current);
-    if (!opened.is_current) this.scheduleSave();
+    await this.merge(opened.data);
   }
 
-  private async merge(data: Uint8Array, isTrusted: boolean): Promise<void> {
+  private async merge(data: Uint8Array): Promise<void> {
     const saved = decodeMessage<PrivateData>(PRIVATE_DATA_SCHEMA, data);
     for (const pin of saved.pins) {
-      const other = isTrusted ? pin : { ...pin, generation: 0 };
       const known = this.pins.get(pin.username);
-      this.pins.set(pin.username, known ? combine(known, other) : other);
+      this.pins.set(pin.username, known ? combine(known, pin) : pin);
     }
     await this.owner.log.absorb(saved.key_log);
   }

@@ -302,8 +302,8 @@ async fn an_account_needs_private_data_and_an_honest_name() {
     let (_, mut request, _) = prepare().await;
     request.private_data.as_mut().unwrap().vault_version = 2;
     assert!(!srv.proto(request).await.ok);
-    // Переворот текста, невидимый пробел и перевод строки
-    for name in ["Ann\u{202E}a", "An\u{200B}na", "Anna\nadmin"] {
+    // Переворот текста, невидимый пробел, перевод строки и имя без единого видимого знака
+    for name in ["Ann\u{202E}a", "An\u{200B}na", "Anna\nadmin", "\u{3164}"] {
         let (_, mut request, _) = prepare().await;
         request.auth.as_mut().unwrap().display_name = name.to_string();
         assert!(!srv.proto(request).await.ok, "{name:?}");
