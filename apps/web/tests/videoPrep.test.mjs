@@ -1,11 +1,21 @@
 // Когда видео уходит как есть, а когда сжимается.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import { loadModules } from "./modules.mjs";
+import {
+  BufferTarget,
+  EncodedPacket,
+  EncodedVideoPacketSource,
+  MovOutputFormat,
+  Mp4OutputFormat,
+  Output,
+} from "mediabunny";
+import { test } from "vitest";
 
-const { load, close } = await loadModules();
-after(close);
-const { chooseVideoBitrate, isAnimation } = await load("modules/attachments/videoPrep.ts");
+const { chooseVideoBitrate, cleanUnplayableVideo, inspectVideo, isAnimation, prepareVideo } =
+  await import("../src/modules/attachments/videoPrep.ts");
+
+const SECRET = "+55.7539+037.6208/";
+/** Один кадр H.264: длина и сами данные. */
+const FRAME = new Uint8Array([0, 0, 0, 6, 0x65, 11, 22, 33, 44, 55]);
 
 const MB = 1024 * 1024;
 const LIMIT = 50 * MB;
@@ -33,4 +43,46 @@ test("гифкой считается только короткое и легк�
   assert.equal(isAnimation({ ...info, hasSound: true }, MB), false);
   assert.equal(isAnimation({ ...info, hasSound: false }, 11 * MB), false);
   assert.equal(isAnimation({ ...info, hasSound: false, durationMs: 61_000 }, MB), false);
+});
+
+/** Ролик с телефона: формат, который здесь не показать, и место съёмки в описании. */
+async function phoneVideo(format) {
+  const output = new Output({ format, target: new BufferTarget() });
+  const source = new EncodedVideoPacketSource("avc");
+  output.addVideoTrack(source);
+  output.setMetadataTags({ comment: SECRET, title: SECRET });
+  await output.start();
+  const decoderConfig = {
+    codec: "avc1.42001f",
+    codedWidth: 64,
+    codedHeight: 64,
+    description: new Uint8Array([1, 0x42, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 0x42, 0, 0x1f, 1, 0, 2, 0x68, 0xce]),
+  };
+  for (let frame = 0; frame < 3; frame += 1) {
+    const packet = new EncodedPacket(FRAME, "key", frame / 10, 0.1);
+    await source.add(packet, { decoderConfig });
+  }
+  await output.finalize();
+  return Buffer.from(output.target.buffer);
+}
+
+test("из видео, которое браузер не показывает, пропадает место съёмки, но не картинка", async () => {
+  for (const [name, format] of [
+    ["IMG_2.MOV", new MovOutputFormat()],
+    ["clip.mp4", new Mp4OutputFormat()],
+  ]) {
+    const original = await phoneVideo(format);
+    assert.ok(original.includes(SECRET), name);
+    const clean = await cleanUnplayableVideo(new File([original], name));
+    const bytes = Buffer.from(await clean.arrayBuffer());
+    assert.equal(bytes.includes(SECRET), false, name);
+    assert.equal(bytes.toString("latin1").split(Buffer.from(FRAME).toString("latin1")).length, 4);
+    assert.equal(clean.name, name);
+  }
+});
+
+test("то, что не разобрать, честно не пересобирается", async () => {
+  assert.equal(await cleanUnplayableVideo(new File(["мусор"], "a.mp4")), null);
+  assert.equal((await inspectVideo(new File(["мусор"], "a.mp4"))).status, "unsupported");
+  await assert.rejects(prepareVideo(new File(["мусор"], "a.mp4"), () => {}));
 });

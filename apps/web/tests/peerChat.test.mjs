@@ -1,12 +1,9 @@
 // Сервер подменил собеседника, а собственные ключи чата это выдают.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import { loadModules } from "./modules.mjs";
+import { test } from "vitest";
 
-const { load, close } = await loadModules();
-after(close);
-const { PeerChat } = await load("lib/e2ee/peerChat.ts");
-const { KeysChangedError } = await load("lib/errors.ts");
+const { PeerChat } = await import("../src/lib/e2ee/peerChat.ts");
+const { ClientError, KeysChangedError, KeysOutdatedError } = await import("../src/lib/errors.ts");
 
 const KEYS = new Uint8Array([1]);
 /** Записи сервера: 1 годная, 2 испорченная, 3 выдана настоящему собеседнику, а не этому. */
@@ -20,20 +17,32 @@ class SecureChat {
   disproves_peer = (_account, record) => record[0] === 3;
   key_age_ms = () => Number.POSITIVE_INFINITY;
   next_key = () => new Uint8Array(1);
+  has_key = () => true;
+  open() {
+    throw new Error("не расшифровать");
+  }
   free() {}
 }
 
-function chatWith(records) {
+/** Первый байт конверта: ноль значит, что его не разобрать. */
+function describe_envelope([kind]) {
+  if (kind === 0) throw new Error("не конверт");
+  const id = new Uint8Array(16);
+  return { message_id: id, sender_user_id: id, key_epoch: 1, revision: 0, free() {} };
+}
+
+function chatWith(records, onCall = async () => {}) {
   const blocked = [];
   const sent = [];
   const owner = {
     username: "anna",
-    crypto: { SecureChat },
+    crypto: { SecureChat, describe_envelope },
     account: {},
     pins: { trust: async (_peer, keys) => keys, settle: async () => {} },
-    log: { block: (name) => blocked.push(name), settle: async () => {}, view: () => new Uint8Array(0) },
+    log: { block: (name) => blocked.push(name), settle: async () => {}, view: () => new Uint8Array(0), comparePeer() {} },
     call: async (req) => {
       sent.push(req);
+      await onCall(req);
       return { public_keys: KEYS, chat_keys: records, has_more: false };
     },
   };
@@ -53,4 +62,27 @@ test("просто испорченный ключ чат не закрывае�
   const { chat, blocked } = chatWith([GOOD, BROKEN]);
   await chat.loadKeys();
   assert.deepEqual(blocked, []);
+});
+
+test("собеседник сменил ключи: ключ чата создаётся заново, но один раз", async () => {
+  for (const failures of [1, 2]) {
+    let refusals = 0;
+    const { chat } = chatWith([GOOD], async (req) => {
+      if (!req.chat_key || refusals === failures) return;
+      refusals += 1;
+      throw new KeysOutdatedError("ключи устарели");
+    });
+    // Сервер так и не вернул годного ключа, поэтому отправить нечем
+    await assert.rejects(chat.seal({ decrypted_text: "привет" }), ClientError);
+    assert.equal(refusals, failures);
+  }
+});
+
+test("испорченный конверт пропускается, а нерасшифрованный виден", async () => {
+  const { chat } = chatWith([GOOD]);
+  const [broken, foreign] = [new Uint8Array([0]), new Uint8Array([1])];
+  const shown = await chat.open([{ envelope: broken }, { envelope: foreign }]);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].is_undecryptable, true);
+  assert.equal(shown[0].sender_username, "boris");
 });

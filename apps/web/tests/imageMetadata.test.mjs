@@ -1,11 +1,8 @@
 // Место съёмки и другие скрытые данные не должны уходить вместе с картинкой.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import { loadModules } from "./modules.mjs";
+import { test } from "vitest";
 
-const { load, close } = await loadModules();
-after(close);
-const { cleanImage } = await load("modules/attachments/imageMetadata.ts");
+const { cleanImage } = await import("../src/modules/attachments/imageMetadata.ts");
 
 const SECRET = "GPS 55.7558 37.6173";
 const text = (value) => Buffer.from(value, "latin1");

@@ -1,11 +1,11 @@
 // Фото с iPhone, которое браузер не умеет открыть, не должно выдавать место съёмки.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import { loadModules } from "./modules.mjs";
+import { test } from "vitest";
 
-const { load, close } = await loadModules();
-after(close);
-const { cleanHeic } = await load("modules/attachments/heicMetadata.ts");
+const { cleanHeic } = await import("../src/modules/attachments/heicMetadata.ts");
+const { prepareAttachment, stageAttachmentFile } = await import(
+  "../src/modules/attachments/attachmentUtils.ts"
+);
 
 /** Картинка 8x8 с EXIF и XMP. AVIF устроен так же, как HEIC, и отличается только сжатием. */
 const SAMPLE = Buffer.from(
@@ -41,4 +41,17 @@ test("чужой или оборванный файл не ломает отпр
   assert.equal(cleanHeic(SAMPLE.subarray(0, 120)), null);
   assert.equal(cleanHeic(Buffer.from("not a picture at all")), null);
   assert.equal(cleanHeic(Buffer.alloc(0)), null);
+});
+
+test("фото уходит без EXIF, а выбранное файлом остаётся как было", async () => {
+  const photo = new File([SAMPLE], "IMG_1.HEIC");
+  const sent = async (asDocument) => {
+    const staged = await stageAttachmentFile(photo, asDocument);
+    assert.ok(staged.ok);
+    assert.equal(staged.item.kind, "document");
+    const { file } = await prepareAttachment(staged.item, () => {});
+    return Buffer.from(await file.arrayBuffer());
+  };
+  assert.equal((await sent(false)).includes("SECRETCAMERA"), false);
+  assert.ok((await sent(true)).equals(SAMPLE));
 });
