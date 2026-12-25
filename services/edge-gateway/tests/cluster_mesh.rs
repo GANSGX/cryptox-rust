@@ -10,12 +10,15 @@ use cryptox_proto::{ChannelId, TenantId};
 use edge_gateway::{
     EdgeGateway,
     cluster_mesh::{
-        CircuitState, DistributedRpcCluster, InternalRpcCommand, RpcMeshError,
-        ZeroTrustClusterKeys, ZeroTrustRpcFrame,
+        CircuitState, DistributedRpcCluster, InternalRpcCommand, InternalRpcResponse,
+        MicroserviceTcpNode, RpcMeshError, ZeroTrustClusterKeys, ZeroTrustRpcFrame,
     },
 };
 use std::{sync::Arc, time::Duration};
-use tokio::{io::AsyncWriteExt, net::TcpStream};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
 
 const NOW: u64 = 1_790_000_000_000;
 
@@ -90,6 +93,57 @@ async fn messages_travel_between_nodes_and_intruders_are_blocked() {
 }
 
 #[tokio::test]
+async fn hostile_frames_are_counted_and_do_not_stop_the_node() {
+    let (gateway, cluster, anna, _) = cluster().await;
+    let node = "messaging-svc";
+    let sealed = |command: &[u8]| {
+        ZeroTrustRpcFrame::seal_frame(&cluster.keys, node, command, NOW)
+            .unwrap()
+            .to_protobuf_wire()
+    };
+    let send = async |size: u32, frame: &[u8]| {
+        let mut stream = TcpStream::connect(cluster.messaging_node.listen_addr)
+            .await
+            .unwrap();
+        stream.write_all(&size.to_be_bytes()).await.unwrap();
+        // Узел вправе закрыть соединение, не дочитав
+        let _ = stream.write_all(frame).await;
+        let _ = stream.shutdown().await;
+        let mut reply = Vec::new();
+        let _ = stream.read_to_end(&mut reply).await;
+        reply
+    };
+    let framed = async |frame: Vec<u8>| send(frame.len() as u32, &frame).await;
+    assert!(framed(b"junk".to_vec()).await.is_empty());
+    assert!(
+        framed(sealed(b"junk")).await.is_empty(),
+        "свой узел, но не команда"
+    );
+    assert_eq!(gateway.zero_trust_intrusions_blocked(), 2);
+    // Обещание прислать 4 ГБ и обрыв посередине не занимают память и не считаются взломом
+    assert!(send(u32::MAX, b"").await.is_empty());
+    assert!(send(1_000, b"half").await.is_empty());
+    assert_eq!(gateway.zero_trust_intrusions_blocked(), 2);
+    let ping = InternalRpcCommand::PingHealth.to_protobuf_wire();
+    assert!(!framed(sealed(&ping)).await.is_empty(), "узел жив");
+
+    // Отказ самого сервиса доходит до вызвавшего как ошибка, а не как пустой ответ
+    let refused = cluster
+        .search_directory_over_tcp(b"junk", "@bor", 5, NOW)
+        .await;
+    assert!(matches!(refused, Err(RpcMeshError::RemoteServiceError(_))));
+    let refused = cluster
+        .route_message_over_tcp(&anna.token.to_wire_bytes(), b"junk", NOW)
+        .await;
+    assert!(matches!(refused, Err(RpcMeshError::RemoteServiceError(_))));
+    let channel = ChannelId::from_slice(&[1; 16]).unwrap();
+    let refused = cluster
+        .fetch_history_over_tcp(b"junk", channel, None, 5, NOW)
+        .await;
+    assert!(matches!(refused, Err(RpcMeshError::RemoteServiceError(_))));
+}
+
+#[tokio::test]
 async fn breakers_open_on_failure_and_heal_themselves() {
     let (gateway, cluster, anna, boris) = cluster().await;
     let directory = gateway.directory_circuit_breaker();
@@ -137,4 +191,73 @@ async fn breakers_open_on_failure_and_heal_themselves() {
             .contains("cryptox_circuit_breaker_auto_heals_total{service=\"user_directory_svc\"} 1")
     );
     assert!(metrics.contains("cryptox_absorbed_sidecar_failures_total 3"));
+}
+
+/// Узел, который на любой запрос отвечает одними и теми же байтами. `None`: молчит.
+async fn broken_node(name: &'static str, reply: Option<Vec<u8>>) -> Arc<MicroserviceTcpNode> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listen_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let size = stream.read_u32().await.unwrap();
+            let mut request = vec![0; size as usize];
+            stream.read_exact(&mut request).await.unwrap();
+            let Some(reply) = &reply else {
+                std::future::pending::<()>().await;
+                return;
+            };
+            stream.write_u32(reply.len() as u32).await.unwrap();
+            stream.write_all(reply).await.unwrap();
+        }
+    });
+    Arc::new(MicroserviceTcpNode {
+        service_name: name,
+        listen_addr,
+        accept_connections: Arc::default(),
+        intrusions_blocked: Arc::default(),
+        requests_served: Arc::default(),
+    })
+}
+
+#[tokio::test]
+async fn wrong_and_missing_answers_of_a_node_are_errors_and_never_data() {
+    let (gateway, cluster, anna, boris) = cluster().await;
+    gateway.messaging_circuit_breaker().configure(100, 100);
+    gateway.directory_circuit_breaker().configure(100, 100);
+    let token = anna.token.to_wire_bytes();
+    let envelope = seal(&anna, &chat_key(&anna, &boris, NOW), "привет", NOW);
+    let channel = ChannelId::from_slice(&envelope.channel_id).unwrap();
+    let sealed = |node, response: &InternalRpcResponse| {
+        let response = response.to_protobuf_wire();
+        let frame = ZeroTrustRpcFrame::seal_frame(&cluster.keys, node, &response, NOW);
+        Some(frame.unwrap().to_protobuf_wire())
+    };
+    // Свой узел ответил не на тот вопрос, свой узел прислал мусор, ответ подменили, узел молчит
+    let pong = |node| sealed(node, &InternalRpcResponse::Pong);
+    let junk = |node| sealed(node, &InternalRpcResponse::OkBytes(vec![0xff]));
+    let forged = |_| Some(b"\xff\xff".to_vec());
+    let silent = |_| None;
+    let answers: [&dyn Fn(&'static str) -> Option<Vec<u8>>; 4] = [&pong, &junk, &forged, &silent];
+    for (case, answer) in answers.into_iter().enumerate() {
+        let (messaging, directory) = ("messaging-svc", "user-directory-svc");
+        let cluster = DistributedRpcCluster {
+            keys: cluster.keys.clone(),
+            gateway: Arc::clone(&gateway),
+            messaging_node: broken_node(messaging, answer(messaging)).await,
+            directory_node: broken_node(directory, answer(directory)).await,
+            presence_node: Arc::clone(&cluster.presence_node),
+            rpc_timeout: Duration::from_millis(500),
+        };
+        let wire = envelope.to_wire_bytes();
+        let sent = cluster.route_message_over_tcp(&token, &wire, NOW).await;
+        assert!(sent.is_err(), "ответ {case} принят за доставку");
+        let found = cluster
+            .search_directory_over_tcp(&token, "@bor", 5, NOW)
+            .await;
+        assert!(found.is_err(), "ответ {case} принят за список людей");
+        let page = cluster
+            .fetch_history_over_tcp(&token, channel, None, 5, NOW)
+            .await;
+        assert!(page.is_err(), "ответ {case} принят за историю");
+    }
 }

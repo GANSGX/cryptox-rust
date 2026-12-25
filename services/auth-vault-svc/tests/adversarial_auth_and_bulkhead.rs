@@ -235,6 +235,48 @@ fn tokens_are_verified_while_the_service_is_down() {
     assert!(verifier.verify_token(&anna_token, NOW + 2).is_ok());
 }
 
+#[test]
+fn a_token_dies_on_time_and_can_be_revoked_even_when_it_is_cached() {
+    let svc = AuthVaultService::new();
+    let verifier = svc.export_autonomous_verifier();
+    let tenant = TenantId::new_v7();
+    let (_, anna) = register(&svc, tenant, "anna");
+    let mint = || {
+        svc.mint_session_token(tenant, anna, DeviceId::new_v7(), NOW)
+            .unwrap()
+    };
+    let (first, second) = (mint(), mint());
+    let claims = verifier.verify_token(&first, NOW).unwrap();
+    // Второй раз ответ берется из памяти, но срок и отзыв все равно проверяются
+    assert!(
+        verifier
+            .verify_token(&first, claims.expires_at_ms - 1)
+            .is_ok()
+    );
+    let expired = verifier.verify_token(&first, claims.expires_at_ms);
+    assert_eq!(expired.err(), Some(AuthVaultError::TokenExpired));
+    verifier.revoke_token(claims.token_id);
+    let revoked = verifier.verify_token(&first, NOW);
+    assert_eq!(revoked.err(), Some(AuthVaultError::SessionRevoked));
+    assert!(
+        verifier.verify_token(&second, NOW).is_ok(),
+        "другое устройство работает"
+    );
+
+    let mut cut = second.clone();
+    cut.ed25519_signature.pop();
+    let mut nameless = second;
+    nameless.user_id.pop();
+    for bad in [cut, nameless] {
+        assert!(verifier.verify_token(&bad, NOW).is_err());
+    }
+    let stranger = AuthVaultService::new().export_autonomous_verifier();
+    assert!(
+        stranger.verify_token(&mint(), NOW).is_err(),
+        "токен чужого сервера"
+    );
+}
+
 /// Один аккаунт на все прогоны: установка пароля намеренно медленная.
 static ISSUED: LazyLock<(AuthVaultService, SignedSessionToken)> = LazyLock::new(|| {
     let svc = AuthVaultService::new();

@@ -66,7 +66,7 @@ async fn people_return_to_their_chats_after_the_database_is_lost() {
     let db = dir.path().join("restored.redb");
     let tenant = edge_gateway::state::tenant_id().unwrap();
     restore_backup(&copy, &STORAGE_KEY, &db, |engine| {
-        key_log_svc::record_restore(engine, tenant, common::device::clock()).unwrap();
+        key_log_svc::record_restore(engine, tenant, None, common::device::clock()).unwrap();
         Ok(())
     })
     .unwrap();
@@ -91,4 +91,35 @@ async fn backups_can_be_left_off() {
     assert_eq!(srv.admin("POST", "/backup", "").await.status(), 404);
     let metrics = srv.admin("GET", "/metrics", "").await.text();
     assert_eq!(backup_metric(&metrics), 0);
+}
+
+#[tokio::test]
+async fn a_failed_copy_is_not_reported_as_made_and_does_not_block_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let copies = dir.path().join("copies");
+    let backups = BackupOptions {
+        dir: copies.clone(),
+        every_ms: 24 * 3_600_000,
+        keep: 5,
+    };
+    let srv = start_with(|options| options.backups = Some(backups)).await;
+    wait_for_copies(&copies, 1).await;
+    let made_at = async || backup_metric(&srv.admin("GET", "/metrics", "").await.text());
+    let first = made_at().await;
+    // Диск с копиями отключили: на его месте нет папки
+    std::fs::remove_dir_all(&copies).unwrap();
+    std::fs::write(&copies, b"").unwrap();
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    assert_eq!(srv.admin("POST", "/backup", "").await.status(), 202);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(made_at().await, first, "неудача выдана за копию");
+
+    std::fs::remove_file(&copies).unwrap();
+    std::fs::create_dir(&copies).unwrap();
+    // Чужая страница в браузере владельца не может запускать копирование
+    let foreign = "Origin: https://evil.example\r\n";
+    let refused = srv.admin_with(foreign, "POST", "/backup").await;
+    assert_eq!(refused.status(), 403);
+    assert_eq!(srv.admin("POST", "/backup", "").await.status(), 202);
+    wait_for_copies(&copies, 1).await;
 }

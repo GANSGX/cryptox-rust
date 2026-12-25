@@ -172,6 +172,10 @@ fn media_chunks_cannot_be_moved_or_changed() {
 fn private_data_opens_only_for_its_owner_and_version() {
     let p = pair();
     let blob = seal_private_data(&p.anna, 3, b"pins").unwrap();
+    let owner = p.anna.public();
+    assert_eq!(blob.tenant_id, owner.tenant_id);
+    assert_eq!(blob.user_id, owner.user_id);
+    assert_eq!(blob.vault_version, 3);
     assert_eq!(*open_private_data(&p.anna, &blob).unwrap(), b"pins");
     assert!(open_private_data(&p.boris, &blob).is_err());
     let mut rolled = blob;
@@ -242,6 +246,7 @@ fn new_account_keys_keep_history_and_lock_the_thief_out() {
 
     let (record, _) = create_chat_key(&anna, p.boris.public(), 2, NOW).unwrap();
     mine.add(&anna, p.boris.chain(), &record).unwrap();
+    assert_eq!(mine.latest_epoch(), 2);
     let fresh = seal(&anna, mine.active(&anna, p.boris.chain()).unwrap(), "после");
     let mut theirs = ChatKeyRing::default();
     theirs.add(&p.boris, anna.chain(), &p.record).unwrap();

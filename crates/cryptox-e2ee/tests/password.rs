@@ -15,6 +15,7 @@ use opaque_ke::{
     RegistrationUpload, ServerLogin, ServerLoginParameters, ServerRegistration, ServerSetup,
 };
 use rand_core::OsRng;
+use std::collections::BTreeSet;
 
 type Setup = ServerSetup<OpaqueSuite>;
 
@@ -107,10 +108,28 @@ fn password_and_recovery_key_open_the_same_account() {
 
 #[test]
 fn recovery_keys_are_readable_and_unique() {
-    let key = new_recovery_key();
-    assert_eq!(key.len(), 22);
-    assert!(key.starts_with("CX-"));
-    assert_ne!(key, new_recovery_key());
+    let keys: Vec<_> = (0..300).map(|_| new_recovery_key()).collect();
+    let mut used = BTreeSet::new();
+    for key in &keys {
+        let groups: Vec<_> = key.split('-').collect();
+        assert_eq!(groups[0], "CX");
+        assert_eq!(groups.len(), 5);
+        assert!(groups[1..].iter().all(|group| group.len() == 4), "{key}");
+        used.extend(groups[1..].concat().chars());
+    }
+    assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len());
+    // Встречаются все 32 знака, иначе ключ проще подобрать
+    assert_eq!(used.len(), 32);
+}
+
+#[test]
+fn each_person_and_way_to_sign_in_has_its_own_record() {
+    let ids = [
+        credential_id(CredentialKind::Password, "anna"),
+        credential_id(CredentialKind::RecoveryKey, "anna"),
+        credential_id(CredentialKind::Password, "boris"),
+    ];
+    assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());
 }
 
 #[test]

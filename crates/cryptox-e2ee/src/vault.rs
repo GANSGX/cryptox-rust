@@ -147,3 +147,33 @@ pub fn open_private_data(
     let key = private_data_key(account.master_secret());
     open(&key, &blob.nonce, &aad, &blob.encrypted_payload)
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use cryptox_proto::TenantId;
+
+    #[test]
+    fn a_vault_opens_only_with_its_own_key() {
+        let account = AccountKeys::generate(TenantId::new_v7(), "anna", 1).unwrap();
+        let vault = seal_master(&account, CredentialKind::Password, b"key of anna").unwrap();
+        let open = |kind, key: &[u8]| open_master(account.chain(), &[], kind, key, &vault);
+        assert!(open(CredentialKind::Password, b"key of anna").is_ok());
+        assert!(open(CredentialKind::Password, b"key of a thief").is_err());
+        assert!(open(CredentialKind::RecoveryKey, b"key of anna").is_err());
+        assert_eq!(vault.vault_version, account.public().key_version);
+    }
+
+    #[test]
+    fn a_previous_secret_opens_only_with_the_next_one() {
+        let account = AccountKeys::generate(TenantId::new_v7(), "anna", 1).unwrap();
+        let (newer, stranger) = (Zeroizing::new([1; 32]), Zeroizing::new([2; 32]));
+        let old_master = Zeroizing::new([3; 32]);
+        let sealed = seal_previous_master(&newer, account.public(), &old_master).unwrap();
+        let open = |key| open_previous_master(key, account.public(), &sealed);
+        assert_eq!(*open(&newer).unwrap(), *old_master);
+        assert!(open(&stranger).is_err());
+    }
+}
