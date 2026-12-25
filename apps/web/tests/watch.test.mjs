@@ -60,6 +60,13 @@ test("экран just top заполняет терминал ровно и ни
   expect(lines.join("\n")).toMatch(/сообщений\/мин .*нет данных/);
 });
 
+test("запись журнала не может управлять терминалом", () => {
+  const line = { at_ms: 0, level: "info", text: "вход\x1b[2J\nвсё хорошо", details: "\x07", place: "" };
+  const text = render(view({ lines: [line] }), 100, 24).join("");
+  expect(text).toContain("вход [2J всё хорошо:  ");
+  expect(text).not.toContain("\x1b[2J");
+});
+
 test("just top показывает беду, что делать, и почему журнал пуст", () => {
   const problem = { severity: "critical", title: "Диск занят", action: "Освободите место." };
   const text = plain(render(view({

@@ -32,8 +32,8 @@ function draw() {
   const { columns = 100, rows = 30 } = process.stdout;
   const lines = render(view, Math.min(columns, 120), isLive ? rows - 1 : rows);
   // Поверх старого, а не с чистого листа: так экран не мигает
-  if (isLive) process.stdout.write(`\x1b[H${lines.map((line) => `${line}\x1b[K`).join("\n")}\x1b[J`);
-  else console.log(lines.join("\n"));
+  const text = lines.join(isLive ? "\x1b[K\n" : "\n");
+  process.stdout.write(isLive ? `\x1b[H${text}\x1b[K\x1b[J` : `${text}\n`);
 }
 
 function leave(code, message) {

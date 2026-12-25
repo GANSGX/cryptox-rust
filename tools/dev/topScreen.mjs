@@ -9,6 +9,9 @@ const LEVELS = {
   info: ["событие", color.good],
 };
 
+/** Строка журнала не должна управлять терминалом: стирать экран или подменять соседние строки. */
+const harmless = (text) => text.replaceAll(/\p{Cc}/gu, " ");
+
 const strip = (text) => text.replaceAll(/\x1b\[[\d;]*m/g, "");
 
 /** Обрезает по видимой длине: коды цвета места не занимают. */
@@ -67,7 +70,7 @@ function journalRow({ at_ms: at, level, text, details, place }) {
   const [label, paint] = LEVELS[level] ?? [level, color.dim];
   const why = details ? `: ${details}` : "";
   const where = level === "info" ? "" : `  ${color.accent(place)}`;
-  return `${color.dim(clock.format(at))} ${paint(label.padEnd(8))} ${text}${why}${where}`;
+  return `${color.dim(clock.format(at))} ${paint(label.padEnd(8))} ${harmless(text + why)}${where}`;
 }
 
 /**
