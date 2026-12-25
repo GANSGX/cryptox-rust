@@ -306,11 +306,11 @@
       <div class="banner-left">
         <div class="status-dot"></div>
         <div>
-          <div class="banner-title" id="bannerTitle">Все сервисы работают стабильно</div>
-          <div class="banner-sub" id="bannerSub">Проблем в работе мессенджера и серверов не зафиксировано</div>
+          <div class="banner-title" id="bannerTitle">Проверяем состояние</div>
+          <div class="banner-sub" id="bannerSub">Ждем ответ сервера</div>
         </div>
       </div>
-      <div class="banner-time" id="lastUpdated">Обновлено: только что</div>
+      <div class="banner-time" id="lastUpdated"></div>
     </section>
 
     <!-- СПИСОК СЕРВИСОВ -->
@@ -371,12 +371,19 @@
     async function loadStatus() {
       try {
         const res = await fetch("/api/status/overview");
-        if (!res.ok) return;
+        if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         render(data);
       } catch (e) {
         console.error(e);
+        showNoConnection();
       }
+    }
+
+    function showNoConnection() {
+      document.getElementById("statusBanner").className = "status-banner degraded";
+      document.getElementById("bannerTitle").textContent = "Сервер не отвечает";
+      document.getElementById("bannerSub").textContent = "Данные ниже могли устареть";
     }
 
     function render(data) {
@@ -394,7 +401,7 @@
       } else {
         banner.className = "status-banner degraded";
         title.textContent = "Частичный сбой отдельных сервисов";
-        sub.textContent = "Личные чаты и отправка сообщений продолжают работать без ограничений";
+        sub.textContent = "Какие сервисы недоступны, видно в списке ниже";
       }
 
       const container = document.getElementById("servicesList");
