@@ -73,3 +73,82 @@ pub(crate) fn survived(restores: &[KeyLogRestoreProto], view: &KeyLogViewProto) 
         .find(|restore| restore.generation > view.generation)
         .is_none_or(|restore| view.size <= restore.kept_size)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: u64 = 3_600_000;
+    const NOW: u64 = 1_790_000_000_000;
+
+    /// Заголовок журнала из ста записей. `restores`: когда восстановили и сколько записей осталось.
+    fn check(generation: u64, restores: &[(u64, u64)]) -> Result<(), KeyLogError> {
+        let head = KeyLogHeadProto {
+            size: 100,
+            generation,
+            restores: restores
+                .iter()
+                .map(|&(generation, kept_size)| KeyLogRestoreProto {
+                    generation,
+                    kept_size,
+                })
+                .collect(),
+            ..KeyLogHeadProto::default()
+        };
+        verify_restores(&head, NOW)
+    }
+
+    #[test]
+    fn possible_restores_are_accepted() {
+        assert_eq!(check(1, &[]), Ok(()));
+        assert_eq!(check(NOW, &[(NOW, 1)]), Ok(()));
+        // Первое восстановление журнала ждать не обязано
+        assert_eq!(check(2, &[(2, 100)]), Ok(()));
+        let gap = 48 * HOUR;
+        assert_eq!(check(NOW, &[(NOW - gap, 40), (NOW, 40)]), Ok(()));
+        // Часы сервера спешат в пределах допустимого
+        assert_eq!(check(NOW + 12 * HOUR, &[(NOW + 12 * HOUR, 5)]), Ok(()));
+    }
+
+    #[test]
+    fn impossible_restores_are_refused() {
+        let gap = 48 * HOUR;
+        for (generation, restores) in [
+            (2, vec![]),
+            (NOW, vec![(NOW - 1, 50)]),
+            (1, vec![(1, 50)]),
+            // Чаще, чем раз в двое суток
+            (NOW, vec![(NOW - gap + 1, 40), (NOW, 40)]),
+            // Записей осталось больше, чем было, меньше, чем уцелело раньше, или ни одной
+            (NOW, vec![(NOW, 101)]),
+            (NOW, vec![(NOW - gap, 40), (NOW, 39)]),
+            (NOW, vec![(NOW, 0)]),
+            (NOW + 12 * HOUR + 1, vec![(NOW + 12 * HOUR + 1, 5)]),
+        ] {
+            let outcome = check(generation, &restores);
+            assert_eq!(outcome, Err(KeyLogError::Rewritten), "{restores:?}");
+        }
+    }
+
+    #[test]
+    fn only_records_from_the_lost_tail_disappear() {
+        let restore = |generation, kept_size| KeyLogRestoreProto {
+            generation,
+            kept_size,
+        };
+        let restores = [restore(10, 40), restore(20, 60)];
+        let is_kept = |generation, size| {
+            let view = KeyLogViewProto {
+                generation,
+                size,
+                ..KeyLogViewProto::default()
+            };
+            survived(&restores, &view)
+        };
+        assert!(is_kept(1, 40) && !is_kept(1, 41));
+        assert!(is_kept(10, 60) && !is_kept(10, 61));
+        assert!(is_kept(20, 1_000));
+        assert!(is_known_generation(&restores, 1) && is_known_generation(&restores, 20));
+        assert!(!is_known_generation(&restores, 15));
+    }
+}

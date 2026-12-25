@@ -155,8 +155,15 @@ fn a_second_version_of_the_log_is_exposed() {
     let proof = two.prove_state(&seen_by(&for_anna)).unwrap();
     assert!(for_anna.compare(&theirs, &proof, NOW).is_err());
 
-    // Два устройства одного человека запомнили разные журналы
+    // Два устройства одного человека запомнили разные журналы: видно и без сервера
     let mut merged = KeyLogWatcher::resume(for_anna.memory().clone());
+    assert_eq!(
+        merged.absorb(for_boris.memory().clone()),
+        Err(KeyLogError::Rewritten)
+    );
+    // Состояний одной длины нет: расхождение показывает сверка
+    let mut merged = KeyLogWatcher::default();
+    check_peer(&one, &mut merged, vera.public());
     let other = merged.absorb(for_boris.memory().clone()).unwrap().unwrap();
     let request = ProofRequest {
         known: merged.known(),

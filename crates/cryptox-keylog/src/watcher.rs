@@ -235,6 +235,15 @@ impl KeyLogWatcher {
         {
             return Err(KeyLogError::WrongSigner);
         }
+        // У журнала на одном месте не бывает двух содержимых: устройствам показали разные
+        let is_forked = other.views().any(|theirs| {
+            self.views().any(|mine| {
+                (mine.generation, mine.size) == (theirs.generation, theirs.size) && mine != theirs
+            })
+        });
+        if is_forked {
+            return Err(KeyLogError::Rewritten);
+        }
         let last_seen_ms = self.memory.last_seen_ms.max(other.memory.last_seen_ms);
         let order = |watcher: &Self| {
             let view = watcher.view();

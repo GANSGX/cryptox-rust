@@ -6,7 +6,9 @@ use cryptox_e2ee::AccountKeys;
 use cryptox_keylog::{KeyLogError, KeyLogWatcher, MIN_RESTORE_GAP_MS, Subject};
 use cryptox_proto::{KeyLogProofProto, PublicKeyBundle, TenantId};
 use cryptox_storage::EncryptedStorageEngine;
-use key_log_svc::{KeyLog, KeyLogKeys, ProofRequest, record_restore};
+use key_log_svc::{
+    KeyLog, KeyLogKeys, LogServiceError, ProofRequest, RestoreHistory, record_restore,
+};
 use std::{path::Path, sync::Arc};
 
 const NOW: u64 = 1_790_000_000_000;
@@ -21,7 +23,7 @@ fn tenant() -> TenantId {
 fn open(path: &Path, restored_at: Option<u64>) -> KeyLog {
     let storage = Arc::new(EncryptedStorageEngine::open_or_create(path, &[9; 32], 64).unwrap());
     if let Some(now) = restored_at {
-        record_restore(&storage, tenant(), now).unwrap();
+        record_restore(&storage, tenant(), None, now).unwrap();
     }
     let keys = KeyLogKeys {
         signing: [1; 32].into(),
@@ -159,7 +161,9 @@ fn restores_cannot_follow_one_another_or_come_from_the_future() {
 
     // Второе восстановление через час записывается на срок, раньше которого его не примут
     let storage = Arc::new(EncryptedStorageEngine::open_or_create(&path, &[9; 32], 64).unwrap());
-    let accepted_from = record_restore(&storage, tenant(), NOW + HOUR).unwrap();
+    let accepted_from = record_restore(&storage, tenant(), None, NOW + HOUR)
+        .unwrap()
+        .accepted_from_ms;
     assert_eq!(accepted_from, NOW + MIN_RESTORE_GAP_MS);
     drop(storage);
     let log = open(&path, None);
@@ -211,9 +215,9 @@ fn a_forked_log_is_exposed_by_the_first_comparison() {
     for restored_at in [NOW + HOUR, NOW + HOUR + 1] {
         let copy = dir.path().join(format!("{restored_at}.redb"));
         std::fs::copy(&honest, &copy).unwrap();
-        record_restore(&storage(&copy), tenant(), restored_at).unwrap();
+        record_restore(&storage(&copy), tenant(), None, restored_at).unwrap();
         assert!(exposed(&open(&copy, None)), "то же восстановление у Веры");
-        record_restore(&storage(&copy), tenant(), restored_at + 1).unwrap();
+        record_restore(&storage(&copy), tenant(), None, restored_at + 1).unwrap();
         assert!(exposed(&open(&copy, None)), "и еще одно следом");
     }
 }
@@ -300,4 +304,41 @@ fn an_audit_step_cannot_come_from_a_log_that_was_lost() {
     let step = |log: &KeyLog| device.check_audit(1, &log.audit(1, 1).unwrap());
     assert_eq!(step(&alien), Err(KeyLogError::Rewritten));
     assert_eq!(step(&log), Ok(device.view()));
+}
+
+/// Владелец восстановил базу, а через неделю снова взял ту же старую копию.
+#[test]
+fn one_copy_can_be_restored_twice_but_an_older_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let storage =
+        |name: &str| EncryptedStorageEngine::open_or_create(path(name), &[9; 32], 64).unwrap();
+    let anna = person("anna");
+    add(&open(&path("copy"), None), &["vera"]);
+    std::fs::copy(path("copy"), path("older")).unwrap();
+    open(&path("copy"), None)
+        .publish(&[anna.public().clone()], NOW)
+        .unwrap();
+
+    let mut device = KeyLogWatcher::default();
+    let mut remembered: Option<RestoreHistory> = None;
+    for (name, now) in [("first", NOW + DAY), ("second", NOW + 8 * DAY)] {
+        std::fs::copy(path("copy"), path(name)).unwrap();
+        let done = record_restore(&storage(name), tenant(), remembered.as_ref(), now).unwrap();
+        assert_eq!(done.accepted_from_ms, now);
+        // Между восстановлениями список лежит в файле
+        let raw = done.history.unwrap().to_bytes();
+        remembered = Some(RestoreHistory::from_bytes(&raw).unwrap());
+        assert!(RestoreHistory::from_bytes(&raw[..raw.len() - 1]).is_err());
+        see(&open(&path(name), None), &mut device, anna.public(), now).unwrap();
+    }
+
+    let later = NOW + 20 * DAY;
+    let refused = record_restore(&storage("older"), tenant(), remembered.as_ref(), later);
+    assert!(matches!(refused, Err(LogServiceError::OlderThanRestored)));
+    // Список другого журнала к этой базе не относится
+    let mut raw = remembered.unwrap().to_bytes();
+    raw[0] ^= 1;
+    let alien = RestoreHistory::from_bytes(&raw).unwrap();
+    assert!(record_restore(&storage("older"), tenant(), Some(&alien), later).is_ok());
 }
