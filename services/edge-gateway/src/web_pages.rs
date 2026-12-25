@@ -18,9 +18,13 @@ struct Page {
 }
 
 /// Хэши встроенных скриптов страницы: выполнятся только они, внедренный код браузер отвергнет.
+///
+/// Браузер считает хэш после замены всех переносов строк на `\n`, а Git в Windows кладет файлы
+/// с `\r\n`. Без такой же замены здесь браузер отверг бы и наш скрипт.
 fn script_hashes(html: &str) -> String {
+    let html = html.replace("\r\n", "\n").replace('\r', "\n");
     let mut sources = String::new();
-    let mut rest = html;
+    let mut rest = html.as_str();
     while let Some(start) = rest.find("<script") {
         rest = &rest[start..];
         let (Some(open), Some(close)) = (rest.find('>'), rest.find("</script>")) else {
@@ -158,5 +162,12 @@ mod tests {
         }
         let hashes = script_hashes("<script>a</script><p></p><script type=\"module\">b</script>");
         assert_eq!(hashes.matches("sha256-").count(), 2);
+    }
+
+    #[test]
+    fn script_hash_does_not_depend_on_line_endings() {
+        let unix = script_hashes("<script>\nlet a;\n</script>");
+        assert_eq!(script_hashes("<script>\r\nlet a;\r\n</script>"), unix);
+        assert_eq!(script_hashes("<script>\rlet a;\r</script>"), unix);
     }
 }
