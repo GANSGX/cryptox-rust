@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{STORAGE_KEY, TestServer, device::PASSWORD, start_at, start_with};
+use common::{STORAGE_KEY, TestServer, device::PASSWORD, start_at, start_with, wait::wait_for};
 use cryptox_storage::restore_backup;
 use edge_gateway::backups::{self, BackupOptions};
 use std::{
@@ -13,14 +13,11 @@ use std::{
 };
 
 async fn wait_for_copies(dir: &Path, count: usize) -> PathBuf {
-    for _ in 0..300 {
-        let mut all = backups::list(dir).unwrap_or_default();
-        if all.len() >= count {
-            return all.remove(all.len() - 1);
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("копия не появилась");
+    wait_for("появится копия", || {
+        let all = backups::list(dir).unwrap_or_default();
+        all.last().filter(|_| all.len() >= count).cloned()
+    })
+    .await
 }
 
 fn backup_metric(metrics: &str) -> u64 {
