@@ -15,7 +15,9 @@
 | Изменить любое поле сообщения | `cryptox-e2ee/tests/chat.rs` |
 | Перенести сообщение в другой чат | `cryptox-e2ee/tests/chat.rs`, `encrypted_chat.rs` |
 | Подменить или откатить ключи человека | `key-log-svc/tests`, `user-directory-svc/tests` |
-| Показать разным людям разные журналы ключей | `key-log-svc/tests` |
+| Показать разным людям или разным устройствам одного человека разные журналы ключей | `key-log-svc/tests/{honest_and_lying_server,device_memory}.rs` |
+| Собрать поддельный ответ журнала из настоящих кусков | `key-log-svc/tests/forged_answers.rs` |
+| Подсунуть верно подписанные, но испорченные записи | `cryptox-e2ee/tests/forged_records.rs` |
 | Прикрыть подмену журнала восстановлением из копии | `key-log-svc/tests/restores.rs`, `apps/web/tests/peerPins.test.mjs` |
 | Скрыть от нового устройства запомненные ключи | `apps/web/tests/peerPins.test.mjs` |
 | Занять чужой диск в обход квот | `edge-gateway/tests/disk_quotas.rs`, `cryptox-e2ee/src/chat_key.rs` |
