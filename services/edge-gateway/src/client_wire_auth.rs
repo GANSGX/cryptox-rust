@@ -11,6 +11,7 @@ use crate::{
     session_auth::{AuthSession, SESSION_REQUIRED_MESSAGE, is_same_origin, set_session_cookie},
     session_registry::SessionRegistry,
     state::GatewayState,
+    telemetry::{Outcome, watch_failure},
 };
 use axum::{
     body::Bytes,
@@ -20,7 +21,8 @@ use axum::{
 };
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, ClientWireResponseProto};
 use prost::Message;
-use std::sync::Arc;
+use std::{future::Future, sync::Arc, time::Instant};
+use tracing::Instrument;
 
 const TOO_MANY_ATTEMPTS: &str = "Слишком много попыток. Подождите минуту";
 const TOO_MANY_REQUESTS: &str = "Слишком много запросов. Подождите немного";
@@ -51,6 +53,36 @@ fn open_session(state: &GatewayState, who: &SignedIn) -> Option<NewCookies> {
     })
 }
 
+type Reply = (ClientWireResponseProto, Option<NewCookies>);
+
+/// Измеряет операцию и начинает ее путь в трассировке.
+async fn measured<T>(
+    state: &GatewayState,
+    op: Option<ClientWireOp>,
+    work: impl Future<Output = (T, Outcome)>,
+) -> T {
+    let label = op.map_or("other", ClientWireOp::label);
+    let span = tracing::info_span!("operation", op = label, outcome = tracing::field::Empty);
+    let started = Instant::now();
+    let (reply, outcome) = work.instrument(span.clone()).await;
+    span.record("outcome", outcome.label());
+    state.operations.record(op, outcome, started.elapsed());
+    reply
+}
+
+/// Работает вне потоков сети. Ответ с ошибкой еще не сбой: чаще это отказ по делу.
+async fn run_op(
+    state: &Arc<GatewayState>,
+    work: impl FnOnce(&GatewayState) -> Reply + Send + 'static,
+) -> (Reply, Outcome) {
+    match run_blocking(state, move |state| watch_failure(|| work(state))).await {
+        Ok((reply, true)) => (reply, Outcome::Failed),
+        Ok((reply, false)) if reply.0.ok => (reply, Outcome::Done),
+        Ok((reply, false)) => (reply, Outcome::Refused),
+        Err(e) => ((error_response(e), None), Outcome::Failed),
+    }
+}
+
 /// Выполняет операцию входа. `device`: cookie устройства из запроса.
 async fn run_public_op(
     state: &Arc<GatewayState>,
@@ -58,11 +90,11 @@ async fn run_public_op(
     op: ClientWireOp,
     req: ClientWireRequestProto,
     device: Option<String>,
-) -> (ClientWireResponseProto, Option<NewCookies>) {
+) -> (Reply, Outcome) {
     if !addr.may_call(state, op) {
-        return (error_response(TOO_MANY_ATTEMPTS), None);
+        return ((error_response(TOO_MANY_ATTEMPTS), None), Outcome::Limited);
     }
-    run_blocking(state, move |state| {
+    run_op(state, move |state| {
         let outcome = execute_public(state, req, device.as_deref());
         let Some(who) = outcome.signed_in else {
             return (outcome.response, None);
@@ -73,7 +105,6 @@ async fn run_public_op(
         }
     })
     .await
-    .unwrap_or_else(|e| (error_response(e), None))
 }
 
 /// Выполняет операцию вошедшего пользователя.
@@ -81,17 +112,15 @@ async fn run_session_op(
     state: &Arc<GatewayState>,
     session: AuthSession,
     mut req: ClientWireRequestProto,
-) -> ClientWireResponseProto {
+) -> (Reply, Outcome) {
     if !state
         .limits
         .allow_user(&session.username, &req, GatewayState::now_ms())
     {
-        return error_response(TOO_MANY_REQUESTS);
+        return ((error_response(TOO_MANY_REQUESTS), None), Outcome::Limited);
     }
     req.caller_username = session.username;
-    run_blocking(state, move |state| execute(state, &req))
-        .await
-        .unwrap_or_else(error_response)
+    run_op(state, move |state| (execute(state, &req), None)).await
 }
 
 fn proto_response(status: StatusCode, body: &ClientWireResponseProto) -> Response {
@@ -122,10 +151,12 @@ pub async fn api_client_wire_protobuf(
         );
     };
 
-    if let Some(op) = ClientWireOp::try_from_proto(req.op).filter(|op| op.is_public()) {
+    let op = ClientWireOp::try_from_proto(req.op);
+    if let Some(op) = op.filter(|op| op.is_public()) {
         let cookies = Cookies::for_request(&state, &headers);
         let device = cookies.read(&headers, DEVICE_COOKIE);
-        let (body, signed_in) = run_public_op(&state, addr, op, req, device).await;
+        let work = run_public_op(&state, addr, op, req, device);
+        let (body, signed_in) = measured(&state, Some(op), work).await;
         let mut resp = proto_response(StatusCode::OK, &body);
         if let Some(NewCookies { session, device }) = signed_in {
             set_session_cookie(cookies, &mut resp, &session);
@@ -144,5 +175,6 @@ pub async fn api_client_wire_protobuf(
             &error_response(SESSION_REQUIRED_MESSAGE),
         );
     };
-    proto_response(StatusCode::OK, &run_session_op(&state, session, req).await)
+    let (body, _) = measured(&state, op, run_session_op(&state, session, req)).await;
+    proto_response(StatusCode::OK, &body)
 }

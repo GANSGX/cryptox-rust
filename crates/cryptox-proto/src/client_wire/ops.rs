@@ -37,6 +37,37 @@ impl ClientWireOp {
         Self::try_from(value).ok()
     }
 
+    /// Имя для метрик и трассировки. Менять нельзя: по нему хранится история измерений.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unspecified | Self::SsoLogin => "other",
+            Self::StartLogin => "login_start",
+            Self::FinishLogin => "login_finish",
+            Self::StartRegister => "register_start",
+            Self::FinishRegister => "register_finish",
+            Self::StartPasswordReset => "reset_start",
+            Self::FinishPasswordReset => "reset_finish",
+            Self::CheckUsername => "check_username",
+            Self::GetState => "get_state",
+            Self::SearchDirectory => "search_people",
+            Self::FetchChatKeys => "chat_keys_fetch",
+            Self::PublishChatKey => "chat_key_publish",
+            Self::SendChatMessage => "message_send",
+            Self::FetchChatHistory => "history_fetch",
+            Self::MarkChatRead => "mark_read",
+            Self::EditChatMessage => "message_edit",
+            Self::DeleteChatMessage => "message_delete",
+            Self::UploadMediaChunk => "media_upload",
+            Self::FetchMediaChunks => "media_fetch",
+            Self::DiscardMediaUpload => "media_discard",
+            Self::FetchPrivateData => "private_data_fetch",
+            Self::StorePrivateData => "private_data_store",
+            Self::FetchKeyLog => "key_log_fetch",
+            Self::AuditKeyLog => "key_log_audit",
+        }
+    }
+
     /// Доступна ли операция без входа.
     #[must_use]
     pub const fn is_public(self) -> bool {

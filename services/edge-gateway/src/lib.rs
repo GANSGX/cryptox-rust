@@ -34,6 +34,7 @@ mod session_auth;
 mod session_registry;
 pub mod state;
 mod status_api;
+pub mod telemetry;
 mod web_pages;
 mod ws_gateway;
 

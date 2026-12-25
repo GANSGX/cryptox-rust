@@ -70,6 +70,7 @@ pub fn start(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
             .auth_service()
             .start_enrollment(&username, kind, message)
             .map_err(|e| {
+                crate::telemetry::note_failure();
                 tracing::warn!(error = %e, "регистрация не начата");
                 "Регистрация временно недоступна, попробуйте позже".to_string()
             })

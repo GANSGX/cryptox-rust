@@ -51,6 +51,8 @@ impl MessageCommitQueue {
         records: Vec<SealedMessage>,
         attach: AttachFiles<'_>,
     ) -> Result<CommitReport, StorageError> {
+        // Вместе с ожиданием соседних записей: они уходят на диск одной транзакцией
+        let _step = tracing::info_span!("disk_write").entered();
         let outcome = Outcome::default();
         lock(&self.waiting).push(Job {
             records,

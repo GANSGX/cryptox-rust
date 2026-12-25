@@ -42,6 +42,7 @@ impl GatewayState {
     pub fn log_keys(&self, account: &Account) -> Result<(), String> {
         let keys = account.keys().current().clone();
         self.key_log.publish(&[keys], Self::now_ms()).map_err(|e| {
+            crate::telemetry::note_failure();
             tracing::error!(error = %e, "ключи не записаны в журнал");
             "Не удалось записать ключи, попробуйте позже".to_string()
         })
@@ -81,6 +82,7 @@ impl GatewayState {
             self.storage
                 .renew_user_account(&updated, &new.private_data)
                 .map_err(|e| {
+                    crate::telemetry::note_failure();
                     tracing::error!(error = %e, "новые ключи не сохранены");
                     "Не удалось сохранить изменения, попробуйте еще раз".to_string()
                 })?;
@@ -101,6 +103,7 @@ impl GatewayState {
                 &new.recovery.record,
             )
             .map_err(|e| {
+                crate::telemetry::note_failure();
                 tracing::error!(error = %e, "новый пароль сохранен, но пока не действует");
                 "Вход временно недоступен, попробуйте позже".to_string()
             })

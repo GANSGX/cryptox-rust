@@ -45,6 +45,7 @@ fn login_error(kind: CredentialKind, e: AuthVaultError) -> String {
         }
         AuthVaultError::LoginNotFound => "Вход занял слишком много времени, повторите".to_string(),
         other => {
+            crate::telemetry::note_failure();
             tracing::warn!(error = %other, "вход не выполнен");
             "Вход временно недоступен, попробуйте позже".to_string()
         }

@@ -10,10 +10,15 @@ use cryptox_keylog::CLOCK_SLACK_MS;
 use cryptox_storage::{
     ServiceKey, StorageError, add_root_key, restore_backup, retire_other_root_keys, verify_backup,
 };
+use key_log_svc::RestoreHistory;
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
+
+/// Список восстановлений. Лежит рядом с ключами, потому что база при восстановлении заменяется.
+const RESTORES_FILE: &str = "restores.log";
 
 pub const USAGE: &str = "cryptox_server                      запустить сервер
 cryptox_server check-backup <файл>  проверить резервную копию
@@ -47,10 +52,12 @@ fn restore(paths: &DataPaths, file: &Path) -> Result<String, String> {
     let keys = ServerSecrets::load(&paths.secrets)?;
     let tenant = tenant_id()?;
     let now_ms = GatewayState::now_ms();
-    let mut accepted_from = now_ms;
+    let remembered = read_history(&paths.secrets)?;
+    let (mut accepted_from, mut history) = (now_ms, None);
     let info = restore_backup(file, &keys.storage_key, &paths.db, |engine| {
-        accepted_from = key_log_svc::record_restore(engine, tenant, now_ms)
+        let done = key_log_svc::record_restore(engine, tenant, remembered.as_ref(), now_ms)
             .map_err(|e| StorageError::File(e.to_string()))?;
+        (accepted_from, history) = (done.accepted_from_ms, done.history);
         Ok(())
     })
     .map_err(|e| e.to_string())?;
@@ -67,7 +74,32 @@ fn restore(paths: &DataPaths, file: &Path) -> Result<String, String> {
             early.div_ceil(3_600_000)
         ));
     }
+    if let Some(Err(e)) = history.map(|history| save_history(&paths.secrets, &history)) {
+        report.push_str(&format!(
+            "\nСписок восстановлений не сохранен: {e}. Прежние копии больше не подойдут, \
+             запустите сервер и дождитесь новой"
+        ));
+    }
     Ok(report)
+}
+
+fn read_history(secrets: &Path) -> Result<Option<RestoreHistory>, String> {
+    let file = secrets.join(RESTORES_FILE);
+    let raw = match fs::read(&file) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("файл {} не читается: {e}", file.display())),
+    };
+    RestoreHistory::from_bytes(&raw)
+        .map(Some)
+        .map_err(|_| format!("файл {} поврежден", file.display()))
+}
+
+fn save_history(secrets: &Path, history: &RestoreHistory) -> std::io::Result<()> {
+    let draft = secrets.join(format!("{RESTORES_FILE}.next"));
+    fs::write(&draft, history.to_bytes())?;
+    fs::File::options().write(true).open(&draft)?.sync_all()?;
+    fs::rename(&draft, secrets.join(RESTORES_FILE))
 }
 
 fn explain(path: &Path, e: &StorageError) -> String {
@@ -150,68 +182,4 @@ fn keep_previous(dir: &Path, key: &ServiceKey) -> Result<PathBuf, String> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use crate::{
-        backups::{BackupOptions, Backups},
-        disk_space::DiskSpace,
-    };
-    use cryptox_storage::EncryptedStorageEngine;
-
-    fn paths(root: &Path) -> DataPaths {
-        let path = |name: &str| Some(root.join(name).to_str().unwrap().to_string());
-        DataPaths::load(|name| match name {
-            "CRYPTOX_DB_PATH" => path("a.redb"),
-            "CRYPTOX_SECRETS_DIR" => path("keys"),
-            "CRYPTOX_BACKUP_DIR" => path("copies"),
-            _ => None,
-        })
-    }
-
-    fn call(paths: &DataPaths, args: &[&str]) -> Result<String, String> {
-        let args: Vec<_> = args.iter().map(ToString::to_string).collect();
-        run(&args, paths)
-    }
-
-    #[test]
-    fn root_key_changes_with_its_copies_and_survives_an_interruption() {
-        let root = tempfile::tempdir().unwrap();
-        let paths = paths(root.path());
-        let first = ServerSecrets::load_or_create(&paths.secrets, &paths.db).unwrap();
-        let copy = {
-            let engine =
-                EncryptedStorageEngine::open_or_create(&paths.db, &first.storage_key, 64).unwrap();
-            let busy = call(&paths, &["rotate-root-key"]).unwrap_err();
-            assert!(busy.contains("остановлен"), "{busy}");
-            let options = BackupOptions {
-                dir: paths.backups.clone().unwrap(),
-                every_ms: 1,
-                keep: 3,
-            };
-            let disk = DiskSpace::new(paths.db.clone(), 0);
-            Backups::open(options).unwrap().run(&engine, &disk).unwrap()
-        };
-        let copy = copy.to_str().unwrap();
-        // Черновик нового ключа остался от прерванной попытки и используется дальше
-        let draft = read_key(&paths.secrets.join("storage.key.next")).unwrap();
-        call(&paths, &["rotate-root-key"]).unwrap();
-        let second = ServerSecrets::load(&paths.secrets).unwrap();
-        assert_eq!(second.storage_key, draft);
-        assert_eq!(second.service_key, first.service_key);
-        let old = read_key(&paths.secrets.join("storage.key.old-1")).unwrap();
-        assert_eq!(old, first.storage_key);
-        assert!(EncryptedStorageEngine::open_or_create(&paths.db, &old, 64).is_err());
-
-        call(&paths, &["check-backup", copy]).unwrap();
-        assert!(call(&paths, &["restore", copy]).is_err(), "база на месте");
-        fs::rename(&paths.db, root.path().join("moved.redb")).unwrap();
-        call(&paths, &["restore", copy]).unwrap();
-        assert!(EncryptedStorageEngine::open_or_create(&paths.db, &draft, 64).is_ok());
-        assert!(
-            call(&paths, &["drop-everything"])
-                .unwrap_err()
-                .contains("restore")
-        );
-    }
-}
+mod tests;

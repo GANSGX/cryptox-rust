@@ -18,6 +18,7 @@ blake3.workspace = true
 rand_core.workspace = true
 dashmap.workspace = true
 redb.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 cryptox-e2ee = { path = "../cryptox-e2ee" }

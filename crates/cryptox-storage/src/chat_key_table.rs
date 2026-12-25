@@ -1,7 +1,8 @@
 //! Ключи чатов. Сервер хранит их запечатанными для участников и открыть не может.
 
 use crate::{
-    EncryptedStorageEngine, StorageError, redb_err, tables::CHAT_KEYS_TABLE, usage_table::row_bytes,
+    EncryptedStorageEngine, StorageError, commit, redb_err, tables::CHAT_KEYS_TABLE,
+    usage_table::row_bytes,
 };
 use cryptox_proto::{ChannelId, ChatKeyProto, TenantId};
 use prost::Message;
@@ -59,7 +60,7 @@ impl EncryptedStorageEngine {
             let added = row_bytes(&key, &sealed);
             self.count_message_bytes(&txn, tenant_id, &record.creator_user_id, 0, added)?;
         }
-        txn.commit().map_err(redb_err)?;
+        commit(txn)?;
         Ok(record.clone())
     }
 

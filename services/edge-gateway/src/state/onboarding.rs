@@ -46,6 +46,7 @@ fn register_error(e: AuthVaultError) -> String {
     match e {
         AuthVaultError::UserAlreadyExists => "Имя пользователя уже занято".to_string(),
         AuthVaultError::ServiceUnavailable => {
+            crate::telemetry::note_failure();
             "Регистрация временно недоступна, попробуйте позже".to_string()
         }
         other => {

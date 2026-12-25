@@ -2,7 +2,7 @@
 
 use crate::tables::MESSAGES_TIMELINE_TABLE;
 use crate::{
-    EncryptedStorageEngine, MediaId, StorageError, StoredMedia,
+    EncryptedStorageEngine, MediaId, StorageError, StoredMedia, commit,
     group_commit::SealedMessage,
     redb_err,
     usage_table::{freed_bytes, row_bytes},
@@ -175,7 +175,7 @@ impl EncryptedStorageEngine {
             )?;
             old_bytes
         };
-        txn.commit().map_err(redb_err)?;
+        commit(txn)?;
         self.note_freed(freed_bytes(old_bytes));
         self.group_commits.fetch_add(1, Ordering::Relaxed);
         self.records_written.fetch_add(1, Ordering::Relaxed);
@@ -212,7 +212,7 @@ impl EncryptedStorageEngine {
             files.extend(self.remove_media(&txn, tenant_id, *id)?);
         }
         self.forget_hidden(&txn, tenant_id, channel_id, message_id)?;
-        txn.commit().map_err(redb_err)?;
+        commit(txn)?;
         self.note_removed(files.iter());
         self.note_freed(freed_bytes(bytes));
         for id in ids {

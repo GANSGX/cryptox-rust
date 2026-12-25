@@ -1,6 +1,6 @@
 //! Список чатов каждого человека и отметка, писал ли он туда сам.
 
-use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::CHATS_TABLE};
+use crate::{EncryptedStorageEngine, StorageError, commit, redb_err, tables::CHATS_TABLE};
 use cryptox_proto::{TenantId, UserId};
 use redb::ReadableTable;
 
@@ -49,7 +49,7 @@ impl EncryptedStorageEngine {
                     .map_err(redb_err)?;
             }
         }
-        txn.commit().map_err(redb_err)
+        commit(txn)
     }
 
     /// Списки чатов всех людей.

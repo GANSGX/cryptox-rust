@@ -57,6 +57,12 @@ pub(crate) fn redb_err(e: impl std::fmt::Display) -> StorageError {
     StorageError::Redb(e.to_string())
 }
 
+/// Фиксирует транзакцию. На медленном диске ждут именно здесь, поэтому шаг виден в пути запроса.
+pub(crate) fn commit(txn: redb::WriteTransaction) -> Result<(), StorageError> {
+    let _step = tracing::info_span!("disk_write").entered();
+    txn.commit().map_err(redb_err)
+}
+
 #[derive(Debug, Error)]
 pub enum StorageError {
     #[error("ошибка бинарного протокола: {0}")]

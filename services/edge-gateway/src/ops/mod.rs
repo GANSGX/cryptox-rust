@@ -22,6 +22,7 @@ pub use media::purge_stale_uploads;
 use crate::{
     disk_space::{DISK_IS_FULL, needs_space},
     state::{Account, GatewayState},
+    telemetry::note_failure,
 };
 use auth_vault_svc::CredentialsVersion;
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, ClientWireResponseProto};
@@ -97,6 +98,7 @@ fn account_response(account: &Account) -> ClientWireResponseProto {
 fn check_space(state: &GatewayState, op: i32) -> Result<(), &'static str> {
     let grows = ClientWireOp::try_from_proto(op).is_some_and(needs_space);
     if grows && state.disk.is_low(state.storage.disk_traffic()) {
+        note_failure();
         return Err(DISK_IS_FULL);
     }
     Ok(())
@@ -173,10 +175,17 @@ pub async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce(&GatewayState) -> T + Send + 'static,
 ) -> Result<T, String> {
     let state = Arc::clone(state);
-    tokio::task::spawn_blocking(move || work(&state))
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "операция аварийно завершилась");
-            "Внутренняя ошибка сервера".to_string()
-        })
+    let request = tracing::Span::current();
+    let waiting = tracing::info_span!("wait_for_thread");
+    tokio::task::spawn_blocking(move || {
+        drop(waiting);
+        let _request = request.entered();
+        let _step = tracing::info_span!("work").entered();
+        work(&state)
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "операция аварийно завершилась");
+        "Внутренняя ошибка сервера".to_string()
+    })
 }

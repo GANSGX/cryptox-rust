@@ -1,0 +1,16 @@
+[package]
+name = "embedded-page"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Веб-страница внутри программы: выполняются только ее собственные скрипты"
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+blake3.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

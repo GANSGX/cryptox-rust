@@ -6,12 +6,14 @@ members = [
     "crates/cryptox-e2ee-wasm",
     "crates/cryptox-keylog",
     "crates/cryptox-storage",
+    "crates/embedded-page",
     "services/auth-vault-svc",
     "services/user-directory-svc",
     "services/presence-receipts-svc",
     "services/messaging-svc",
     "services/key-log-svc",
     "services/edge-gateway",
+    "services/watch-svc",
     "tools/key-log-auditor",
 ]
 
@@ -42,6 +44,12 @@ axum = { version = "0.8", features = ["ws"] }
 tower-http = { version = "0.6", features = ["compression-gzip", "timeout"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "logs"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "logs"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "logs"] }
+# Место в коде рядом с каждой строкой журнала
+opentelemetry-appender-tracing = { version = "0.33", default-features = false, features = ["experimental_metadata_attributes"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
 sha2 = "0.10"
 base64 = "0.22"
 proptest = "1.6"
@@ -58,8 +66,13 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 
+# Для ошибок хватает файла и строки. С полной отладочной информацией сборки занимали десятки гигабайт
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 # Модуль для браузера: размер важнее скорости, кроме самой криптографии
 [profile.wasm]

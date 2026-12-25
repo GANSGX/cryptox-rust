@@ -1,6 +1,6 @@
 //! Личные данные аккаунта. Шифруются на устройстве, общие для всех устройств владельца.
 
-use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::PRIVATE_DATA_TABLE};
+use crate::{EncryptedStorageEngine, StorageError, commit, redb_err, tables::PRIVATE_DATA_TABLE};
 use cryptox_proto::{EncryptedVaultBlob, TenantId, UserId};
 use prost::Message;
 use redb::{ReadableTable, WriteTransaction};
@@ -38,7 +38,7 @@ impl EncryptedStorageEngine {
     ) -> Result<EncryptedVaultBlob, StorageError> {
         let txn = self.db.begin_write().map_err(redb_err)?;
         let saved = self.write_private_data(&txn, blob)?;
-        txn.commit().map_err(redb_err)?;
+        commit(txn)?;
         Ok(saved)
     }
 

@@ -1,4 +1,4 @@
-//! Состояние узла: проверки готовности, метрики и страница статуса. Все, кроме `/healthz`,
+//! Состояние узла: проверки готовности и метрики. Все, кроме `/healthz`,
 //! доступно только на внутреннем адресе.
 
 use crate::{
@@ -53,7 +53,13 @@ pub async fn api_prometheus_metrics(State(state): State<Arc<GatewayState>>) -> i
         .render_prometheus_metrics(Some(&state.storage));
     let sockets: usize = state.active_ws_connections.iter().map(|count| *count).sum();
     let last_backup_ms = state.backups.as_ref().map_or(0, |b| b.last_success_ms());
+    state.operations.render(&mut body);
     for (name, kind, value) in [
+        (
+            "cryptox_start_time_seconds",
+            "gauge",
+            state.started_ms / 1_000,
+        ),
         (
             "cryptox_requests_rejected_total",
             "counter",
@@ -78,28 +84,4 @@ pub async fn api_prometheus_metrics(State(state): State<Arc<GatewayState>>) -> i
         )],
         body,
     )
-}
-
-/// Данные для страницы `/status`.
-pub async fn api_status_overview(State(state): State<Arc<GatewayState>>) -> impl IntoResponse {
-    let sidecars = sidecars(&state);
-    let is_open = |breaker: &CircuitBreaker| breaker.state() == CircuitState::Open;
-    let overall_status = if sidecars.iter().any(|(_, breaker)| is_open(breaker)) {
-        "PARTIAL_OUTAGE"
-    } else {
-        "OPERATIONAL"
-    };
-    // Шлюз и база отвечают, раз выполняется этот запрос
-    let own =
-        ["edge-gateway", "cryptox-storage"].map(|id| json!({ "id": id, "operational": true }));
-    let others = sidecars.map(|(id, breaker)| {
-        json!({
-            "id": id,
-            "operational": !is_open(breaker),
-            "circuit_trips": breaker.trip_count(),
-            "circuit_heals": breaker.auto_heal_count(),
-        })
-    });
-    let services: Vec<_> = own.into_iter().chain(others).collect();
-    Json(json!({ "overall_status": overall_status, "services": services }))
 }

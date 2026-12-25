@@ -1,18 +1,20 @@
 //! Чтение и запись сообщений.
 
 use super::{Account, GatewayState};
-use crate::hex::from_hex;
+use crate::{hex::from_hex, telemetry::note_failure};
 use cryptox_proto::{ChannelHistoryPageProto, ChannelId, EncryptedEnvelope, MessageId, UserId};
 use cryptox_storage::HistoryRange;
 
 pub const MAX_HISTORY_PAGE: usize = 100;
 
 pub fn save_failed(e: &dyn std::fmt::Display) -> String {
+    note_failure();
     tracing::error!(error = %e, "ошибка записи на диск");
     "Не удалось сохранить изменения, попробуйте еще раз".to_string()
 }
 
 pub fn read_failed(e: &dyn std::fmt::Display) -> String {
+    note_failure();
     tracing::error!(error = %e, "ошибка чтения с диска");
     "Не удалось прочитать данные, попробуйте еще раз".to_string()
 }
