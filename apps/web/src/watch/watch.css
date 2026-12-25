@@ -1,0 +1,50 @@
+@import "tailwindcss" source("./");
+@import "../fonts.css";
+
+/* Цвета проверены на различимость при дальтонизме. Состояние всегда подписано словом */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f6f6f7, #111112);
+  --card: light-dark(#ffffff, #191919);
+  --soft: light-dark(#f0f0f1, #242425);
+  --line: light-dark(#e3e3e6, #303032);
+  --ink: light-dark(#191919, #efefef);
+  --ink-soft: light-dark(#5f5f66, #a3a3a8);
+  --series: light-dark(#257de0, #338ced);
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+  --nothing: light-dark(#d5d5da, #3a3a3d);
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-series: var(--series);
+  --color-good: var(--good);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-nothing: var(--nothing);
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", Consolas, monospace;
+}
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--series);
+  outline-offset: 2px;
+}

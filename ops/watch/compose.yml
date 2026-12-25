@@ -1,0 +1,49 @@
+# Хранилища наблюдений. Запуск: just observe. Смотреть в них напрямую не нужно: всё собирает дашборд.
+name: cryptox-watch
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  # Цифры: сколько операций, как быстро, сколько сбоев
+  prometheus:
+    <<: *common
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=5GB
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    # Открыты только этому компьютеру: паролей у хранилищ нет
+    ports: ["127.0.0.1:9390:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  # Журнал
+  loki:
+    <<: *common
+    image: grafana/loki:3.7.11
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./loki.yml:/etc/loki/loki.yml:ro
+      - loki:/loki
+    ports: ["127.0.0.1:9391:3100"]
+
+  # Путь каждого запроса
+  tempo:
+    <<: *common
+    image: grafana/tempo:3.1.2
+    command: -config.file=/etc/tempo/tempo.yml
+    volumes:
+      - ./tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo:/var/tempo
+    ports: ["127.0.0.1:9392:3200", "127.0.0.1:9393:4318"]
+
+volumes:
+  prometheus:
+  loki:
+  tempo:
