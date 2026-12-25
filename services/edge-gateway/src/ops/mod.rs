@@ -6,6 +6,7 @@
 mod chat;
 mod chat_keys;
 mod directory;
+mod display_name;
 mod history;
 mod key_log;
 mod login;
