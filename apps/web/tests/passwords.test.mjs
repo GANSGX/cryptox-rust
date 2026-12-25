@@ -19,6 +19,13 @@ test("слово с годом и знаком не проходит", () => {
   assert.deepEqual(passed, []);
 });
 
+test("марка, город или фамилия с годом не проходят, даже если словарь их не знает", () => {
+  const weak =
+    "Telegram2026! Whatsapp2024! Sberbank2024! Tinkoff2024! Gazprom2024! Yandex2024! " +
+    "Ekaterinburg1! Zelenogradsk7! Schwarzkopf1998! !Kuznetsoff24 HYUNDAI2020# 2024Lukoil! rosseti2023!!";
+  assert.deepEqual(weak.split(" ").filter((password) => !isEasy(password)), []);
+});
+
 test("обычные хорошие пароли проходят", () => {
   const good = ["StrongPass#907", "kR7#vq2L", "Xk29!mdQ", "Sinij kit est 7 grush!", "correct horse battery"];
   assert.deepEqual(good.filter(isEasy), []);

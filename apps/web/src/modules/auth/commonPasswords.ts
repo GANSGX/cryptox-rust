@@ -24,7 +24,9 @@ const LATIN_LETTERS: Record<string, string> = {
 /** Частые пароли, которых в словарях библиотеки нет. */
 const RUSSIAN_PASSWORDS = (
   "privet lyubov solnyshko natasha sergey masha dasha sasha misha pasha vova dima nastya katya " +
-  "kotenok kotik spartak zenit dinamo moskva rossiya zayka zaychik malysh rybka admin samsung"
+  "kotenok kotik spartak zenit dinamo moskva rossiya zayka zaychik malysh rybka admin samsung " +
+  "telegram whatsapp vkontakte yandex google sberbank tinkoff gazprom rosneft alfabank megafon " +
+  "beeline wildberries ozon avito ekaterinburg novosibirsk peterburg krasnodar chelyabinsk"
 ).split(" ");
 
 function inLatinLetters(text: string): string {
@@ -34,6 +36,21 @@ function inLatinLetters(text: string): string {
 /** Русское слово, набранное в английской раскладке: `gjhjkm` это «пароль». */
 function inRussianLayout(text: string): string {
   return [...text.toLowerCase()].map((key) => RUSSIAN_KEYS[LATIN_KEYS.indexOf(key)] ?? key).join("");
+}
+
+/** Одно слово, по краям от него до четырех цифр и до двух знаков: «Telegram2026!». */
+const DECORATED_WORD = /^[^a-z]{0,6}([A-Z]?[a-z]+|[A-Z]+)[^a-z]{0,6}$/i;
+/** Более длинное слово уже похоже на несколько слов подряд. */
+const MAX_SINGLE_WORD_LENGTH = 13;
+
+/**
+ * Марок, городов и фамилий больше, чем в любом словаре, а подбирают их именно с годом и знаком
+ * на краях. Поэтому такой пароль слаб, даже если само слово словарю неизвестно.
+ */
+function isDecoratedWord(password: string): boolean {
+  const word = DECORATED_WORD.exec(password)?.[1] ?? "";
+  const isPlain = /^([A-Z]?[a-z]+|[A-Z]+)$/.test(word);
+  return isPlain && word.length >= MIN_WORD_LENGTH && word.length <= MAX_SINGLE_WORD_LENGTH;
 }
 
 let estimator: ZxcvbnFactory | undefined;
@@ -67,6 +84,7 @@ export function isEasyToGuess(password: string, personal: string[]): boolean {
   };
   // Вторая запись нужна только для поиска слов: длина у нее уже другая
   return (
+    isDecoratedWord(password) ||
     isGuessed(password, MIN_WORD_LENGTH, MIN_RANDOM_GUESSES_LOG10) ||
     isGuessed(inLatinLetters(inRussianLayout(password)), MIN_WORD_LENGTH + 1, 0)
   );
