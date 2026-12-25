@@ -1,15 +1,27 @@
-# Раз в неделю предлагает обновления зависимостей, все сразу одним запросом на слияние
+# Раз в неделю предлагает обновления зависимостей. Небольшие идут одним запросом на слияние,
+# крупные по отдельности: одно несовместимое не задерживает остальные
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: weekly }
-    groups: { cargo: { patterns: ["*"] } }
+    groups: { cargo: { patterns: ["*"], update-types: [minor, patch] } }
+    # Обновляются вручную. Исправления уязвимостей предлагаются и для них
+    ignore:
+      # Версии должны совпадать с теми, на которых собраны opaque-ke и akd
+      - { dependency-name: sha2, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: rand_core, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: ed25519-dalek, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: ct-merkle, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      # От них зависит, прочитаются ли старые сообщения, пароли и базы
+      - { dependency-name: chacha20poly1305, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: argon2, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: redb, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
     commit-message: { prefix: "chore(deps)" }
   - package-ecosystem: npm
     directory: /apps/web
     schedule: { interval: weekly }
-    groups: { npm: { patterns: ["*"] } }
+    groups: { npm: { patterns: ["*"], update-types: [minor, patch] } }
     commit-message: { prefix: "chore(deps)" }
   - package-ecosystem: github-actions
     directory: /
