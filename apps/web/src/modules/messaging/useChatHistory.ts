@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { fetchHistory, type HistoryPage } from "../../lib/chatApi";
+import { fetchHistory, type HistoryPage, type HistoryQuery } from "../../lib/chatApi";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { isPendingId, mergeFreshPages, prependOlder } from "./messageList";
@@ -18,10 +18,16 @@ interface ChatFeed {
   olderCursor: string;
 }
 
+interface LoadOptions {
+  wholeFeed?: boolean;
+  isRepeat?: boolean;
+}
+
 export function useChatHistory(
   activeUsername: string,
   selectedPeer: string,
   onError: (message: string) => void,
+  onMissed: (err: unknown) => void,
 ) {
   const [feed, setFeed] = useState<ChatFeed>({ peer: "", messages: EMPTY, olderCursor: "" });
   const isCurrent = feed.peer === selectedPeer;
@@ -48,35 +54,54 @@ export function useChatHistory(
     [],
   );
 
-  /** Страница истории или `null`, если она не загрузилась: об этом человек уже предупрежден. */
+  const reportFailure = useCallback(
+    (err: unknown) => onError(errorText(err, "Не удалось загрузить сообщения")),
+    [onError],
+  );
+
+  /** Страница истории или `null`, если она не загрузилась. */
   const fetchPage = useCallback(
-    async (peer: string, before: string, limit: number): Promise<HistoryPage | null> => {
+    async (
+      peer: string,
+      query: HistoryQuery,
+      onFailed: (err: unknown) => void = reportFailure,
+    ): Promise<HistoryPage | null> => {
       try {
-        return await fetchHistory(peer, { before, limit });
+        return await fetchHistory(peer, query);
       } catch (err) {
-        if (peer === peerRef.current) onError(errorText(err, "Не удалось загрузить сообщения"));
+        if (peer === peerRef.current) onFailed(err);
         return null;
       }
     },
-    [onError],
+    [reportFailure],
   );
 
   /**
    * Перечитывает конец истории. С `wholeFeed` перечитывается вся показанная часть:
-   * так видны правки и удаления старых сообщений.
+   * так видны правки и удаления старых сообщений. С `isRepeat` о неудаче не сообщается:
+   * человек о ней уже знает.
    */
   const loadLatest = useCallback(
-    async (peer: string, wholeFeed = false): Promise<ClientDecryptedMessageItem | null> => {
+    async (
+      peer: string,
+      { wholeFeed = false, isRepeat = false }: LoadOptions = {},
+    ): Promise<ClientDecryptedMessageItem | null> => {
       if (!peer) return null;
       requestSeqRef.current += 1;
       const seq = requestSeqRef.current;
       const shown = feedRef.current.peer === peer ? feedRef.current.messages : EMPTY;
       const oldestShown = shown.find((m) => !isPendingId(m.message_id));
 
+      const noteFailure = (err: unknown) => {
+        onMissed(err);
+        if (!isRepeat) reportFailure(err);
+      };
+
       let collected = EMPTY;
       let cursor = "";
       for (let page = 0; page < MAX_PAGES; page += 1) {
-        const loaded = await fetchPage(peer, cursor, wholeFeed ? MAX_PAGE_SIZE : PAGE_SIZE);
+        const limit = wholeFeed ? MAX_PAGE_SIZE : PAGE_SIZE;
+        const loaded = await fetchPage(peer, { before: cursor, limit }, noteFailure);
         if (!loaded) return null;
         collected = [...loaded.messages, ...collected];
         cursor = loaded.olderCursor;
@@ -102,7 +127,7 @@ export function useChatHistory(
       });
       return collected.at(-1) ?? null;
     },
-    [activeUsername, fetchPage, updateFeed],
+    [activeUsername, fetchPage, onMissed, reportFailure, updateFeed],
   );
 
   /** Догружает старые страницы: одну либо все до сообщения `untilId`. */
@@ -115,7 +140,8 @@ export function useChatHistory(
         let collected = EMPTY;
         let cursor = olderCursor;
         for (let page = 0; page < MAX_PAGES; page += 1) {
-          const loaded = await fetchPage(peer, cursor, untilId ? MAX_PAGE_SIZE : PAGE_SIZE);
+          const limit = untilId ? MAX_PAGE_SIZE : PAGE_SIZE;
+          const loaded = await fetchPage(peer, { before: cursor, limit });
           if (!loaded) break;
           collected = [...loaded.messages, ...collected];
           cursor = loaded.olderCursor;

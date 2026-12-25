@@ -5,6 +5,7 @@ import type { ClientWireWsEvent } from "../../lib/protoWire";
 import { useChatHistory } from "./useChatHistory";
 import { useChatList } from "./useChatList";
 import { useMessageSending } from "./useMessageSending";
+import { useMissedUpdates } from "./useMissedUpdates";
 import { usePeerActivity } from "./usePeerActivity";
 import { useRealtimeSocket } from "./useRealtimeSocket";
 
@@ -17,8 +18,10 @@ export function useRealtimeChatSync(
   searchQuery: string,
   onError: (message: string) => void,
 ) {
-  const chatList = useChatList(activeUsername, selectedPeer, searchQuery);
-  const history = useChatHistory(activeUsername, selectedPeer, onError);
+  const catchUpRef = useRef<(isRepeat: boolean) => void>(() => undefined);
+  const noteMissed = useMissedUpdates(() => catchUpRef.current(true));
+  const chatList = useChatList(activeUsername, selectedPeer, searchQuery, noteMissed);
+  const history = useChatHistory(activeUsername, selectedPeer, onError, noteMissed);
   const activity = usePeerActivity();
   const selectedPeerRef = useRef(selectedPeer);
   const lastTypingSentRef = useRef(0);
@@ -30,8 +33,8 @@ export function useRealtimeChatSync(
 
   /** Обновляет открытый чат. Прочитанным он становится, только если вкладка на виду. */
   const syncOpenChat = useCallback(
-    async (peer: string, wholeFeed = false) => {
-      const last = await loadLatest(peer, wholeFeed);
+    async (peer: string, options: Parameters<typeof loadLatest>[1] = {}) => {
+      const last = await loadLatest(peer, options);
       const isIncoming = last !== null && last.sender_username !== activeUsername;
       if (!isIncoming || document.visibilityState !== "visible") return;
       markReadLocally(peer);
@@ -43,11 +46,12 @@ export function useRealtimeChatSync(
   );
 
   /** Часть событий потеряна: перечитывает список и открытый чат. */
-  const catchUp = () => {
+  const catchUp = (isRepeat = false) => {
     forgetScanned(selectedPeerRef.current);
     scheduleRefresh();
-    void syncOpenChat(selectedPeerRef.current, true);
+    void syncOpenChat(selectedPeerRef.current, { wholeFeed: true, isRepeat });
   };
+  catchUpRef.current = catchUp;
 
   const handleEvent = (event: ClientWireWsEvent) => {
     const other = event.sender === activeUsername ? event.recipient : event.sender;
@@ -67,7 +71,7 @@ export function useRealtimeChatSync(
         break;
       case "message_changed":
         forgetScanned(other);
-        if (isOpenChat) void syncOpenChat(other, true);
+        if (isOpenChat) void syncOpenChat(other, { wholeFeed: true });
         scheduleRefresh();
         break;
       case "read_receipt":
@@ -88,7 +92,7 @@ export function useRealtimeChatSync(
 
   const sendSignal = useRealtimeSocket({
     onEvent: handleEvent,
-    onReconnected: catchUp,
+    onReconnected: () => catchUp(),
   });
 
   useEffect(() => {
