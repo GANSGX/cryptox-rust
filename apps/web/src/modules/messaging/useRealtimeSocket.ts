@@ -6,15 +6,7 @@ import {
   encodeWsProtoEvent,
   type ClientWireWsEvent,
 } from "../../lib/protoWire";
-
-const MIN_RECONNECT_MS = 1_000;
-const MAX_RECONNECT_MS = 30_000;
-
-/** Задержка растет с каждой неудачей. Случайная доля разводит клиентов после перезапуска сервера. */
-function reconnectDelayMs(failures: number): number {
-  const base = Math.min(MAX_RECONNECT_MS, MIN_RECONNECT_MS * 2 ** Math.min(failures, 5));
-  return base * (0.5 + Math.random() / 2);
-}
+import { retryDelayMs } from "../../lib/retryDelay";
 
 export interface RealtimeSocketHandlers {
   onEvent: (event: ClientWireWsEvent) => void;
@@ -54,13 +46,19 @@ export function useRealtimeSocket(handlers: RealtimeSocketHandlers) {
         if (!isAlive) return;
         // Отказ в рукопожатии не виден из JS, поэтому истекшую сессию выявляет обычный запрос
         void callClientWireProtobuf({ op: ClientWireOp.GetState });
-        reconnectTimer = window.setTimeout(connect, reconnectDelayMs(failures));
+        reconnectTimer = window.setTimeout(connect, retryDelayMs(failures));
         failures += 1;
       };
     };
 
+    /** Прежнее соединение могло умереть вместе со старой сетью, а браузер заметит это не скоро. */
     const reconnectNow = () => {
-      if (socketRef.current?.readyState === WebSocket.CLOSED) connect();
+      const old = socketRef.current;
+      if (old) {
+        old.onopen = old.onmessage = old.onclose = null;
+        old.close();
+      }
+      connect();
     };
     connect();
     window.addEventListener("online", reconnectNow);

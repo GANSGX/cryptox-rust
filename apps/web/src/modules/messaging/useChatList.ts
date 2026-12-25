@@ -38,7 +38,12 @@ function mergeChats(known: PeersByName, chats: ClientDirectoryPeer[]): PeersByNa
   return next;
 }
 
-export function useChatList(activeUsername: string, selectedPeer: string, searchQuery: string) {
+export function useChatList(
+  activeUsername: string,
+  selectedPeer: string,
+  searchQuery: string,
+  onMissed: (err: unknown) => void,
+) {
   const [peers, setPeers] = useState<PeersByName>({});
   const [chatNames, setChatNames] = useState<string[]>([]);
   const [foundNames, setFoundNames] = useState<string[]>([]);
@@ -60,12 +65,12 @@ export function useChatList(activeUsername: string, selectedPeer: string, search
         const listed = chats.map((p) => p.username);
         return [...listed, ...prev.filter((name) => !listed.includes(name))];
       });
-    } catch {
-      // Список обновится со следующим событием или после восстановления связи
+    } catch (err) {
+      onMissed(err);
     } finally {
       setIsLoaded(true);
     }
-  }, []);
+  }, [onMissed]);
 
   const scheduleRefresh = useCallback(() => {
     window.clearTimeout(refreshTimerRef.current);

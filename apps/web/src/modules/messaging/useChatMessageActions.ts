@@ -132,7 +132,7 @@ export function useChatMessageActions({
     } catch (err) {
       onError(errorText(err, "Не удалось удалить сообщение"));
       // Сообщение осталось на сервере: возвращаем его в ленту
-      void sync.history.loadLatest(peer, true);
+      void sync.history.loadLatest(peer, { wholeFeed: true });
     }
   };
 
@@ -160,7 +160,7 @@ export function useChatMessageActions({
       setEditingMessage(target);
       setMessageInput(text);
     }
-    void sync.history.loadLatest(peer, true);
+    void sync.history.loadLatest(peer, { wholeFeed: true });
   };
 
   const submitNew = async (peer: string, text: string) => {

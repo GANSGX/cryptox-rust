@@ -84,6 +84,23 @@ test("история и файл загружаются после сбоя", as
   expect((await download(boris.page, /pismo\.txt/)).toString()).toBe("текст");
 });
 
+test("сообщение, не загрузившееся при живом соединении, приходит само", async () => {
+  await boris.openChat(anna);
+  await anna.send("Первое");
+  await expect(boris.message("Первое")).toBeVisible();
+
+  const repairHistory = await breakRequests(boris.page, ClientWireOp.FetchChatHistory);
+  const repairList = await breakRequests(boris.page, ClientWireOp.SearchDirectory);
+  await anna.send("Пропущенное");
+  await expect(boris.page.getByText(/Нет связи с сервером/).first()).toBeVisible();
+  await expect(boris.message("Пропущенное")).toHaveCount(0);
+  await repairHistory();
+  await repairList();
+  // Больше никто ничего не пишет: новых событий не будет
+  await expect(boris.message("Пропущенное")).toBeVisible();
+  await expect(boris.page.getByRole("button", { name: /Анна.*Пропущенное/ })).toBeVisible();
+});
+
 test("текст копируется, меню у голосового короче", async () => {
   await anna.context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await anna.send("Адрес: Лесная, 7");
@@ -130,4 +147,24 @@ test("после обрыва живого соединения приложен
   isDown = false;
   await expect(vera.message("Пока тебя не было")).toBeVisible();
   expect(sockets.length).toBe(before + 1);
+});
+
+test("после смены сети приложение не ждёт умершее соединение", async ({ browser }) => {
+  const vera = await Person.register(browser, "Вера");
+  let isOldNetwork = true;
+  await vera.page.routeWebSocket(/\/ws$/, (socket) => {
+    // Соединение прежней сети выглядит открытым, но события по нему не идут
+    if (isOldNetwork) socket.onMessage(() => undefined);
+    else socket.connectToServer();
+  });
+  await vera.page.reload();
+  await vera.expectSignedIn();
+  await vera.openChat(anna);
+  await anna.openChat(vera);
+  await anna.send("Из другой сети");
+  await vera.page.waitForTimeout(1_000);
+  await expect(vera.message("Из другой сети")).toHaveCount(0);
+  isOldNetwork = false;
+  await vera.page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(vera.message("Из другой сети")).toBeVisible();
 });

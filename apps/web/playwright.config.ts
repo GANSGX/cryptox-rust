@@ -74,8 +74,6 @@ export default defineConfig({
       use: devices["Desktop Safari"],
       // Рисует на процессоре: рядом со вторым окном не успевает
       workers: 1,
-      // В Windows один щелчок занимает у неё до 17 секунд
-      timeout: 300_000,
     },
   ],
   webServer: withCoverage ? [backend, observer, sources] : [backend, observer],

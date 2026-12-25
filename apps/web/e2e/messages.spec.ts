@@ -106,6 +106,8 @@ test("новое сообщение не сбивает чтение стары�
 });
 
 test("собеседник виден в сети, пока печатает и пока открыт чат", async () => {
+  // Часы Бориса стоят: для приложения он печатает в тот же миг, что и отправил сообщение
+  await boris.page.clock.setFixedTime(new Date());
   await Person.greet(anna, boris);
   await boris.messageInput.pressSequentially("печатаю", { delay: 60 });
   await expect(anna.page.getByText(/печатает/).first()).toBeVisible();
