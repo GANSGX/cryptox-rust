@@ -110,8 +110,7 @@ async fn public_status(State(watcher): Shared) -> Json<Value> {
 }
 
 async fn overview(State(watcher): Shared) -> Json<Value> {
-    // Файл в пару строк, ради него отдельный поток не нужен
-    let checks = std::fs::read(&watcher.config.checks).ok();
+    let checks = tokio::fs::read(&watcher.config.checks).await.ok();
     let checks: Option<Value> = checks.and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let latest = watcher.latest();
     let is_fresh = crate::now_ms().saturating_sub(latest.checked_ms) < STALE_AFTER_MS;

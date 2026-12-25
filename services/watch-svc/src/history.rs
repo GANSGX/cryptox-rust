@@ -39,7 +39,7 @@ pub fn uptime(days: impl IntoIterator<Item = Day>) -> Option<f64> {
         measured += f64::from(day.measured());
         lost += f64::from(day.down) + 0.3 * f64::from(day.degraded);
     }
-    (measured > 0.0).then(|| 100.0 * (1.0 - lost / measured))
+    (measured > 0.0).then_some(100.0 * (1.0 - lost / measured))
 }
 
 pub struct History {

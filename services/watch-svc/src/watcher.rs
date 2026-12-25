@@ -214,7 +214,7 @@ fn numbers(now_ms: u64, judge: &Judge, metrics: Option<&Metrics>) -> Numbers {
     Numbers {
         online: metrics.value("cryptox_open_sockets"),
         accounts: metrics.value("cryptox_accounts"),
-        messages_per_minute: (minutes > 0.0).then(|| sent.done as f64 / minutes),
+        messages_per_minute: (minutes > 0.0).then_some(sent.done as f64 / minutes),
         latency_ms: judge.latency_ms(),
         failed_percent: (all.attempts() > 0)
             .then(|| 100.0 * all.failed as f64 / all.attempts() as f64),
