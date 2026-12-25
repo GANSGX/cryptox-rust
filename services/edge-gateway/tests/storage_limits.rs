@@ -13,7 +13,6 @@ use cryptox_keylog::AuditedLog;
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, KeyLogAuditProto, UserId};
 use cryptox_storage::{EncryptedStorageEngine, NewChunk};
 use edge_gateway::hex::to_hex;
-use std::time::Duration;
 
 async fn put(srv: &TestServer, user: &str, id: [u8; 16], index: u32, len: usize) -> String {
     let resp = srv
@@ -96,13 +95,11 @@ async fn abandoned_uploads_disappear_and_personal_lists_survive_a_restart() {
 
     let srv = start_at(&db).await;
     let exists = |id| srv.state.storage.get_media(tenant, id).unwrap().is_some();
-    for _ in 0..100 {
-        if !exists(old) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(!exists(old), "брошенная загрузка осталась на диске");
+    common::wait::wait_for(
+        "брошенная загрузка удалена с диска",
+        || (!exists(old)).then_some(()),
+    )
+    .await;
     assert!(exists(fresh), "свежую загрузку еще могут закончить");
 
     for user in ["anna", "boris"] {

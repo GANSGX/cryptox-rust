@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod device;
 pub mod services;
+pub mod wait;
 
 use cryptox_e2ee::AccountKeys;
 use cryptox_proto::{
@@ -244,13 +245,10 @@ impl TestServer {
         let state = Arc::downgrade(&self.state);
         drop(self.state);
         drop(self.accounts);
-        for _ in 0..200 {
-            if state.strong_count() == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("сервер не освободил базу");
+        wait::wait_for("сервер освободит базу", || {
+            (state.strong_count() == 0).then_some(())
+        })
+        .await;
     }
 
     /// Открывает WebSocket. Возвращает строку статуса и сокет.

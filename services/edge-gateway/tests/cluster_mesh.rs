@@ -74,12 +74,10 @@ async fn messages_travel_between_nodes_and_intruders_are_blocked() {
         .await
         .unwrap();
     stream.write_all(&forged).await.unwrap();
-    for _ in 0..100 {
-        if gateway.zero_trust_intrusions_blocked() > 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    common::wait::wait_for("подделка замечена", || {
+        (gateway.zero_trust_intrusions_blocked() > 0).then_some(())
+    })
+    .await;
     assert_eq!(gateway.zero_trust_intrusions_blocked(), 1);
 
     // Повтор перехваченного пакета и пакет с чужим временем
