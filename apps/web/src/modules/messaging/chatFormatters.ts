@@ -76,6 +76,22 @@ export function stripVoiceEmojiPrefix(text: string): string {
   return text.replace(/^🎤\s*/, "");
 }
 
+/** Название фото, видео или гифки вместо имени файла. */
+function mediaLabel(msg: ClientDecryptedMessageItem): string | null {
+  if (msg.attachment_kind === "animation") return "GIF";
+  if (msg.attachment_kind === "photo") {
+    return msg.attachment_mime_type === "image/gif" ? "GIF" : "Фото";
+  }
+  if (msg.attachment_kind === "video") return "Видео";
+  return null;
+}
+
+/** Рисуется ли вложение картинкой, а не строкой с именем файла. */
+export function isVisualMedia(msg: ClientDecryptedMessageItem): boolean {
+  const kind = msg.attachment_media_id ? msg.attachment_kind : undefined;
+  return kind === "photo" || kind === "video" || kind === "animation";
+}
+
 export function formatMessageSummaryLabel(
   msg: ClientDecryptedMessageItem
 ): string {
@@ -84,10 +100,7 @@ export function formatMessageSummaryLabel(
   }
   if (msg.attachment_media_id) {
     const caption = msg.decrypted_text.trim();
-    if (msg.attachment_kind === "photo") {
-      return caption ? `Фото · ${caption}` : "Фото";
-    }
-    const baseName = msg.attachment_file_name || "Файл";
+    const baseName = mediaLabel(msg) ?? (msg.attachment_file_name || "Файл");
     return caption ? `${baseName} · ${caption}` : baseName;
   }
   return stripVoiceEmojiPrefix(msg.decrypted_text);

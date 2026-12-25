@@ -4,7 +4,7 @@ import { useNotice } from "../../lib/useNotice";
 import { cn } from "../../lib/utils";
 import { AttachmentNotices } from "../attachments/AttachmentNotices";
 import { AttachmentPreviewModal } from "../attachments/AttachmentPreviewModal";
-import { ImageLightbox, type LightboxState } from "../attachments/ImageLightbox";
+import { MediaLightbox, type LightboxState } from "../attachments/MediaLightbox";
 import { useAttachmentComposer } from "../attachments/useAttachmentComposer";
 import { useAttachmentDropPaste } from "../attachments/useAttachmentDropPaste";
 import { useAttachmentSender } from "../attachments/useAttachmentSender";
@@ -364,7 +364,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
         onSend={attachmentComposer.confirmCurrent}
       />
 
-      <ImageLightbox state={lightboxState} onClose={() => setLightboxState(null)} />
+      <MediaLightbox state={lightboxState} onClose={() => setLightboxState(null)} />
     </div>
   );
 };

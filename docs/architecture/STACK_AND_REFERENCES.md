@@ -37,7 +37,7 @@
 
 ## 4. Веб-приложение
 
-React 19, TypeScript, Tailwind CSS 4, Framer Motion, `pbf` для Protobuf. Vite собирает всё в один файл, который встроен в сервер. Шифрование написано на Rust и собрано в WebAssembly.
+React 19, TypeScript, Tailwind CSS 4, Framer Motion, `pbf` для Protobuf, Mediabunny (лицензия MPL-2.0) для обработки видео. Vite собирает всё в один файл, который встроен в сервер. Шифрование написано на Rust и собрано в WebAssembly.
 
 ## 5. От чего отказались
 

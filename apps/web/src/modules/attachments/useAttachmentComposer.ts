@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { ATTACHMENT_MAX_BYTES } from "../../lib/e2ee/media";
 import { stageAttachmentFile, type PendingAttachment } from "./attachmentUtils";
 
 export function useAttachmentComposer(
@@ -45,10 +46,15 @@ export function useAttachmentComposer(
   };
 
   const toggleCurrentAsDocument = () => {
+    const att = queue[0];
+    if (att && att.kind !== "document" && att.file.size > ATTACHMENT_MAX_BYTES) {
+      showNotice(`Файл «${att.file.name}» больше 50 МБ`);
+      return;
+    }
     setQueue((prev) =>
-      prev.map((att, idx) => {
-        if (idx !== 0 || !att.isImage) return att;
-        return { ...att, kind: att.kind === "photo" ? "document" : "photo" };
+      prev.map((item, idx) => {
+        if (idx !== 0 || !item.mediaKind) return item;
+        return { ...item, kind: item.kind === "document" ? item.mediaKind : "document" };
       }),
     );
   };

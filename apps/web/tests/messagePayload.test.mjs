@@ -27,3 +27,15 @@ test("опасный тип файла заменяется безопасным
   assert.equal(mime("image/svg+xml"), "application/octet-stream");
   assert.equal(mime("text/html"), "application/octet-stream");
 });
+
+test("вид вложения и тип файла должны подходить друг другу", () => {
+  const pair = (kind, mime) => {
+    const got = received({ attachment_kind: kind, attachment_mime_type: mime });
+    return [got.attachment_kind, got.attachment_mime_type];
+  };
+  assert.deepEqual(pair("video", "video/mp4"), ["video", "video/mp4"]);
+  assert.deepEqual(pair("animation", "video/mp4"), ["animation", "video/mp4"]);
+  assert.deepEqual(pair("video", "text/html"), ["video", "application/octet-stream"]);
+  assert.deepEqual(pair("document", "video/mp4"), ["document", "application/octet-stream"]);
+  assert.deepEqual(pair("script", "text/html"), ["document", "application/octet-stream"]);
+});

@@ -2,7 +2,10 @@ import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { FileText, X } from "lucide-react";
 import { cn } from "../../lib/utils";
+import type { AttachmentKind } from "../../lib/protoWire";
 import { formatFileSize, type PendingAttachment } from "./attachmentUtils";
+import { LoopingVideo } from "./LoopingVideo";
+import { VideoPlayer } from "./VideoPlayer";
 
 export interface AttachmentPreviewModalProps {
   isDark: boolean;
@@ -18,6 +21,12 @@ interface PreviewDialogProps extends Omit<AttachmentPreviewModalProps, "attachme
   attachment: PendingAttachment;
 }
 
+const TITLES: Partial<Record<AttachmentKind, string>> = {
+  photo: "Отправить фото",
+  video: "Отправить видео",
+  animation: "Отправить видео",
+};
+
 const PANEL_SPRING = { type: "spring" as const, stiffness: 460, damping: 32, mass: 0.7 };
 
 const PreviewDialog: React.FC<PreviewDialogProps> = ({
@@ -30,8 +39,10 @@ const PreviewDialog: React.FC<PreviewDialogProps> = ({
   onSend,
 }) => {
   const [caption, setCaption] = useState("");
-  const isPhoto = attachment.kind === "photo" && attachment.previewUrl !== null;
-  const title = isPhoto ? "Отправить фото" : "Отправить файл";
+  const { kind, mediaKind } = attachment;
+  const previewUrl = attachment.previewUrl ?? undefined;
+  const title = TITLES[kind] ?? "Отправить файл";
+  const mediaLabel = mediaKind === "photo" ? "Как фото" : "Как видео";
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -91,26 +102,42 @@ const PreviewDialog: React.FC<PreviewDialogProps> = ({
               {queueLength > 1 ? ` · ещё ${queueLength - 1}` : ""}
             </p>
           </div>
-          {attachment.isImage && (
+          {mediaKind && (
             <button
               type="button"
               onClick={onToggleAsDocument}
               className="rounded-full px-3 py-1.5 text-[12.5px] font-semibold text-sky-400 transition-colors hover:bg-sky-500/10 cursor-pointer"
             >
-              {isPhoto ? "Как файл" : "Как фото"}
+              {kind === "document" ? mediaLabel : "Как файл"}
             </button>
           )}
         </div>
 
         <div className="px-4 pb-3">
-          {isPhoto ? (
+          {kind === "photo" && (
             <img
-              src={attachment.previewUrl ?? undefined}
+              src={previewUrl}
               alt={attachment.file.name}
               draggable={false}
               className="max-h-[52vh] w-full rounded-2xl bg-black/30 object-contain"
             />
-          ) : (
+          )}
+          {kind === "video" && previewUrl && (
+            <VideoPlayer
+              url={previewUrl}
+              label={attachment.file.name}
+              className="rounded-2xl"
+              videoClassName="max-h-[52vh] w-full"
+            />
+          )}
+          {kind === "animation" && previewUrl && (
+            <LoopingVideo
+              url={previewUrl}
+              label={attachment.file.name}
+              className="max-h-[52vh] w-full rounded-2xl bg-black/30 object-contain"
+            />
+          )}
+          {kind === "document" && (
             <div
               className={cn(
                 "flex items-center gap-3.5 rounded-2xl p-3.5",

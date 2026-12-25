@@ -1,16 +1,28 @@
 import React, { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Download, X } from "lucide-react";
+import { cn } from "../../lib/utils";
+import { LoopingVideo } from "./LoopingVideo";
+import { VideoPlayer } from "./VideoPlayer";
 
 export interface LightboxState {
   url: string;
   fileName: string;
+  kind: "photo" | "video" | "animation";
 }
 
-export interface ImageLightboxProps {
+export interface MediaLightboxProps {
   state: LightboxState | null;
   onClose: () => void;
 }
+
+const FRAME_CLASSES = "relative z-[1] max-h-[92vh] max-w-[94vw] rounded-lg shadow-2xl";
+const FRAME_MOTION = {
+  initial: { opacity: 0, scale: 0.9 },
+  animate: { opacity: 1, scale: 1 },
+  exit: { opacity: 0, scale: 0.94 },
+  transition: { type: "spring" as const, stiffness: 380, damping: 32, mass: 0.75 },
+};
 
 const LightboxContent: React.FC<{ state: LightboxState; onClose: () => void }> = ({
   state,
@@ -62,21 +74,41 @@ const LightboxContent: React.FC<{ state: LightboxState; onClose: () => void }> =
         </button>
       </div>
 
-      <motion.img
-        src={state.url}
-        alt={state.fileName}
-        draggable={false}
-        initial={{ opacity: 0, scale: 0.9 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.94 }}
-        transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.75 }}
-        className="pointer-events-none relative z-[1] max-h-[92vh] max-w-[94vw] select-none rounded-lg object-contain shadow-2xl"
-      />
+      {state.kind === "photo" && (
+        <motion.img
+          {...FRAME_MOTION}
+          src={state.url}
+          alt={state.fileName}
+          draggable={false}
+          className={cn(FRAME_CLASSES, "pointer-events-none select-none object-contain")}
+        />
+      )}
+      {state.kind === "video" && (
+        <motion.div {...FRAME_MOTION} className={cn(FRAME_CLASSES, "overflow-hidden")}>
+          <VideoPlayer
+            url={state.url}
+            label={state.fileName}
+            autoPlay
+            hasHotkeys
+            className="min-w-[min(320px,94vw)]"
+            videoClassName="max-h-[92vh] max-w-[94vw]"
+          />
+        </motion.div>
+      )}
+      {state.kind === "animation" && (
+        <motion.div {...FRAME_MOTION} className={cn(FRAME_CLASSES, "overflow-hidden")}>
+          <LoopingVideo
+            url={state.url}
+            label={state.fileName}
+            className="max-h-[92vh] max-w-[94vw] object-contain"
+          />
+        </motion.div>
+      )}
     </motion.div>
   );
 };
 
-export const ImageLightbox: React.FC<ImageLightboxProps> = ({ state, onClose }) => (
+export const MediaLightbox: React.FC<MediaLightboxProps> = ({ state, onClose }) => (
   <AnimatePresence>
     {state && <LightboxContent key={state.url} state={state} onClose={onClose} />}
   </AnimatePresence>
