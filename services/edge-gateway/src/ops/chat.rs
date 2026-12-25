@@ -56,7 +56,8 @@ impl Chat {
     pub fn check_stranger(&self, state: &GatewayState) -> Result<(), String> {
         let (sender, recipient) = (&self.caller.username, &self.peer.username);
         let now_ms = GatewayState::now_ms();
-        if !self.caller.has_partner(recipient) && !state.limits.allow_new_chat(sender, now_ms) {
+        let allow = || state.limits.allow_new_chat(sender, now_ms);
+        if !self.caller.may_write_to(recipient, allow) {
             return Err("Слишком много новых чатов за час. Попробуйте позже".to_string());
         }
         if !self.peer.has_written_to(sender)
