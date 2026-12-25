@@ -66,6 +66,8 @@ export function useRealtimeChatSync(
       case "new_message":
         forgetScanned(other);
         activity.clearActivity(event.sender);
+        // Своё сообщение погасило надпись «печатает» у собеседника: следующий сигнал нужен сразу
+        if (event.sender === activeUsername) lastTypingSentRef.current = 0;
         if (isOpenChat) void syncOpenChat(other);
         scheduleRefresh();
         break;
