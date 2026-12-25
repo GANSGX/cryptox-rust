@@ -13,6 +13,7 @@
 //! каталог только дополняется.
 
 mod audit;
+mod checkpoints;
 mod error;
 mod head;
 mod restores;
