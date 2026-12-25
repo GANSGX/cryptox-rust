@@ -43,30 +43,32 @@ async function watch(page: Page): Promise<void> {
   await measure(page);
 }
 
-/** Записывает, какие строки приложения выполнились в каждом окне сценария. */
-export const test = base.extend<{ measured: undefined }>({
-  measured: [
+/** Окно, в котором записывается, какие строки приложения выполнились. */
+function measured(context: BrowserContext): BrowserContext {
+  const [newPage, close] = [context.newPage.bind(context), context.close.bind(context)];
+  context.newPage = async () => {
+    const page = await newPage();
+    await watch(page);
+    return page;
+  };
+  context.close = async (reason) => {
+    await collect(context.pages());
+    await close(reason);
+  };
+  return context;
+}
+
+/** Закрывает за сценарием все его окна. Сам Playwright этого не делает, и к тридцатому кончается память. */
+export const test = base.extend<{ tidy: undefined }>({
+  tidy: [
     async ({ browser }, use) => {
-      if (!process.env.CRYPTOX_COVERAGE) {
-        await use(undefined);
-        return;
-      }
       const open = new Set<BrowserContext>();
       const newContext = browser.newContext.bind(browser);
       browser.newContext = async (options) => {
         const context = await newContext(options);
-        const [newPage, close] = [context.newPage.bind(context), context.close.bind(context)];
-        context.newPage = async () => {
-          const page = await newPage();
-          await watch(page);
-          return page;
-        };
-        context.close = async (reason) => {
-          if (open.delete(context)) await collect(context.pages());
-          await close(reason);
-        };
         open.add(context);
-        return context;
+        context.on("close", () => open.delete(context));
+        return process.env.CRYPTOX_COVERAGE ? measured(context) : context;
       };
       await use(undefined);
       await Promise.all([...open].map((context) => context.close()));
