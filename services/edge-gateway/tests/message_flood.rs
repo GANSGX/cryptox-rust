@@ -78,6 +78,29 @@ async fn edits_from_a_stranger_are_limited_like_messages() {
     assert!((90..125).contains(&accepted), "принято {accepted}");
 }
 
+/// Первые сообщения приходят вместе, пока ни одно еще не записано.
+#[tokio::test]
+async fn one_new_person_is_counted_once() {
+    let srv = start().await;
+    for name in ["anna", "mallory"] {
+        srv.register(name).await;
+    }
+    let mallory = srv.state.account("mallory").unwrap();
+    assert!(!mallory.may_write_to("anna", || false));
+    let mut asked = 0;
+    for _ in 0..100 {
+        let allow = || {
+            asked += 1;
+            true
+        };
+        assert!(mallory.may_write_to("anna", allow));
+    }
+    assert_eq!(asked, 1);
+    assert!(!mallory.may_write_to("vera", || false));
+    srv.send("mallory", "anna", "привет").await;
+    assert!(mallory.may_write_to("anna", || false));
+}
+
 #[tokio::test]
 async fn one_account_cannot_write_to_everyone() {
     let srv = start().await;

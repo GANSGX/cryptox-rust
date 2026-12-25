@@ -4,7 +4,7 @@ use super::{GatewayState, account_keys::saved_chain};
 use cryptox_e2ee::KeyChain;
 use cryptox_proto::{DeviceId, PersistedUserAccountProto, SignedSessionToken, UserId};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
 };
 
@@ -21,6 +21,8 @@ pub struct Account {
     service_token: RwLock<SignedSessionToken>,
     /// Люди, с которыми есть переписка, и писал ли им владелец сам.
     partners: RwLock<BTreeMap<String, bool>>,
+    /// Новые собеседники, первое сообщение которым еще записывается.
+    starting: Mutex<BTreeSet<String>>,
     /// То же, что лежит на диске. Меняется через `GatewayState::replace_keys`.
     record: Mutex<PersistedUserAccountProto>,
 }
@@ -37,6 +39,7 @@ impl Account {
             keys: RwLock::new(saved_chain(&record)?),
             service_token: RwLock::new(token),
             partners: RwLock::default(),
+            starting: Mutex::default(),
             record: Mutex::new(record),
         })
     }
@@ -85,6 +88,30 @@ impl Account {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         *partners.entry(username.to_string()).or_default() |= has_written;
+        drop(partners);
+        self.lock_starting().remove(username);
+    }
+
+    fn lock_starting(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.starting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Можно ли писать этому человеку. `allow` спрашивают один раз на нового собеседника, даже
+    /// если первые сообщения ему пришли одновременно.
+    pub fn may_write_to(&self, username: &str, allow: impl FnOnce() -> bool) -> bool {
+        if self.has_partner(username) {
+            return true;
+        }
+        let mut starting = self.lock_starting();
+        // Пока ждали очереди, первое сообщение могло уже записаться
+        if starting.contains(username) || self.has_partner(username) {
+            return true;
+        }
+        let is_allowed = allow();
+        if is_allowed {
+            starting.insert(username.to_string());
+        }
+        is_allowed
     }
 
     /// Текущий внутренний токен для вызовов сервисов.
