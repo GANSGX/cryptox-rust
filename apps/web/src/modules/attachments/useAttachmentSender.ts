@@ -10,7 +10,10 @@ import {
   registerLocalAttachmentBlob,
   uploadAttachmentFile,
 } from "./attachmentTransfer";
-import type { PendingAttachment } from "./attachmentUtils";
+import { prepareAttachment, type PendingAttachment } from "./attachmentUtils";
+
+/** Какая доля кольца загрузки отведена на обработку видео. */
+const VIDEO_PREPARE_SHARE = 0.5;
 
 export interface UseAttachmentSenderParams {
   activeUsername: string;
@@ -18,6 +21,15 @@ export interface UseAttachmentSenderParams {
   replyingToMessage: ClientDecryptedMessageItem | null;
   onClearReplying: () => void;
   sending: MessageSending;
+}
+
+function describeFile(file: File) {
+  return {
+    attachment_file_name: file.name,
+    attachment_mime_type: file.type || "application/octet-stream",
+    attachment_total_bytes: file.size,
+    attachment_total_chunks: countAttachmentChunks(file.size),
+  };
 }
 
 export function useAttachmentSender({
@@ -48,10 +60,8 @@ export function useAttachmentSender({
 
       const media = newMediaSecret();
       const { mediaId } = media;
-      const file = att.file;
-      const isPhoto = att.kind === "photo";
-      const mimeType = file.type || "application/octet-stream";
-      const totalChunks = countAttachmentChunks(file.size);
+      const isMedia = att.kind !== "document";
+      const prepareShare = isMedia && att.kind !== "photo" ? VIDEO_PREPARE_SHARE : 0;
       const text = caption.trim();
 
       const reply = replyingToMessage;
@@ -61,15 +71,13 @@ export function useAttachmentSender({
         attachment_media_id: mediaId,
         attachment_media_key: media.mediaKey,
         attachment_kind: att.kind,
-        attachment_file_name: file.name,
-        attachment_mime_type: mimeType,
-        attachment_total_bytes: file.size,
-        attachment_total_chunks: totalChunks,
-        attachment_width: isPhoto ? att.width : 0,
-        attachment_height: isPhoto ? att.height : 0,
-        attachment_thumb_jpeg: isPhoto ? att.thumbJpeg : undefined,
+        ...describeFile(att.file),
+        attachment_width: isMedia ? att.width : 0,
+        attachment_height: isMedia ? att.height : 0,
+        attachment_duration_ms: isMedia ? att.durationMs : 0,
+        attachment_thumb_jpeg: isMedia ? att.thumbJpeg : undefined,
       };
-      registerLocalAttachmentBlob(mediaId, file);
+      registerLocalAttachmentBlob(mediaId, att.file);
       const pending = createPendingMessage(activeUsername, reply, {
         decrypted_text: text,
         ...attachment,
@@ -78,11 +86,19 @@ export function useAttachmentSender({
       setProgressFor(mediaId, 0);
 
       try {
-        await uploadAttachmentFile(file, media, (ratio) => setProgressFor(mediaId, ratio));
+        const ready = await prepareAttachment(att, (ratio) =>
+          setProgressFor(mediaId, ratio * prepareShare),
+        );
+        await uploadAttachmentFile(ready.file, media, (ratio) =>
+          setProgressFor(mediaId, prepareShare + ratio * (1 - prepareShare)),
+        );
         await sendMessage(peer, {
           decrypted_text: text,
           ...replyFields(reply),
           ...attachment,
+          ...describeFile(ready.file),
+          attachment_width: ready.width,
+          attachment_height: ready.height,
         });
         sending.finishSending(peer, pending.message_id);
       } catch (err) {

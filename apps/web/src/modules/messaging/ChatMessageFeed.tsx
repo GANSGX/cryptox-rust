@@ -4,7 +4,7 @@ import { Check, CheckCheck, ChevronDown } from "lucide-react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
 import { AttachmentBubbleContent } from "../attachments/AttachmentBubbleContent";
-import { type LightboxState } from "../attachments/ImageLightbox";
+import { type LightboxState } from "../attachments/MediaLightbox";
 import { VoiceMessageBubblePlayer } from "../voice/VoiceMessageBubblePlayer";
 import {
   formatDateSeparatorLabel,
@@ -12,6 +12,7 @@ import {
   getBubbleShapeClasses,
   isGroupedWithAdjacent,
   isSameCalendarDay,
+  isVisualMedia,
 } from "./chatFormatters";
 import { isPendingId } from "./messageList";
 import { ReplyQuote } from "./ReplyQuote";
@@ -65,10 +66,7 @@ function getBubbleSurfaceClasses(isMine: boolean, isDark: boolean): string {
 }
 
 function getBubblePaddingClasses(msg: ClientDecryptedMessageItem): string {
-  if (msg.attachment_media_id && msg.attachment_kind === "photo") {
-    return "p-1";
-  }
-  return "px-4 py-2";
+  return isVisualMedia(msg) ? "p-1" : "px-4 py-2";
 }
 
 export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
@@ -127,9 +125,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
           const isLastInGroup = !isGroupedWithAdjacent(m, nextMsg);
           const bubbleShape = getBubbleShapeClasses(isMine, isFirstInGroup, isLastInGroup);
           const isHighlighted = highlightedMessageId === m.message_id;
-          const isPhotoBubble = Boolean(
-            m.attachment_media_id && m.attachment_kind === "photo",
-          );
+          const isMediaBubble = isVisualMedia(m);
 
           return (
             <React.Fragment key={m.message_id}>
@@ -175,7 +171,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                   )}
                 >
                   {m.reply_to_text && (
-                    <div className={cn(isPhotoBubble && "px-2 pt-1.5")}>
+                    <div className={cn(isMediaBubble && "px-2 pt-1.5")}>
                       <ReplyQuote
                         message={m}
                         loadedMessages={messages}

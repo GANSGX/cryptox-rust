@@ -87,7 +87,7 @@ export const AttachMenuButton: React.FC<AttachMenuButtonProps> = ({
       <input
         ref={photoInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         multiple
         className="hidden"
         onChange={(e) => handlePicked(e, false)}
@@ -131,7 +131,7 @@ export const AttachMenuButton: React.FC<AttachMenuButtonProps> = ({
                   onClick={() => photoInputRef.current?.click()}
                 >
                   <ImageIcon className="h-5 w-5 text-sky-400" />
-                  <span>Фото</span>
+                  <span>Фото или видео</span>
                 </button>
                 <button
                   type="button"

@@ -1,28 +1,55 @@
 import { ATTACHMENT_MAX_BYTES } from "../../lib/e2ee/media";
+import { ClientError } from "../../lib/errors";
 import type { AttachmentKind } from "../../lib/protoWire";
+import { cleanHeic } from "./heicMetadata";
+import { inspectPhoto, preparePhoto, type PreparedMedia } from "./photoPrep";
+import { cleanUnplayableVideo, inspectVideo, isAnimation, prepareVideo } from "./videoPrep";
 
 export interface PendingAttachment {
   id: string;
   file: File;
-  /** Выбранный способ отправки: «Фото» (со сжатым превью) или «Файл» (как есть). */
+  /** Выбранный способ отправки: фото и видео обрабатываются, файл уходит как есть. */
   kind: AttachmentKind;
-  /** `true`, если файл — растровое изображение и его можно отправить как фото. */
-  isImage: boolean;
+  /** Чем файл станет, если отправить его не как документ. `null`: только документ. */
+  mediaKind: AttachmentKind | null;
+  /** Уйдет ли документ нетронутым. Иначе из него убираются скрытые данные. */
+  isOriginal: boolean;
   previewUrl: string | null;
   width: number;
   height: number;
+  durationMs: number;
   thumbJpeg: Uint8Array;
 }
+
+/** То, что видно о фото или видео до отправки. */
+type MediaPreview = Pick<
+  PendingAttachment,
+  "mediaKind" | "width" | "height" | "durationMs" | "thumbJpeg"
+>;
 
 export type StageResult =
   | { ok: true; item: PendingAttachment }
   | { ok: false; reason: string };
 
-const THUMB_MAX_SIDE = 40;
-const EMPTY_BYTES = new Uint8Array(0);
+const NO_PREVIEW: MediaPreview = {
+  mediaKind: null,
+  width: 0,
+  height: 0,
+  durationMs: 0,
+  thumbJpeg: new Uint8Array(0),
+};
 
 export function isPhotoFile(file: File): boolean {
   return file.type.startsWith("image/") && file.type !== "image/svg+xml";
+}
+
+/** Система не всегда сообщает тип файла, тогда выручает расширение. */
+function isVideoFile(file: File): boolean {
+  return file.type.startsWith("video/") || /\.(mp4|m4v|mov|3gp|webm|mkv)$/i.test(file.name);
+}
+
+function isHeicFile(file: File): boolean {
+  return /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name);
 }
 
 export function formatFileSize(bytes: number): string {
@@ -40,35 +67,19 @@ export function getFileExtension(name: string): string {
   return name.slice(dot + 1).toUpperCase();
 }
 
-async function renderThumbJpeg(bitmap: ImageBitmap): Promise<Uint8Array> {
-  const scale = Math.min(1, THUMB_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  const w = Math.max(1, Math.round(bitmap.width * scale));
-  const h = Math.max(1, Math.round(bitmap.height * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return EMPTY_BYTES;
-  ctx.drawImage(bitmap, 0, 0, w, h);
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/jpeg", 0.55),
-  );
-  if (!blob) return EMPTY_BYTES;
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
-async function analyzeImage(
-  file: File,
-): Promise<{ width: number; height: number; thumb: Uint8Array }> {
-  try {
-    const bitmap = await createImageBitmap(file);
-    const thumb = await renderThumbJpeg(bitmap);
-    const result = { width: bitmap.width, height: bitmap.height, thumb };
-    bitmap.close();
-    return result;
-  } catch {
-    return { width: 0, height: 0, thumb: EMPTY_BYTES };
+/** Разбирает фото или видео. Если браузер с ним не справился, файл уйдет документом. */
+async function previewMedia(file: File): Promise<MediaPreview | "too_long"> {
+  if (isPhotoFile(file)) {
+    const photo = await inspectPhoto(file);
+    return photo ? { ...NO_PREVIEW, ...photo, mediaKind: "photo" } : NO_PREVIEW;
   }
+  if (!isVideoFile(file)) return NO_PREVIEW;
+  const check = await inspectVideo(file);
+  if (check.status === "too_long") return "too_long";
+  if (check.status === "unsupported") return NO_PREVIEW;
+  const { width, height, durationMs, posterJpeg } = check.info;
+  const mediaKind = isAnimation(check.info, file.size) ? "animation" : "video";
+  return { mediaKind, width, height, durationMs, thumbJpeg: posterJpeg };
 }
 
 export async function stageAttachmentFile(
@@ -78,42 +89,51 @@ export async function stageAttachmentFile(
   if (file.size === 0) {
     return { ok: false, reason: `Файл «${file.name}» пустой` };
   }
-  if (file.size > ATTACHMENT_MAX_BYTES) {
-    return { ok: false, reason: `Файл «${file.name}» больше 50 МБ` };
-  }
+  const tooLarge: StageResult = { ok: false, reason: `Файл «${file.name}» больше 50 МБ` };
+  const isTooLarge = file.size > ATTACHMENT_MAX_BYTES;
+  if (isTooLarge && forceDocument) return tooLarge;
 
+  const preview = await previewMedia(file);
+  if (preview === "too_long") return tooLarge;
+  // Большое видео уменьшится перед отправкой, остальное ушло бы как есть
+  const willShrink = preview.mediaKind === "video";
+  if (isTooLarge && !willShrink) return tooLarge;
+
+  const { mediaKind } = preview;
+  const kind = forceDocument || !mediaKind ? "document" : mediaKind;
   const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const isImage = isPhotoFile(file);
-  if (!isImage) {
-    return {
-      ok: true,
-      item: {
-        id,
-        file,
-        kind: "document",
-        isImage: false,
-        previewUrl: null,
-        width: 0,
-        height: 0,
-        thumbJpeg: EMPTY_BYTES,
-      },
-    };
-  }
+  const previewUrl = mediaKind ? URL.createObjectURL(file) : null;
+  // Человек отправлял фото или видео, а файлом оно стало только из-за возможностей браузера
+  const isOriginal = forceDocument || mediaKind !== null;
+  return { ok: true, item: { ...preview, id, file, kind, isOriginal, previewUrl } };
+}
 
-  const meta = await analyzeImage(file);
-  return {
-    ok: true,
-    item: {
-      id,
-      file,
-      kind: forceDocument ? "document" : "photo",
-      isImage: true,
-      previewUrl: URL.createObjectURL(file),
-      width: meta.width,
-      height: meta.height,
-      thumbJpeg: meta.thumb,
-    },
-  };
+/** Убирает скрытые данные из фото и видео, которые браузер не умеет показывать. */
+async function cleanUnviewable(file: File): Promise<File> {
+  if (isVideoFile(file)) return (await cleanUnplayableVideo(file)) ?? file;
+  if (!isHeicFile(file)) return file;
+  const clean = cleanHeic(new Uint8Array(await file.arrayBuffer()));
+  return clean ? new File([clean as BlobPart], file.name, { type: file.type }) : file;
+}
+
+/** Готовит файл к отправке. То, что человек сам отправил файлом, уходит без изменений. */
+export async function prepareAttachment(
+  att: PendingAttachment,
+  onProgress: (ratio: number) => void,
+): Promise<PreparedMedia> {
+  if (att.kind === "photo") return preparePhoto(att.file);
+  if (att.kind === "video" || att.kind === "animation") return prepareVideo(att.file, onProgress);
+  if (att.file.size > ATTACHMENT_MAX_BYTES) {
+    throw new ClientError(`Файл «${att.file.name}» больше 50 МБ`);
+  }
+  const file = att.isOriginal ? att.file : await cleanUnviewable(att.file);
+  return { file, width: 0, height: 0 };
+}
+
+/** Длительность вида «1:05». */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 export function computePhotoDisplaySize(
