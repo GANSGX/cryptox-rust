@@ -32,7 +32,8 @@ export function useChatHistory(
   const requestSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
   const isLoadingOlderRef = useRef(false);
-  const confirmedIdsRef = useRef(new Set<string>());
+  /** Временные номера принятых сообщений и настоящие, которые им дал отправитель. */
+  const sentIdsRef = useRef(new Map<string, string>());
   peerRef.current = selectedPeer;
   feedRef.current = feed;
 
@@ -91,7 +92,7 @@ export function useChatHistory(
           current.messages,
           { messages: collected, olderCursor: cursor },
           activeUsername,
-          confirmedIdsRef.current,
+          sentIdsRef.current,
         );
         return {
           peer,
@@ -163,15 +164,23 @@ export function useChatHistory(
 
   /** Сервер принял сообщение: временная копия исчезнет вместе с приходом настоящей. */
   const confirmPending = useCallback(
-    async (peer: string, pendingId: string) => {
-      confirmedIdsRef.current.add(pendingId);
+    async (peer: string, pendingId: string, sentId: string) => {
+      sentIdsRef.current.set(pendingId, sentId);
       await loadLatest(peer);
     },
     [loadLatest],
   );
 
+  /** То же сообщение, каким оно стало: принятым сервером, изменённым или прочитанным. */
+  const latest = (message: ClientDecryptedMessageItem): ClientDecryptedMessageItem => {
+    const id = sentIdsRef.current.get(message.message_id) ?? message.message_id;
+    const shown = messages.find((m) => m.message_id === id);
+    return shown ?? (id === message.message_id ? message : { ...message, message_id: id });
+  };
+
   return {
     messages,
+    latest,
     hasOlder: isCurrent && Boolean(feed.olderCursor),
     loadLatest,
     loadOlder,

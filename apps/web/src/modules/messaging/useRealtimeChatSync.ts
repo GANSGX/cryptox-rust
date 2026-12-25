@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef } from "react";
 import { markChatRead } from "../../lib/chatApi";
 import { forgetScanned } from "../../lib/chatSearch";
-import type { ClientDecryptedMessageItem, ClientWireWsEvent } from "../../lib/protoWire";
+import type { ClientWireWsEvent } from "../../lib/protoWire";
 import { useChatHistory } from "./useChatHistory";
 import { useChatList } from "./useChatList";
+import { useMessageSending } from "./useMessageSending";
 import { usePeerActivity } from "./usePeerActivity";
 import { useRealtimeSocket } from "./useRealtimeSocket";
 
@@ -23,8 +24,9 @@ export function useRealtimeChatSync(
   const lastTypingSentRef = useRef(0);
   selectedPeerRef.current = selectedPeer;
 
-  const { markReadLocally, scheduleRefresh, updatePeer, noteSending, forgetSending } = chatList;
-  const { loadLatest, appendPending, confirmPending, removeMessage } = history;
+  const sending = useMessageSending(history, chatList, onError);
+  const { markReadLocally, scheduleRefresh, updatePeer } = chatList;
+  const { loadLatest } = history;
 
   /** Обновляет открытый чат. Прочитанным он становится, только если вкладка на виду. */
   const syncOpenChat = useCallback(
@@ -115,39 +117,14 @@ export function useRealtimeChatSync(
     [sendSignal],
   );
 
-  /** Сообщение сразу появляется в ленте и в списке чатов. */
-  const beginSending = useCallback(
-    (peer: string, message: ClientDecryptedMessageItem) => {
-      appendPending(peer, message);
-      noteSending(peer, message);
-    },
-    [appendPending, noteSending],
-  );
-  const finishSending = useCallback(
-    (peer: string, messageId: string) => {
-      void confirmPending(peer, messageId);
-      scheduleRefresh();
-    },
-    [confirmPending, scheduleRefresh],
-  );
-  const failSending = useCallback(
-    (peer: string, messageId: string, reason: string) => {
-      removeMessage(peer, messageId);
-      forgetSending(peer);
-      onError(reason);
-    },
-    [forgetSending, onError, removeMessage],
-  );
-
   return {
     chatList,
     history,
     activity,
     sendTypingSignal,
     sendRecordingSignal,
-    sending: { beginSending, finishSending, failSending },
+    sending,
   };
 }
 
 export type ChatSync = ReturnType<typeof useRealtimeChatSync>;
-export type MessageSending = ChatSync["sending"];

@@ -75,7 +75,7 @@ export function mergeFreshPages(
   shown: ClientDecryptedMessageItem[],
   fresh: FreshPages,
   me: string,
-  confirmedIds: ReadonlySet<string>,
+  confirmedIds: { has(id: string): boolean },
 ): { messages: ClientDecryptedMessageItem[]; keptOlder: boolean } {
   const sent = shown.filter((m) => !isPending(m));
   const known = new Map(sent.map((m) => [m.message_id, m]));

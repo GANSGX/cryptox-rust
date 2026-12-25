@@ -24,16 +24,21 @@ export function useChatMessageActions({
   onError,
 }: UseChatMessageActionsParams) {
   const [messageInput, setMessageInput] = useState<string>("");
-  const [contextMenu, setContextMenu] =
+  const [openedMenu, setContextMenu] =
     useState<MessageContextMenuState | null>(null);
   const [deleteModalMessage, setDeleteModalMessage] =
     useState<ClientDecryptedMessageItem | null>(null);
   const [deleteForEveryone, setDeleteForEveryone] = useState<boolean>(true);
-  const [replyingToMessage, setReplyingToMessage] =
+  const [replyTarget, setReplyingToMessage] =
     useState<ClientDecryptedMessageItem | null>(null);
   const [editingMessage, setEditingMessage] =
     useState<ClientDecryptedMessageItem | null>(null);
   const [copiedToastVisible, setCopiedToastVisible] = useState<boolean>(false);
+
+  // Меню и ответ могли открыть, пока сообщение ещё отправлялось
+  const { latest } = sync.history;
+  const contextMenu = openedMenu && { ...openedMenu, message: latest(openedMenu.message) };
+  const replyingToMessage = replyTarget && latest(replyTarget);
 
   const selectedPeerRef = useRef(selectedPeer);
   selectedPeerRef.current = selectedPeer;
@@ -101,7 +106,7 @@ export function useChatMessageActions({
   };
 
   const handleConfirmDeleteMessage = async () => {
-    const msg = deleteModalMessage;
+    const msg = deleteModalMessage && latest(deleteModalMessage);
     const forEveryone = deleteForEveryone;
     setDeleteModalMessage(null);
     const peer = selectedPeer;
@@ -118,7 +123,10 @@ export function useChatMessageActions({
     }
 
     sync.history.removeMessage(peer, msg.message_id);
-    if (isPendingId(msg.message_id)) return;
+    if (isPendingId(msg.message_id)) {
+      sync.sending.cancelSending(peer, msg.message_id, forEveryone);
+      return;
+    }
     try {
       await deleteMessage(peer, msg.message_id, forEveryone);
     } catch (err) {
@@ -163,12 +171,12 @@ export function useChatMessageActions({
     setReplyingToMessage(null);
     sync.sending.beginSending(peer, pending);
     try {
-      await sendMessage(peer, { decrypted_text: text, ...replyFields(reply) });
-      sync.sending.finishSending(peer, pending.message_id);
+      const sentId = await sendMessage(peer, { decrypted_text: text, ...replyFields(reply) });
+      void sync.sending.finishSending(peer, pending.message_id, sentId);
     } catch (err) {
       const reason = errorText(err, "Не удалось отправить сообщение");
       sync.sending.failSending(peer, pending.message_id, reason);
-      restoreInput(peer, text);
+      if (!sync.sending.isCancelled(pending.message_id)) restoreInput(peer, text);
     }
   };
 

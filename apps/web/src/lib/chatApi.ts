@@ -43,13 +43,16 @@ export async function fetchHistory(peer: string, query: HistoryQuery): Promise<H
   };
 }
 
-/** Шифрует и отправляет. Если у собеседника сменились ключи, шифрует заново на новые. */
+/**
+ * Шифрует и отправляет. Если у собеседника сменились ключи, шифрует заново на новые.
+ * Возвращает номер сообщения.
+ */
 async function deliver(
   op: ClientWireOpCode,
   peer: string,
   content: MessageContent,
   replaces?: Uint8Array,
-): Promise<void> {
+): Promise<string> {
   const session = currentSession();
   const chat = await session.chat(peer);
   const attempt = async () => {
@@ -57,18 +60,19 @@ async function deliver(
     const req = { op, peer_username: peer, envelope };
     // Повтор отправки безопасен: сервер узнает тот же номер. Правку он принимает один раз
     await (replaces ? session.call(req) : session.callReliably(req));
+    return chat.idOf(envelope);
   };
   try {
-    await attempt();
+    return await attempt();
   } catch (err) {
     if (!(err instanceof KeysOutdatedError)) throw err;
     await chat.loadKeys();
-    await attempt();
+    return attempt();
   }
 }
 
-export async function sendMessage(peer: string, content: MessageContent): Promise<void> {
-  await deliver(ClientWireOp.SendChatMessage, peer, content);
+export function sendMessage(peer: string, content: MessageContent): Promise<string> {
+  return deliver(ClientWireOp.SendChatMessage, peer, content);
 }
 
 /** Заменяет текст. Ответ, голосовое и файл внутри сообщения сохраняются. */
