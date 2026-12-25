@@ -118,7 +118,7 @@ pub struct EncryptedStorageEngine {
     l2_reads: AtomicU64,
     group_commits: AtomicU64,
     records_written: AtomicU64,
-    /// Сколько байт записей зашифровано для диска и сколько байт файлов удалено с запуска.
+    /// Сколько байт записей зашифровано для диска и сколько места освободилось с запуска.
     sealed_bytes: AtomicU64,
     removed_bytes: AtomicU64,
 }
@@ -127,7 +127,7 @@ pub struct EncryptedStorageEngine {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiskTraffic {
     pub written: u64,
-    /// Только файлы: место от коротких записей возвращается не сразу.
+    /// Файлы и длинные сообщения: место от коротких записей возвращается не сразу.
     pub removed: u64,
 }
 
@@ -207,6 +207,10 @@ impl EncryptedStorageEngine {
             written: self.sealed_bytes.load(Ordering::Relaxed),
             removed: self.removed_bytes.load(Ordering::Relaxed),
         }
+    }
+
+    pub(crate) fn note_freed(&self, bytes: u64) {
+        self.removed_bytes.fetch_add(bytes, Ordering::Relaxed);
     }
 
     /// Принудительно очищает весь горячий L1 RAM-кэш (для тестирования вытеснения памяти

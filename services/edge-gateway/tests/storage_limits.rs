@@ -40,16 +40,16 @@ async fn one_user_cannot_fill_the_disk() {
     srv.register("anna").await;
     srv.register("boris").await;
     let (first, second) = ([1; 16], [2; 16]);
-    assert_eq!(put(&srv, "anna", first, 0, 131_072).await, "");
-    assert_eq!(put(&srv, "anna", first, 1, 131_072).await, "");
-    let refused = put(&srv, "anna", second, 0, 131_072).await;
+    assert_eq!(put(&srv, "anna", first, 0, 130_000).await, "");
+    assert_eq!(put(&srv, "anna", first, 1, 130_000).await, "");
+    let refused = put(&srv, "anna", second, 0, 130_000).await;
     assert!(refused.contains("Место для файлов"), "{refused}");
     assert_eq!(
-        put(&srv, "boris", second, 0, 131_072).await,
+        put(&srv, "boris", second, 0, 130_000).await,
         "",
         "квота личная"
     );
-    let too_long = put(&srv, "boris", second, 1_600, 10).await;
+    let too_long = put(&srv, "boris", second, 1_639, 10).await;
     assert!(too_long.contains("слишком большой"), "{too_long}");
 
     // Удаление сообщения с файлом возвращает место
@@ -57,9 +57,9 @@ async fn one_user_cannot_fill_the_disk() {
     let envelope = chat.seal("файл", vec![first.to_vec()], None, clock());
     let id = to_hex(&envelope.message_id);
     assert!(srv.send_envelope("anna", "boris", envelope).await.ok);
-    assert!(!put(&srv, "anna", [3; 16], 0, 131_072).await.is_empty());
+    assert!(!put(&srv, "anna", [3; 16], 0, 130_000).await.is_empty());
     assert!(srv.delete("anna", "boris", &id, true).await);
-    assert_eq!(put(&srv, "anna", [3; 16], 0, 131_072).await, "");
+    assert_eq!(put(&srv, "anna", [3; 16], 0, 130_000).await, "");
 }
 
 #[tokio::test]

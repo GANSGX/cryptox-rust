@@ -2,8 +2,10 @@
 
 use crate::tables::MESSAGES_TIMELINE_TABLE;
 use crate::{
-    EncryptedStorageEngine, MediaId, StorageError, StoredMedia, group_commit::SealedMessage,
-    redb_err, usage_table::row_bytes,
+    EncryptedStorageEngine, MediaId, StorageError, StoredMedia,
+    group_commit::SealedMessage,
+    redb_err,
+    usage_table::{freed_bytes, row_bytes},
 };
 use cryptox_proto::{ChannelHistoryPageProto, ChannelId, EncryptedEnvelope, MessageId, TenantId};
 use redb::ReadableTable;
@@ -143,7 +145,7 @@ impl EncryptedStorageEngine {
     pub fn replace_message(&self, edited: &EncryptedEnvelope) -> Result<bool, StorageError> {
         let (tenant_id, key, sealed) = self.seal_message(edited)?;
         let txn = self.db.begin_write().map_err(redb_err)?;
-        {
+        let old_bytes = {
             let mut table = txn.open_table(MESSAGES_TIMELINE_TABLE).map_err(redb_err)?;
             let current = table
                 .get(key)
@@ -171,8 +173,10 @@ impl EncryptedStorageEngine {
                 old_bytes,
                 new_bytes,
             )?;
-        }
+            old_bytes
+        };
         txn.commit().map_err(redb_err)?;
+        self.note_freed(freed_bytes(old_bytes));
         self.group_commits.fetch_add(1, Ordering::Relaxed);
         self.records_written.fetch_add(1, Ordering::Relaxed);
         Ok(true)
@@ -210,6 +214,7 @@ impl EncryptedStorageEngine {
         self.forget_hidden(&txn, tenant_id, channel_id, message_id)?;
         txn.commit().map_err(redb_err)?;
         self.note_removed(files.iter());
+        self.note_freed(freed_bytes(bytes));
         for id in ids {
             self.forget_cached_media(tenant_id, id);
         }

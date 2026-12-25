@@ -14,12 +14,12 @@ use cryptox_proto::{
 };
 use cryptox_storage::{ChunkOutcome, MediaId, NewChunk};
 
-/// Фрагмент в 128 КБ и служебные данные шифра.
-const MAX_CHUNK_BYTES: usize = 131_072 + 64;
-/// Файл в 50 МБ, голосовые режутся на фрагменты по 32 КБ.
-const MAX_CHUNKS_PER_MEDIA: u32 = 50 * 1024 / 32;
-/// Те же 50 МБ и запас на служебные данные каждого фрагмента.
-const MAX_MEDIA_BYTES: u64 = 50 * 1024 * 1024 + MAX_CHUNKS_PER_MEDIA as u64 * 512;
+/// Часть файла и служебные данные шифра. На диске она занимает ровно одну страницу в 128 КБ.
+const MAX_CHUNK_BYTES: usize = 130_000 + 64;
+/// Файл в 50 МБ, если резать его так же мелко, как голосовые: по 32 000 байт.
+const MAX_CHUNKS_PER_MEDIA: u32 = (50 * 1024 * 1024_u32).div_ceil(32_000);
+/// Те же 50 МБ на диске, с запасом на неполные страницы.
+const MAX_MEDIA_BYTES: u64 = 54 * 1024 * 1024;
 const DEFAULT_FETCH_BATCH: usize = 16;
 const MAX_FETCH_BATCH: usize = 32;
 
