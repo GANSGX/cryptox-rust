@@ -2,7 +2,7 @@
 
 use crate::{Account, input, key_chain, millis, text};
 use cryptox_e2ee::{
-    ChatKeyRing, KeyChain, NewMessage, create_chat_key, open_message, seal_message,
+    ChatKeyRing, KeyChain, NewMessage, create_chat_key, disproves_peer, open_message, seal_message,
 };
 use cryptox_proto::{ChatKeyProto, EncryptedEnvelope};
 use prost::Message;
@@ -78,6 +78,13 @@ impl SecureChat {
     pub fn add_key(&mut self, account: &Account, record: &[u8]) -> Result<(), String> {
         let record = ChatKeyProto::from_wire_bytes(record).map_err(|e| e.to_string())?;
         self.keys.add(&account.0, &self.peer, &record).map_err(text)
+    }
+
+    /// Доказывает ли ключ чата с сервера, что собеседник подменен.
+    #[must_use]
+    pub fn disproves_peer(&self, account: &Account, record: &[u8]) -> bool {
+        ChatKeyProto::from_wire_bytes(record)
+            .is_ok_and(|record| disproves_peer(&account.0, &self.peer, &record))
     }
 
     /// Возраст действующего ключа. Бесконечность, если писать нечем: ключа нет, его не удалось

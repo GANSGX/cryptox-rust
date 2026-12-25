@@ -25,7 +25,9 @@ mod primitives;
 mod vault;
 
 pub use account::{AccountKeys, verify_public_keys};
-pub use chat_key::{ChatKey, create_chat_key, open_chat_key, verify_chat_key_record};
+pub use chat_key::{
+    ChatKey, create_chat_key, disproves_peer, open_chat_key, verify_chat_key_record,
+};
 pub use chat_key_ring::ChatKeyRing;
 pub use error::E2eeError;
 pub use key_chain::{KeyChain, verify_handover};

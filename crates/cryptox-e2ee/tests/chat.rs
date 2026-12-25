@@ -4,8 +4,9 @@
 
 use cryptox_e2ee::{
     AccountKeys, ChatKey, ChatKeyRing, E2eeError, KeyChain, NewMessage, create_chat_key,
-    new_media_key, open_chat_key, open_media_chunk, open_message, open_previous_private_data,
-    open_private_data, seal_media_chunk, seal_message, seal_private_data, verify_public_keys,
+    disproves_peer, new_media_key, open_chat_key, open_media_chunk, open_message,
+    open_previous_private_data, open_private_data, seal_media_chunk, seal_message,
+    seal_private_data, verify_public_keys,
 };
 use cryptox_proto::{
     ChatKeyProto, EncryptedEnvelope, PublicKeyBundle, PublicKeyChainProto, TenantId,
@@ -176,6 +177,30 @@ fn private_data_opens_only_for_its_owner_and_version() {
     let mut rolled = blob;
     rolled.vault_version = 4;
     assert!(open_private_data(&p.anna, &rolled).is_err());
+}
+
+/// Новому устройству сервер не показал запомненные ключи и подсунул чужие. Выдает его ключ чата,
+/// который владелец подписал для настоящего собеседника.
+#[test]
+fn own_chat_keys_expose_a_substituted_peer() {
+    let p = pair();
+    let tenant = TenantId::from_parts(NOW, [7; 10]);
+    let fake = AccountKeys::generate(tenant, "boris", NOW).unwrap();
+    assert!(disproves_peer(&p.anna, fake.chain(), &p.record));
+    // Сброс пароля этого не меняет
+    let anna = p.anna.rotate().unwrap();
+    assert!(disproves_peer(&anna, fake.chain(), &p.record));
+
+    // Настоящий собеседник, в том числе сменивший ключи, подозрений не вызывает
+    assert!(!disproves_peer(&anna, p.boris.chain(), &p.record));
+    let renewed = p.boris.rotate().unwrap();
+    assert!(!disproves_peer(&anna, renewed.chain(), &p.record));
+    // Чужая или испорченная запись ничего не доказывает, иначе ею можно было бы закрыть чат
+    let (theirs, _) = create_chat_key(&p.boris, anna.public(), 2, NOW).unwrap();
+    assert!(!disproves_peer(&anna, fake.chain(), &theirs));
+    let mut forged = p.record.clone();
+    forged.signature[0] ^= 1;
+    assert!(!disproves_peer(&anna, fake.chain(), &forged));
 }
 
 /// Аккаунт на другом устройстве: только главный секрет и данные сервера.
