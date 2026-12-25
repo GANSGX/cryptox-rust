@@ -1,6 +1,6 @@
 @import "tailwindcss";
-@source not "./watch";
 @import "./fonts.css";
+@source not "./watch";
 
 @layer base {
   :root {
