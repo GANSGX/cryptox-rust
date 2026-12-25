@@ -14,7 +14,13 @@ const MAX_PAYLOAD_BYTES = 60_000;
 const MAX_REPLY_CHARS = 200;
 const MAX_FILE_NAME_CHARS = 255;
 const MEDIA_ID_PATTERN = /^[0-9a-f]{32}$/;
-const ATTACHMENT_KINDS = new Set(["photo", "video", "audio", "document"]);
+/** Какого рода файл допустим для каждого вида вложения. */
+const MIME_FAMILIES = new Map([
+  ["photo", "image"],
+  ["video", "video"],
+  ["animation", "video"],
+  ["audio", "audio"],
+]);
 const GENERIC_MIME = "application/octet-stream";
 
 /** Содержимое сообщения без сведений, которые добавляет сервер. */
@@ -51,13 +57,13 @@ function voiceFields(voice: VoicePayload): MessageContent {
 }
 
 function attachmentFields(file: AttachmentPayload): MessageContent {
-  const kind = ATTACHMENT_KINDS.has(file.kind) ? file.kind : "document";
+  const family = MIME_FAMILIES.get(file.kind);
   return {
     attachment_media_id: file.media_id,
     attachment_media_key: file.media_key,
-    attachment_kind: kind,
+    attachment_kind: family ? file.kind : "document",
     attachment_file_name: safeFileName(file.file_name),
-    attachment_mime_type: safeMime(file.mime_type, kind === "photo" ? "image" : kind),
+    attachment_mime_type: family ? safeMime(file.mime_type, family) : GENERIC_MIME,
     attachment_total_bytes: file.total_bytes,
     attachment_total_chunks: file.total_chunks,
     attachment_width: file.width,

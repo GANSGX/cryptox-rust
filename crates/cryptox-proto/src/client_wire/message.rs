@@ -46,7 +46,7 @@ pub struct AttachmentPayloadProto {
     pub media_id: String,
     #[prost(bytes = "vec", tag = "2")]
     pub media_key: Vec<u8>,
-    /// `photo`, `video`, `document` или `audio`.
+    /// `photo`, `video`, `animation` (короткое видео без звука), `document` или `audio`.
     #[prost(string, tag = "3")]
     pub kind: String,
     #[prost(string, tag = "4")]
@@ -63,7 +63,7 @@ pub struct AttachmentPayloadProto {
     pub height: u32,
     #[prost(uint32, tag = "10")]
     pub duration_ms: u32,
-    /// Размытое превью для показа до загрузки файла.
+    /// Картинка для показа до загрузки файла: размытое фото или кадр видео.
     #[prost(bytes = "vec", tag = "11")]
     pub thumb_jpeg: Vec<u8>,
 }

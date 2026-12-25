@@ -31,7 +31,7 @@ export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
 /** Чем человек подтверждает вход. */
 export const CredentialKind = { Password: 0, RecoveryKey: 1 } as const;
 
-export type AttachmentKind = "photo" | "video" | "document" | "audio";
+export type AttachmentKind = "photo" | "video" | "animation" | "document" | "audio";
 
 export interface AuthRequest {
   credential?: number;
