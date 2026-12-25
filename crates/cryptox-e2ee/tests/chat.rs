@@ -4,9 +4,9 @@
 
 use cryptox_e2ee::{
     AccountKeys, ChatKey, ChatKeyRing, E2eeError, KeyChain, NewMessage, create_chat_key,
-    disproves_peer, new_media_key, open_chat_key, open_media_chunk, open_message,
-    open_previous_private_data, open_private_data, seal_media_chunk, seal_message,
-    seal_private_data, verify_public_keys,
+    disproves_peer, first_private_version, new_media_key, open_chat_key, open_media_chunk,
+    open_message, open_private_data, seal_media_chunk, seal_message, seal_private_data,
+    verify_public_keys,
 };
 use cryptox_proto::{
     ChatKeyProto, EncryptedEnvelope, PublicKeyBundle, PublicKeyChainProto, TenantId,
@@ -179,6 +179,15 @@ fn private_data_opens_only_for_its_owner_and_version() {
     assert!(open_private_data(&p.anna, &rolled).is_err());
 }
 
+#[test]
+fn private_data_of_new_keys_always_has_a_greater_number() {
+    assert_eq!(first_private_version(1), 1);
+    for version in 1..1_000 {
+        assert!(first_private_version(version + 1) > first_private_version(version) + 1_000_000);
+    }
+    assert!(u32::try_from(first_private_version(1_000)).is_ok());
+}
+
 /// Новому устройству сервер не показал запомненные ключи и подсунул чужие. Выдает его ключ чата,
 /// который владелец подписал для настоящего собеседника.
 #[test]
@@ -218,7 +227,6 @@ fn new_account_keys_keep_history_and_lock_the_thief_out() {
     let anna = reopened(&p.anna.rotate().unwrap().rotate().unwrap());
     assert_eq!(anna.public().key_version, 3);
     assert!(open_private_data(&anna, &pins).is_err());
-    assert_eq!(*open_previous_private_data(&anna, &pins).unwrap(), b"pins");
 
     let mut mine = ChatKeyRing::default();
     mine.add(&anna, p.boris.chain(), &p.record).unwrap();

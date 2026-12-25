@@ -97,6 +97,14 @@ impl Account {
         self.0.previous_masters().last().map(Message::encode_to_vec)
     }
 
+    /// Номер первых личных данных при действующих ключах. Помещается в `u32`: ключи меняются
+    /// не больше тысячи раз.
+    #[must_use]
+    pub fn first_private_version(&self) -> u32 {
+        let version = cryptox_e2ee::first_private_version(self.0.public().key_version);
+        u32::try_from(version).unwrap_or(u32::MAX)
+    }
+
     pub fn seal_private_data(&self, version: u32, data: &[u8]) -> Result<Vec<u8>, String> {
         cryptox_e2ee::seal_private_data(&self.0, version.into(), data)
             .map(|blob| blob.encode_to_vec())
@@ -105,14 +113,9 @@ impl Account {
 
     pub fn open_private_data(&self, blob: &[u8]) -> Result<PrivateData, String> {
         let blob = vault(blob)?;
-        let current = cryptox_e2ee::open_private_data(&self.0, &blob);
-        let is_current = current.is_ok();
-        let data = current
-            .or_else(|_| cryptox_e2ee::open_previous_private_data(&self.0, &blob))
-            .map_err(text)?;
+        let data = cryptox_e2ee::open_private_data(&self.0, &blob).map_err(text)?;
         Ok(PrivateData {
             version: u32::try_from(blob.vault_version).map_err(|_| input("версия")())?,
-            is_current,
             data: data.to_vec(),
         })
     }
@@ -121,8 +124,6 @@ impl Account {
 #[wasm_bindgen(getter_with_clone)]
 pub struct PrivateData {
     pub version: u32,
-    /// `false`: данные заперты прежними ключами, верить им можно только при их смене.
-    pub is_current: bool,
     pub data: Vec<u8>,
 }
 

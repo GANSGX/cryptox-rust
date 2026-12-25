@@ -185,6 +185,7 @@ export async function recover(
     await callServer({
       op: ClientWireOp.FinishPasswordReset,
       caller_username: username,
+      private_data: PeerPins.firstVersion(account),
       auth: {
         login_id: resetTicket,
         opaque_message: passwordDone.record,
@@ -200,7 +201,7 @@ export async function recover(
     // Ответ мог потеряться уже после смены: тогда новый пароль подойдет
     return login(username, newPassword);
   }
-  await openSession(await SecureSession.start(username, account, NO_DATA));
+  await openSession(await SecureSession.startNew(username, account));
   return username;
 }
 

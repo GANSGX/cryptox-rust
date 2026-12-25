@@ -35,11 +35,13 @@ function device(server) {
   const pins = new PeerPins({
     crypto: { PeerIdentity },
     account: {
-      seal_private_data: (_version, data) => new Uint8Array([server.sealedWith ?? 1, ...data]),
+      seal_private_data: (_version, data) => new Uint8Array([1, ...data]),
       open_private_data: (blob) => {
-        if (blob.length === 0) throw new Error("пусто");
-        return { version: 1, is_current: blob[0] === 1, data: blob.slice(1), free() {} };
+        // Первый байт: чем заперто. Прежние ключи аккаунта не подходят
+        if (blob[0] !== 1) throw new Error("не открывается");
+        return { version: 1, data: blob.slice(1), free() {} };
       },
+      first_private_version: () => 1,
     },
     log: {
       generation: () => server.generation,
@@ -111,7 +113,8 @@ test("пока журнал не ответил после восстановл�
 });
 
 test("сервер не может скрыть или испортить запомненные ключи", async () => {
-  for (const cloud of [NOTHING, new Uint8Array([1, 0xff, 0xff])]) {
+  const underOldKeys = cloudWith({ fingerprint: fake }, 7);
+  for (const cloud of [NOTHING, new Uint8Array([1, 0xff, 0xff]), underOldKeys]) {
     const anna = device({ cloud, generation: 1, logged: fake });
     await assert.rejects(anna.pins.load(NOTHING));
   }
@@ -135,13 +138,20 @@ test("обычная смена ключей на другом устройст�
   assert.equal(anna.blocked.size, 0);
 });
 
-test("данные под прежними ключами аккаунта принимаются только через журнал", async () => {
+test("после сброса пароля испорченный вором список не закрывает чаты", async () => {
   const server = { cloud: cloudWith({ fingerprint: fake }, 7), generation: 1, logged: real };
-  const anna = device(server);
-  await anna.pins.load(NOTHING);
-  await anna.settled();
-  assert.equal(anna.confirmations(), 1);
-  assert.ok(anna.blocked.has("boris"));
+  const account = { first_private_version: () => 1, seal_private_data: () => emptyCloud() };
+  server.cloud = PeerPins.firstVersion(account);
+  // Устройство, где сбросили пароль, и следующее, где с ним вошли
+  const first = device(server);
+  first.pins.startNew();
+  const second = device(server);
+  await second.pins.load(NOTHING);
+  for (const anna of [first, second]) {
+    await anna.pins.settle("boris");
+    assert.equal(await anna.pins.trust("boris", real), real);
+    assert.equal(anna.blocked.size, 0);
+  }
 });
 
 test("запись о ключах переживает кодирование", () => {

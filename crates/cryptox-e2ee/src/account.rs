@@ -157,14 +157,6 @@ impl AccountKeys {
         &self.current.master
     }
 
-    /// Главные секреты всех версий, от новых к старым.
-    pub(crate) fn master_secrets(&self) -> impl Iterator<Item = &[u8; 32]> {
-        [&self.current]
-            .into_iter()
-            .chain(self.previous.iter().rev())
-            .map(|keys| &*keys.master)
-    }
-
     /// Прежние главные секреты, запертые следующими: их хранит сервер.
     #[must_use]
     pub fn previous_masters(&self) -> &[EncryptedVaultBlob] {

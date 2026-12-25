@@ -115,6 +115,19 @@ fn private_data_key(master: &[u8; 32]) -> Secret {
     derive("cryptox 2026 private data v1", master)
 }
 
+/// Столько раз можно сохранить личные данные, пока действуют одни ключи аккаунта.
+const VERSIONS_PER_KEY: u64 = 1 << 20;
+
+/// Номер, с которого начинаются личные данные при этой версии ключей. У следующей он всегда
+/// больше, поэтому запоздалая запись со старого устройства не затрет новые данные.
+#[must_use]
+pub const fn first_private_version(key_version: u64) -> u64 {
+    key_version
+        .saturating_sub(1)
+        .saturating_mul(VERSIONS_PER_KEY)
+        .saturating_add(1)
+}
+
 /// Личные данные, общие для всех устройств аккаунта: например, запомненные ключи собеседников.
 pub fn seal_private_data(
     account: &AccountKeys,
@@ -125,32 +138,12 @@ pub fn seal_private_data(
     seal_blob(&key, PRIVATE_DATA, account.public(), version, plaintext)
 }
 
-fn open_private_with(
-    master: &[u8; 32],
-    account: &AccountKeys,
-    blob: &EncryptedVaultBlob,
-) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
-    let aad = aad(PRIVATE_DATA, blob, &account.public().username);
-    let key = private_data_key(master);
-    open(&key, &blob.nonce, &aad, &blob.encrypted_payload)
-}
-
+/// Запертые прежними ключами не подойдут: их мог испортить тот, кто украл пароль.
 pub fn open_private_data(
     account: &AccountKeys,
     blob: &EncryptedVaultBlob,
 ) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
-    open_private_with(account.master_secret(), account, blob)
-}
-
-/// Открывает данные, запертые до смены ключей. Их мог подменить тот, кто знает прежний секрет,
-/// поэтому верить им можно только в момент самой смены.
-pub fn open_previous_private_data(
-    account: &AccountKeys,
-    blob: &EncryptedVaultBlob,
-) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
-    account
-        .master_secrets()
-        .skip(1)
-        .find_map(|master| open_private_with(master, account, blob).ok())
-        .ok_or(E2eeError::Undecryptable)
+    let aad = aad(PRIVATE_DATA, blob, &account.public().username);
+    let key = private_data_key(account.master_secret());
+    open(&key, &blob.nonce, &aad, &blob.encrypted_payload)
 }

@@ -2,8 +2,9 @@
 
 use super::{OpResult, caller, ok_response};
 use crate::state::{GatewayState, read_failed, save_failed};
+use cryptox_e2ee::first_private_version;
 use cryptox_proto::{
-    ClientWireRequestProto, ClientWireResponseProto, EncryptedVaultBlob, NONCE_LEN,
+    ClientWireRequestProto, ClientWireResponseProto, EncryptedVaultBlob, NONCE_LEN, PublicKeyBundle,
 };
 
 const MAX_PRIVATE_DATA_BYTES: usize = 192 * 1024;
@@ -14,6 +15,12 @@ pub fn is_acceptable(blob: &EncryptedVaultBlob, tenant_id: &[u8], user_id: &[u8]
         && blob.user_id == user_id
         && blob.nonce.len() == NONCE_LEN
         && (1..=MAX_PRIVATE_DATA_BYTES).contains(&blob.encrypted_payload.len())
+}
+
+/// Годятся ли данные, с которых аккаунт начинает жить с этими ключами.
+pub fn is_first(blob: &EncryptedVaultBlob, keys: &PublicKeyBundle) -> bool {
+    is_acceptable(blob, &keys.tenant_id, &keys.user_id)
+        && blob.vault_version == first_private_version(keys.key_version)
 }
 
 pub fn fetch(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
