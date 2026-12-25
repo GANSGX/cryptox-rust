@@ -4,6 +4,8 @@
 mod auth;
 mod chat;
 mod key_log;
+#[cfg(test)]
+mod tests;
 
 use cryptox_e2ee::{AccountKeys, E2eeError, KeyChain};
 use cryptox_proto::{EncryptedVaultBlob, PreviousMastersProto, PublicKeyChainProto};

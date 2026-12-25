@@ -1,7 +1,7 @@
 //! Аккаунты пользователей.
 
 use crate::tables::ACCOUNTS_TABLE;
-use crate::{EncryptedStorageEngine, StorageError, redb_err};
+use crate::{EncryptedStorageEngine, StorageError, commit, redb_err};
 use cryptox_proto::{EncryptedVaultBlob, PersistedUserAccountProto, TenantId};
 use prost::Message;
 use redb::WriteTransaction;
@@ -53,7 +53,7 @@ impl EncryptedStorageEngine {
                 .map_err(redb_err)?;
         }
         also(&write_txn)?;
-        write_txn.commit().map_err(redb_err)?;
+        commit(write_txn)?;
 
         self.group_commits.fetch_add(1, Ordering::Relaxed);
         self.records_written.fetch_add(1, Ordering::Relaxed);

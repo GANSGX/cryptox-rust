@@ -4,7 +4,7 @@ import { discardMedia, newMediaSecret } from "../../lib/e2ee/media";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { createPendingMessage, replyFields } from "../messaging/messageList";
-import type { MessageSending } from "../messaging/useRealtimeChatSync";
+import type { MessageSending } from "../messaging/useMessageSending";
 import {
   countAttachmentChunks,
   registerLocalAttachmentBlob,
@@ -92,7 +92,11 @@ export function useAttachmentSender({
         await uploadAttachmentFile(ready.file, media, (ratio) =>
           setProgressFor(mediaId, prepareShare + ratio * (1 - prepareShare)),
         );
-        await sendMessage(peer, {
+        if (sending.isCancelled(pending.message_id)) {
+          discardMedia(mediaId);
+          return;
+        }
+        const sentId = await sendMessage(peer, {
           decrypted_text: text,
           ...replyFields(reply),
           ...attachment,
@@ -100,7 +104,7 @@ export function useAttachmentSender({
           attachment_width: ready.width,
           attachment_height: ready.height,
         });
-        sending.finishSending(peer, pending.message_id);
+        void sending.finishSending(peer, pending.message_id, sentId);
       } catch (err) {
         discardMedia(mediaId);
         sending.failSending(

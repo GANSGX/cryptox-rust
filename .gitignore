@@ -24,3 +24,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+apps/web/coverage/
+apps/web/test-results/
+apps/web/playwright-report/

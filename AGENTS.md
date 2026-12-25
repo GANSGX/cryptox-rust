@@ -12,14 +12,15 @@ CryptoX: мессенджер для всех со сквозным шифров
 - Шифрование и проверка ключей: `crates/cryptox-e2ee`, `crates/cryptox-keylog`. Браузер вызывает их через `crates/cryptox-e2ee-wasm`. Второй реализации на TypeScript быть не должно.
 - Формат данных: `crates/cryptox-proto` и схемы в `apps/web/src/lib/proto`. Они меняются вместе.
 - Операции сервера: `services/edge-gateway/src/ops`, по файлу на возможность. Диск: `crates/cryptox-storage`, по файлу на таблицу.
+- Наблюдение: `services/watch-svc`, его страницы в `apps/web/src/watch`, хранилища в `ops/watch`. Новая ошибка в журнале сервера получает объяснение в `services/watch-svc/src/advice.rs`. Имена, тексты и ключи в журнал и трассировку не пишутся.
 - Интерфейс: `apps/web/src/modules/{auth,directory,search,voice,attachments,messaging}`.
 
 ## 3. Проверки перед коммитом
-- `cargo fmt --all --check`
-- `cargo clippy --workspace --all-targets -- -D warnings`. В рабочем коде нет `unsafe`, `.unwrap()` и `.expect()`.
-- `cargo test --workspace`
-- `pnpm exec tsc --noEmit` и `pnpm test` в `apps/web`. Без вложенных тернарных операторов (`typescript:S3358`), у интерактивных элементов есть роль и клавиатура (`typescript:S6848`).
-- После правок в `apps/web` или `crates/cryptox-e2ee*` пересоберите и закоммитьте `ui.html` и `e2ee.wasm`: они встроены в сервер.
+- `just check`: стиль, типы, тесты сервера и приложения, сценарии в браузере, покрытие. Пока работаете, хватит `just quick` и `just test <имя>`. Все команды: `just`.
+- **Покрытие не ниже 95% строк**, отдельно у сервера и у приложения. Порог не понижаем и код из подсчёта не исключаем, кроме сгенерированного.
+- Тест обязан падать, если проверяемый код сломать. Для шифрования это проверяет `just mutate <крейт>`.
+- В рабочем коде Rust нет `unsafe`, `.unwrap()` и `.expect()`. В TypeScript нет вложенных тернарных операторов (`typescript:S3358`), у интерактивных элементов есть роль и клавиатура (`typescript:S6848`).
+- После правок в `apps/web` или `crates/cryptox-e2ee*` выполните `just build` и закоммитьте `ui.html`, `status.html`, `dashboard.html` и `e2ee.wasm`: они встроены в программы.
 
 ## 4. Интерфейс
 - Новые кнопки, окна и экраны добавляются только с согласия владельца проекта.

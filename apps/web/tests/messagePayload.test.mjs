@@ -1,11 +1,8 @@
 // Что собеседник может подсунуть внутри сообщения.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import { loadModules } from "./modules.mjs";
+import { test } from "vitest";
 
-const { load, close } = await loadModules();
-after(close);
-const { decodePayload, encodePayload } = await load("lib/e2ee/messagePayload.ts");
+const { decodePayload, encodePayload } = await import("../src/lib/e2ee/messagePayload.ts");
 
 const received = (file) => {
   const content = { decrypted_text: "", attachment_media_id: "ab".repeat(16), ...file };
@@ -38,4 +35,10 @@ test("вид вложения и тип файла должны подходит
   assert.deepEqual(pair("video", "text/html"), ["video", "application/octet-stream"]);
   assert.deepEqual(pair("document", "video/mp4"), ["document", "application/octet-stream"]);
   assert.deepEqual(pair("script", "text/html"), ["document", "application/octet-stream"]);
+});
+
+test("слишком длинное сообщение не отправляется", () => {
+  const encode = (length) => encodePayload({ decrypted_text: "a".repeat(length) }, new Uint8Array(0));
+  assert.ok(encode(50_000).length > 50_000);
+  assert.throws(() => encode(70_000), /слишком длинное/);
 });

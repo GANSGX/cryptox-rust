@@ -1,0 +1,49 @@
+name: cache cleanup
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Удалить кеши, которыми не пользовались столько дней
+        default: "7"
+
+permissions:
+  actions: write
+
+concurrency:
+  group: cache-cleanup
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DAYS: ${{ inputs.days || '7' }}
+    steps:
+      # Кеш запроса на слияние доступен только ему самому, поэтому после закрытия он лишний
+      - name: Удалить кеши закрытых запросов и давно не нужные
+        run: |
+          [[ "$DAYS" =~ ^[0-9]+$ ]] || { echo "Число дней задано неверно"; exit 1; }
+          oldest=$(date -u -d "$DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
+          gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | [.id, .ref, .last_accessed_at] | @tsv' > caches.tsv
+          deleted=0
+          while IFS=$'\t' read -r id ref used; do
+            stale=false
+            [[ "$used" < "$oldest" ]] && stale=true
+            if [[ "$ref" =~ ^refs/pull/([0-9]+)/ ]]; then
+              state=$(gh api "repos/$GH_REPO/pulls/${BASH_REMATCH[1]}" --jq .state)
+              [[ "$state" == closed ]] && stale=true
+            fi
+            if $stale; then
+              gh cache delete "$id"
+              deleted=$((deleted + 1))
+            fi
+          done < caches.tsv
+          gh api "repos/$GH_REPO/actions/cache/usage" --jq \
+            '"Удалено: '"$deleted"'. Осталось кешей: \(.active_caches_count), \(.active_caches_size_in_bytes / 1048576 | floor) МБ"' \
+            >> "$GITHUB_STEP_SUMMARY"

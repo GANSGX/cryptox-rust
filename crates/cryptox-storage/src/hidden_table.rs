@@ -1,6 +1,8 @@
 //! Сообщения, которые человек удалил только у себя.
 
-use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::HIDDEN_MESSAGES_TABLE};
+use crate::{
+    EncryptedStorageEngine, StorageError, commit, redb_err, tables::HIDDEN_MESSAGES_TABLE,
+};
 use cryptox_proto::{ChannelId, MessageId, TenantId, UserId};
 use redb::WriteTransaction;
 use std::collections::HashSet;
@@ -41,7 +43,7 @@ impl EncryptedStorageEngine {
             .map_err(redb_err)?
             .insert(key, sealed.as_slice())
             .map_err(redb_err)?;
-        txn.commit().map_err(redb_err)
+        commit(txn)
     }
 
     /// Какие сообщения с номерами от `first` до `last` человек скрыл.

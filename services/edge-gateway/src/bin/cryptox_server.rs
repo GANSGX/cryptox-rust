@@ -8,11 +8,11 @@ use edge_gateway::{
     config::{DataPaths, ServerConfig},
     router::serve,
     state::GatewayState,
+    telemetry,
 };
 use messaging_svc::MessagingService;
 use presence_receipts_svc::PresenceReceiptsService;
 use std::{process::ExitCode, sync::Arc};
-use tracing_subscriber::EnvFilter;
 use user_directory_svc::UserDirectoryService;
 
 async fn shutdown_signal() {
@@ -51,12 +51,8 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
     let env = |name: &str| std::env::var(name).ok();
+    let _exporter = telemetry::start_export(env)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
         println!("{}", admin_commands::run(&args, &DataPaths::load(env))?);
@@ -89,7 +85,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tracing::warn!("внутренний адрес {addr} должен быть закрыт от интернета");
             }
             let admin = tokio::net::TcpListener::bind(addr).await?;
-            tracing::info!("статус и метрики: http://{addr}/status");
+            tracing::info!("внутренний адрес с измерениями: http://{addr}/metrics");
             Some(admin)
         }
         None => None,

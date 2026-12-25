@@ -1,6 +1,6 @@
 //! Записи открытого журнала ключей. Что в них лежит, знает сервис журнала.
 
-use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::KEY_LOG_TABLE};
+use crate::{EncryptedStorageEngine, StorageError, commit, redb_err, tables::KEY_LOG_TABLE};
 use cryptox_proto::TenantId;
 
 const TABLE_TAG: &[u8] = b"table:key_log_v1:";
@@ -27,7 +27,7 @@ impl EncryptedStorageEngine {
                     .map_err(redb_err)?;
             }
         }
-        txn.commit().map_err(redb_err)
+        commit(txn)
     }
 
     pub fn get_key_log_record(

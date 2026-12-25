@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: cryptox
+    static_configs:
+      # Внутренний адрес мессенджера, CRYPTOX_ADMIN_BIND
+      - targets: ["host.docker.internal:9090"]

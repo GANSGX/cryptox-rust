@@ -172,6 +172,12 @@ async fn exchange(
 }
 
 impl TestServer {
+    /// Возвращает человеку его вход после перезапуска сервера.
+    pub fn keep_cookie(&self, user: &str, cookie: &str) {
+        let mut cookies = self.cookies.lock().unwrap();
+        cookies.insert(user.to_string(), cookie.to_string());
+    }
+
     pub fn cookie_of(&self, user: &str) -> String {
         self.cookies
             .lock()
@@ -196,6 +202,14 @@ impl TestServer {
     pub async fn admin(&self, method: &str, path: &str, body: &str) -> HttpReply {
         let kind = "application/json";
         exchange(self.admin, method, path, "", kind, body.as_bytes()).await
+    }
+
+    pub async fn admin_with(&self, headers: &str, method: &str, path: &str) -> HttpReply {
+        exchange(self.admin, method, path, headers, "text/plain", b"").await
+    }
+
+    pub async fn admin_bytes(&self, path: &str, body: &[u8]) -> HttpReply {
+        exchange(self.admin, "POST", path, "", "application/x-protobuf", body).await
     }
 
     pub async fn proto_with(&self, headers: &str, req: &ClientWireRequestProto) -> HttpReply {

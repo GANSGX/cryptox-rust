@@ -152,6 +152,17 @@ export function useVoicePlayback(
     []
   );
 
+  const startAudio = useCallback(
+    async (audio: HTMLAudioElement, fallbackDurMs: number) => {
+      await audio.play().catch(() => {});
+      // Пока звук запускался, его могли остановить или включить другое голосовое
+      if (voicePlayerAudioRef.current !== audio || audio.paused) return;
+      setIsVoiceAudioPlaying(true);
+      startPlaybackProgressLoop(audio, fallbackDurMs);
+    },
+    [startPlaybackProgressLoop]
+  );
+
   const playVoiceMessage = useCallback(
     async (msg: ClientDecryptedMessageItem, initialRatio?: number) => {
       const mediaId = msg.voice_media_id;
@@ -176,9 +187,7 @@ export function useVoicePlayback(
           currentAudio.volume = isVoiceMutedRef.current
             ? 0
             : voiceVolumeRef.current;
-          await currentAudio.play().catch(() => {});
-          setIsVoiceAudioPlaying(true);
-          startPlaybackProgressLoop(currentAudio, fallbackDurMs);
+          await startAudio(currentAudio, fallbackDurMs);
         }
         return;
       }
@@ -235,11 +244,9 @@ export function useVoicePlayback(
       voicePlayerAudioRef.current = audio;
       setPlayingVoiceMediaId(mediaId);
       setListenedVoiceIds((prev) => ({ ...prev, [mediaId]: true }));
-      await audio.play().catch(() => {});
-      setIsVoiceAudioPlaying(true);
-      startPlaybackProgressLoop(audio, fallbackDurMs);
+      await startAudio(audio, fallbackDurMs);
     },
-    [ensureVoiceBlobUrlLoaded, playingVoiceMediaId, startPlaybackProgressLoop]
+    [ensureVoiceBlobUrlLoaded, playingVoiceMediaId, startAudio]
   );
 
   const handleSeekVoiceMessage = useCallback(

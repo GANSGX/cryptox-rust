@@ -1,0 +1,18 @@
+# Раз в неделю предлагает обновления зависимостей, все сразу одним запросом на слияние
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    groups: { cargo: { patterns: ["*"] } }
+    commit-message: { prefix: "chore(deps)" }
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule: { interval: weekly }
+    groups: { npm: { patterns: ["*"] } }
+    commit-message: { prefix: "chore(deps)" }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+    commit-message: { prefix: "ci(deps)" }

@@ -6,6 +6,7 @@ use cryptox_proto::{ClientWireRequestProto, ClientWireResponseProto, KeyLogProof
 use key_log_svc::{LogServiceError, ProofRequest};
 
 fn unavailable(e: &LogServiceError) -> String {
+    crate::telemetry::note_failure();
     tracing::error!(error = %e, "журнал ключей не ответил");
     "Не удалось проверить ключи, попробуйте позже".to_string()
 }

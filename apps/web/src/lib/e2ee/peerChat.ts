@@ -112,6 +112,11 @@ export class PeerChat {
     return items;
   }
 
+  /** Номер сообщения внутри конверта. */
+  idOf(envelope: Uint8Array): string {
+    return this.describe(envelope)?.id ?? "";
+  }
+
   private needsKeys(envelope: Uint8Array): boolean {
     const epoch = this.describe(envelope)?.epoch ?? 0;
     return epoch > this.loadedThrough && !this.secure.has_key(epoch);

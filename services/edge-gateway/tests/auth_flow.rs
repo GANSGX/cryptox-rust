@@ -283,7 +283,7 @@ async fn sso_without_a_provider_and_diagnostics_are_closed() {
         assert_eq!(reply.status(), 404, "{path}");
         assert_eq!(srv.admin("POST", path, "").await.status(), 404, "{path}");
     }
-    for path in ["/status", "/api/status/overview", "/metrics", "/readyz"] {
+    for path in ["/metrics", "/readyz"] {
         let reply = srv.raw("GET", path, "", "text/plain", b"").await;
         assert_eq!(reply.status(), 404, "снаружи {path}");
         assert_eq!(srv.admin("GET", path, "").await.status(), 200, "{path}");

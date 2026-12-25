@@ -35,22 +35,24 @@ async fn chats_work_over_http_while_three_services_are_down() {
     let history = srv.history("boris", "anna").await;
     assert_eq!(history[1].text, "во время аварии");
     assert!(srv.login("anna", PASSWORD).await.is_err());
-    let overview = srv.admin("GET", "/api/status/overview", "").await;
-    assert!(overview.text().contains("PARTIAL_OUTAGE"));
+    let metrics = srv.admin("GET", "/metrics", "").await.text();
+    let is_cut_off = r#"cryptox_circuit_breaker_state{service="auth_vault_svc"} 2"#;
+    assert!(metrics.contains(is_cut_off), "{metrics}");
+    let failed = r#"cryptox_operations_total{op="login_start",outcome="failed"} 1"#;
+    assert!(
+        metrics.contains(failed),
+        "отказ сервиса это сбой: {metrics}"
+    );
     assert_eq!(srv.admin("GET", "/readyz", "").await.status(), 200);
     toggle(false).await;
     srv.login("anna", PASSWORD).await.unwrap();
 
-    let page = srv.admin("GET", "/status", "").await;
-    assert!(page.text().contains("Статус сервисов"));
-    let overview = srv.admin("GET", "/api/status/overview", "").await;
-    assert!(
-        overview
-            .text()
-            .contains(r#""overall_status":"OPERATIONAL""#)
-    );
     let metrics = srv.admin("GET", "/metrics", "").await;
-    assert!(metrics.text().contains("cryptox_circuit_breaker_state"));
+    assert!(
+        metrics
+            .text()
+            .contains(r#"cryptox_circuit_breaker_state{service="auth_vault_svc"} 0"#)
+    );
     assert!(metrics.text().contains("cryptox_accounts 2"));
 }
 

@@ -1,14 +1,11 @@
 // Запомненные ключи собеседников против сервера, который хочет их подменить.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import { loadModules } from "./modules.mjs";
+import { onTestFinished, test } from "vitest";
 
-const { load, close } = await loadModules();
-after(close);
-const { PeerPins } = await load("lib/e2ee/peerPins.ts");
-const { ClientError, KeysChangedError } = await load("lib/errors.ts");
-const { PRIVATE_DATA_SCHEMA } = await load("lib/proto/payloadSchema.ts");
-const { decodeMessage, encodeMessage } = await load("lib/proto/protoTable.ts");
+const { PeerPins } = await import("../src/lib/e2ee/peerPins.ts");
+const { ClientError, KeysChangedError } = await import("../src/lib/errors.ts");
+const { PRIVATE_DATA_SCHEMA } = await import("../src/lib/proto/payloadSchema.ts");
+const { decodeMessage, encodeMessage } = await import("../src/lib/proto/protoTable.ts");
 
 const NOTHING = new Uint8Array(0);
 /** Цепочка ключей одного человека: по байту на версию, последний действующий. */
@@ -64,7 +61,7 @@ function device(server) {
       server.local = data;
     },
   });
-  after(() => pins.close());
+  onTestFinished(() => pins.close());
   return { pins, blocked, settled: () => Promise.all(checks), confirmations: () => confirmations };
 }
 

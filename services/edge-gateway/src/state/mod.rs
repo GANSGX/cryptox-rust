@@ -22,6 +22,7 @@ use crate::{
     limits::Limits,
     secrets::ServerSecrets,
     session_registry::SessionRegistry,
+    telemetry::Operations,
 };
 use cryptox_proto::TenantId;
 use cryptox_storage::{DiskTraffic, EncryptedStorageEngine, SecretName, compact_database};
@@ -120,6 +121,9 @@ pub struct GatewayState {
     /// Разрешения задать новый пароль после входа по ключу восстановления.
     pub reset_tickets: DashMap<[u8; 32], ResetTicket>,
     pub limits: Limits,
+    /// Сколько длятся операции и чем кончаются.
+    pub operations: Operations,
+    pub started_ms: u64,
     /// Сколько публичных проверок журнала считается одновременно: каждая занимает процессор.
     pub log_audits: Semaphore,
     pub diagnostics: bool,
@@ -198,6 +202,8 @@ impl GatewayState {
                 options.auth_attempts_per_minute,
                 options.registrations_per_hour,
             ),
+            operations: Operations::default(),
+            started_ms: Self::now_ms(),
             diagnostics: options.diagnostics,
             trust_proxy: options.trust_proxy,
         });

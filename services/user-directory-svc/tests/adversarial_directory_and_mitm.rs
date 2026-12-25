@@ -156,3 +156,47 @@ fn keys_cannot_be_replaced_or_rolled_back() {
     let bundle = entry.unwrap().public_key_bundle.clone();
     assert_eq!(bundle.as_ref(), Some(anna.keys.public()));
 }
+
+#[test]
+fn names_are_checked_and_the_directory_can_be_down() {
+    let services = services();
+    let anna = onboard(&services, TenantId::new_v7(), "anna");
+    let directory = &services.1;
+    let invalid = Some(DirectoryError::InvalidUsername);
+    for name in ["ab", "анна", "an na", "an-na", &"a".repeat(33)] {
+        assert_eq!(
+            directory.get_by_username(&anna.token, name, NOW).err(),
+            invalid
+        );
+    }
+    for prefix in ["", "@", "ан", "a%", &"a".repeat(33)] {
+        assert_eq!(
+            directory
+                .search_by_prefix(&anna.token, prefix, 5, NOW)
+                .err(),
+            invalid
+        );
+    }
+    assert!(
+        directory
+            .get_by_username(&anna.token, " @ANNA ", NOW)
+            .is_ok()
+    );
+
+    directory.set_simulated_outage(true);
+    let down = Some(DirectoryError::ServiceUnavailable);
+    assert_eq!(
+        directory.get_by_username(&anna.token, "anna", NOW).err(),
+        down
+    );
+    assert_eq!(
+        directory.get_by_user_id(&anna.token, anna.id, NOW).err(),
+        down
+    );
+    assert_eq!(
+        directory.search_by_prefix(&anna.token, "an", 5, NOW).err(),
+        down
+    );
+    directory.set_simulated_outage(false);
+    assert!(directory.get_by_username(&anna.token, "anna", NOW).is_ok());
+}

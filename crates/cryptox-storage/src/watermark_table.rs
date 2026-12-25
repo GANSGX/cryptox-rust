@@ -1,7 +1,7 @@
 //! Отметки прочтения.
 
 use crate::tables::READ_WATERMARKS_TABLE;
-use crate::{EncryptedStorageEngine, StorageError, redb_err};
+use crate::{EncryptedStorageEngine, StorageError, commit, redb_err};
 use cryptox_proto::{ChannelId, ReadReceiptWatermarkProto, TenantId, UserId};
 use prost::Message;
 use std::sync::atomic::Ordering;
@@ -45,7 +45,7 @@ impl EncryptedStorageEngine {
                 self.l1_watermark_cache.insert(key, wm.clone());
             }
         }
-        write_txn.commit().map_err(redb_err)?;
+        commit(write_txn)?;
 
         self.group_commits.fetch_add(1, Ordering::Relaxed);
         self.records_written

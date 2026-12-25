@@ -19,7 +19,7 @@ fn tenant() -> TenantId {
 fn open(path: &Path, restored_at: Option<u64>) -> KeyLog {
     let storage = Arc::new(EncryptedStorageEngine::open_or_create(path, &[9; 32], 64).unwrap());
     if let Some(now) = restored_at {
-        record_restore(&storage, tenant(), now).unwrap();
+        record_restore(&storage, tenant(), None, now).unwrap();
     }
     let keys = KeyLogKeys {
         signing: [1; 32].into(),

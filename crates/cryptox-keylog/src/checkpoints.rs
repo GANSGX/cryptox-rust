@@ -86,4 +86,38 @@ mod tests {
             assert_eq!(five.map(|c| c.seen_at_ms), Some(DAY));
         }
     }
+
+    /// Устройство видит журнал каждые десять минут три месяца подряд.
+    #[test]
+    fn memory_stays_small_but_never_skips_a_long_period() {
+        const MINUTE: u64 = 60 * 1_000;
+        const HOUR: u64 = 60 * MINUTE;
+        let mut known = Vec::new();
+        let mut now = 0;
+        for size in 0..90 * 24 * 6 {
+            now = size * 10 * MINUTE;
+            known.push(KeyLogCheckpointProto {
+                seen_at_ms: now,
+                ..seen(size, 0)
+            });
+            thin_out(&mut known, now);
+        }
+        assert!((10..60).contains(&known.len()), "{}", known.len());
+        assert_eq!(known.first().map(|c| c.seen_at_ms), Some(0));
+        assert_eq!(known.last().map(|c| c.seen_at_ms), Some(now));
+        for near in known.windows(3) {
+            let (before, after) = (near[0].seen_at_ms, near[2].seen_at_ms);
+            let allowed = ((now - after) / 2).max(HOUR);
+            assert!(after - before > allowed, "лишнее состояние не убрано");
+        }
+        for near in known.windows(2) {
+            let (before, after) = (near[0].seen_at_ms, near[1].seen_at_ms);
+            let allowed = ((now - after) / 2).max(HOUR);
+            assert!(
+                after - before <= allowed,
+                "пропущено {} ч",
+                (after - before) / HOUR
+            );
+        }
+    }
 }

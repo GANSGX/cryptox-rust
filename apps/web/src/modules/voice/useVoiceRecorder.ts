@@ -4,7 +4,7 @@ import { discardMedia } from "../../lib/e2ee/media";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { createPendingMessage, replyFields } from "../messaging/messageList";
-import type { MessageSending } from "../messaging/useRealtimeChatSync";
+import type { MessageSending } from "../messaging/useMessageSending";
 import { quantizeWaveformTo64Bars, type LiveWaveformSample } from "./voiceFormatters";
 import { VoiceRecordingSession } from "./voiceRecordingSession";
 
@@ -159,12 +159,16 @@ export function useVoiceRecorder({
 
     try {
       await session.uploaded();
-      await sendMessage(session.peer, {
+      if (sending.isCancelled(pending.message_id)) {
+        discardMedia(session.media.mediaId);
+        return;
+      }
+      const sentId = await sendMessage(session.peer, {
         decrypted_text: VOICE_TEXT,
         ...replyFields(reply),
         ...voice,
       });
-      sending.finishSending(session.peer, pending.message_id);
+      void sending.finishSending(session.peer, pending.message_id, sentId);
     } catch (err) {
       discardMedia(session.media.mediaId);
       sending.failSending(

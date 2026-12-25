@@ -73,6 +73,63 @@ mod tests {
         );
     }
 
+    fn envelope() -> EncryptedEnvelope {
+        EncryptedEnvelope {
+            protocol_version: PROTOCOL_VERSION_V1,
+            tenant_id: vec![1; 16],
+            channel_id: vec![2; 16],
+            message_id: vec![3; 16],
+            sender_user_id: vec![4; 16],
+            key_epoch: 1,
+            media_ids: vec![vec![5; 16]; MAX_MEDIA_PER_MESSAGE],
+            nonce: vec![6; 24],
+            ciphertext: vec![7; 17],
+            ed25519_signature: vec![8; 64],
+            ..EncryptedEnvelope::default()
+        }
+    }
+
+    #[test]
+    fn an_envelope_with_any_wrong_field_is_refused() {
+        assert_eq!(envelope().validate_structure(), Ok(()));
+        let spoil: [fn(&mut EncryptedEnvelope); 12] = [
+            |e| e.protocol_version = 2,
+            |e| e.tenant_id.truncate(15),
+            |e| e.channel_id.push(0),
+            |e| e.message_id.clear(),
+            |e| e.sender_user_id.truncate(1),
+            |e| e.key_epoch = 0,
+            |e| e.media_ids.push(vec![5; 16]),
+            |e| e.media_ids[0].truncate(15),
+            |e| e.nonce.truncate(12),
+            |e| e.ciphertext.truncate(16),
+            |e| e.ed25519_signature.truncate(63),
+            |e| e.ed25519_signature.push(0),
+        ];
+        for (number, change) in spoil.iter().enumerate() {
+            let mut bad = envelope();
+            change(&mut bad);
+            assert!(bad.validate_structure().is_err(), "поле {number}");
+        }
+    }
+
+    #[test]
+    fn oversized_messages_are_refused_before_decoding() {
+        let huge = vec![0; MAX_ENVELOPE_WIRE_BYTES + 1];
+        let too_large = |result: Result<(), ProtoError>| {
+            assert!(matches!(result, Err(ProtoError::PayloadTooLarge { .. })));
+        };
+        too_large(EncryptedEnvelope::from_wire_bytes(&huge).map(drop));
+        too_large(PublicKeyBundle::from_wire_bytes(&huge).map(drop));
+        too_large(EncryptedVaultBlob::from_wire_bytes(&huge).map(drop));
+        too_large(SignedSessionToken::from_wire_bytes(&huge[..2_049]).map(drop));
+        let sent = envelope();
+        assert_eq!(
+            EncryptedEnvelope::from_wire_bytes(&sent.to_wire_bytes()),
+            Ok(sent)
+        );
+    }
+
     proptest! {
         #[test]
         fn proptest_arbitrary_corrupted_bytes_never_panic_on_decode(random_bytes in proptest::collection::vec(any::<u8>(), 0..2048)) {

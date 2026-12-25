@@ -193,3 +193,18 @@ impl UnlockedLogin {
         open_master(chain, previous_masters, self.kind, &self.export_key, vault)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::stretching;
+
+    /// Не слабее рекомендаций RFC 9106 для устройств с небольшой памятью: 64 МБ и три прохода.
+    #[test]
+    fn guessing_a_password_stays_expensive() {
+        let cost = stretching().map(|ksf| {
+            let params = ksf.params();
+            (params.m_cost(), params.t_cost(), params.p_cost())
+        });
+        assert_eq!(cost, Ok((65_536, 3, 1)));
+    }
+}

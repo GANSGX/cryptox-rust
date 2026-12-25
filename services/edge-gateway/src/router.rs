@@ -38,8 +38,6 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// Внутренний адрес: состояние узла и метрики. Наружу его открывать нельзя.
 fn admin_router(state: Arc<GatewayState>) -> Router {
     let mut router = Router::new()
-        .route("/status", get(web_pages::serve_status))
-        .route("/api/status/overview", get(status_api::api_status_overview))
         .route("/healthz", get(status_api::api_healthz))
         .route("/readyz", get(status_api::api_readyz))
         .route("/metrics", get(status_api::api_prometheus_metrics))

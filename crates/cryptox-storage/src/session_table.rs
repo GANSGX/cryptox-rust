@@ -1,6 +1,6 @@
 //! Сессии входа: переживают перезапуск сервера, на диске лежит только хэш токена.
 
-use crate::{EncryptedStorageEngine, StorageError, redb_err, tables::SESSIONS_TABLE};
+use crate::{EncryptedStorageEngine, StorageError, commit, redb_err, tables::SESSIONS_TABLE};
 use cryptox_proto::TenantId;
 use prost::Message;
 use redb::ReadableTable;
@@ -35,7 +35,7 @@ impl EncryptedStorageEngine {
                 table.insert(key, sealed.as_slice()).map_err(redb_err)?;
             }
         }
-        txn.commit().map_err(redb_err)
+        commit(txn)
     }
 
     pub fn delete_sessions(&self, keys: &[[u8; 32]]) -> Result<(), StorageError> {
@@ -49,7 +49,7 @@ impl EncryptedStorageEngine {
                 table.remove(key).map_err(redb_err)?;
             }
         }
-        txn.commit().map_err(redb_err)
+        commit(txn)
     }
 
     pub fn load_all_sessions(

@@ -3,7 +3,9 @@
 //! Они заперты дважды: ключом данных и отдельным служебным ключом. Украденной базы вместе
 //! с ее ключом не хватит, чтобы подбирать пароли пользователей.
 
-use crate::{EncryptedStorageEngine, StorageError, aead, redb_err, tables::SERVER_SECRETS_TABLE};
+use crate::{
+    EncryptedStorageEngine, StorageError, aead, commit, redb_err, tables::SERVER_SECRETS_TABLE,
+};
 use cryptox_proto::TenantId;
 use zeroize::Zeroizing;
 
@@ -38,7 +40,7 @@ impl EncryptedStorageEngine {
             .map_err(redb_err)?
             .insert(key, sealed.as_slice())
             .map_err(redb_err)?;
-        txn.commit().map_err(redb_err)
+        commit(txn)
     }
 
     pub fn get_server_secret(

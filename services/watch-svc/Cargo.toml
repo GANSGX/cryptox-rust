@@ -1,0 +1,33 @@
+[package]
+name = "watch-svc"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Наблюдение за CryptoX: публичный статус, дашборд и оповещения"
+
+[lib]
+name = "watch_svc"
+
+[[bin]]
+name = "cryptox_watch"
+path = "src/bin/cryptox_watch.rs"
+
+[dependencies]
+axum.workspace = true
+embedded-page = { path = "../../crates/embedded-page" }
+redb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+tokio = { workspace = true, features = ["fs"] }
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -4,7 +4,7 @@
 //! и удалять его может только владелец, дальше он исчезает только вместе с сообщением.
 
 use crate::{
-    EncryptedStorageEngine, StorageError, redb_err,
+    EncryptedStorageEngine, StorageError, commit, redb_err,
     tables::{MEDIA_CHUNKS_TABLE, MEDIA_TABLE},
     usage_table::{freed_bytes, row_bytes},
 };
@@ -139,7 +139,7 @@ impl EncryptedStorageEngine {
             self.write_media(tenant_id, &mut files, &file_key, &media)?;
             (before, media.bytes)
         };
-        txn.commit().map_err(redb_err)?;
+        commit(txn)?;
 
         self.cache_chunk(key, Arc::new(chunk.data.to_vec()));
         self.group_commits.fetch_add(1, Ordering::Relaxed);
@@ -295,7 +295,7 @@ impl EncryptedStorageEngine {
             txn.abort().map_err(redb_err)?;
             return Ok(None);
         }
-        txn.commit().map_err(redb_err)?;
+        commit(txn)?;
         self.note_removed(media.iter());
         self.forget_cached_media(tenant_id, media_id);
         Ok(media)
