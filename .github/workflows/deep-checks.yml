@@ -1,0 +1,88 @@
+name: deep checks
+
+# Долгие проверки, которым не место в каждом запросе на слияние
+on:
+  schedule:
+    - cron: "0 2 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-checks
+
+jobs:
+  # Портит код шифрования сотнями способов. Незамеченная порча: в тестах дыра
+  mutants:
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [cryptox-e2ee, cryptox-keylog]
+        # Журнал ключей проверяют ещё сервер и контролёр
+        include:
+          - package: cryptox-e2ee
+            tests: cryptox-e2ee
+          - package: cryptox-keylog
+            tests: cryptox-keylog,key-log-svc,key-log-auditor
+        shard: [0, 1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-nextest@0.9.154,cargo-mutants@27.1.0
+      - run: cargo mutants -p ${{ matrix.package }} --test-package ${{ matrix.tests }} --shard ${{ matrix.shard }}/4 --test-tool nextest --timeout 120 --in-place
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: mutants-${{ matrix.package }}-${{ matrix.shard }}
+          path: mutants.out/missed.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Двигатель Safari и по три повтора: ловит то, что ломается через раз
+  browsers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium
+            args: --repeat-each=3
+          - project: webkit
+            args: ""
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm install --global --ignore-scripts pnpm@10.34.10
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: apps/web
+      - run: cargo build --release --locked --bin cryptox_server --bin cryptox_watch
+      - run: pnpm exec playwright install --with-deps ${{ matrix.project }}
+        working-directory: apps/web
+      - run: pnpm test:e2e --project=${{ matrix.project }} ${{ matrix.args }}
+        working-directory: apps/web
+      # Запись сценария показывает каждый шаг до падения: npx playwright show-trace
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: ${{ matrix.project }}-traces
+          path: apps/web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
