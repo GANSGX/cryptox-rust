@@ -38,6 +38,21 @@ test("из PNG пропадают подписи и EXIF, картинка ос�
   assert.equal(cleanImage(png(pngChunk("acTL", Buffer.alloc(8)), pixels)).isAnimated, true);
 });
 
+test("в гифке остаются только кадры, задержки и повторы", () => {
+  const blocks = (...parts) => Buffer.concat([...parts.map((p) => Buffer.concat([Buffer.from([p.length]), p])), Buffer.from([0])]);
+  const extension = (label, ...parts) => Buffer.concat([Buffer.from([0x21, label]), blocks(...parts)]);
+  const kept = [
+    extension(0xff, text("NETSCAPE2.0"), Buffer.from([1, 0, 0])),
+    extension(0xf9, Buffer.alloc(4)),
+    Buffer.concat([Buffer.from([0x2c]), Buffer.alloc(9), Buffer.from([2]), blocks(text("px"))]),
+  ];
+  const head = Buffer.concat([text("GIF89a"), Buffer.alloc(7)]);
+  const secrets = [0xfe, 0x01, 0x77].map((label) => extension(label, text(SECRET)));
+  secrets.push(extension(0xff, text("XMP DataXMP"), text(SECRET)));
+  const dirty = Buffer.concat([head, ...secrets, ...kept, Buffer.from([0x3b]), text(SECRET)]);
+  assert.deepEqual(Buffer.from(cleanImage(dirty).bytes), Buffer.concat([head, ...kept, Buffer.from([0x3b])]));
+});
+
 const riffChunk = (type, data) => {
   const size = Buffer.alloc(4);
   size.writeUInt32LE(data.length);

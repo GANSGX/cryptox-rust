@@ -104,10 +104,12 @@ test("ролик без звука крутится по кругу, как ги
   await expect.poll(() => looping.evaluate((el: HTMLVideoElement) => el.loop && !el.paused)).toBe(true);
 });
 
-test("испорченное видео уходит обычным файлом", async () => {
+test("видео, которое не разобрать, уходит только через «Документ»", async () => {
   const broken = webm(Buffer.from("это не видео"));
   await pickFiles(anna, "Фото или видео", [broken]);
-  await expect(anna.page.getByRole("button", { name: "Как файл" })).toHaveCount(0);
+  await expect(anna.page.getByText(/otpusk\.webm.*скрытые данные.*«Документ»/)).toBeVisible();
+  await expect(anna.page.getByRole("button", { name: "Отправить", exact: true })).toHaveCount(0);
+  await pickFiles(anna, "Документ", [broken]);
   await confirmSending(anna);
   await boris.openChat(anna);
   const received = await download(boris.page, "Скачать файл otpusk.webm");

@@ -114,6 +114,7 @@ impl GatewayState {
         };
         let username = record.username.clone();
         if let Err(e) = self.storage.create_user_account(&record, &new.private_data) {
+            crate::telemetry::note_failure();
             tracing::error!(error = %e, "не удалось сохранить новый аккаунт");
             auth.forget_user(self.tenant_id, &username);
             return Err("Не удалось сохранить аккаунт".to_string());

@@ -120,7 +120,8 @@ async fn run_session_op(
         return ((error_response(TOO_MANY_REQUESTS), None), Outcome::Limited);
     }
     req.caller_username = session.username;
-    run_op(state, move |state| (execute(state, &req), None)).await
+    let key = session.key;
+    run_op(state, move |state| (execute(state, &key, &req), None)).await
 }
 
 fn proto_response(status: StatusCode, body: &ClientWireResponseProto) -> Response {

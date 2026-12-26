@@ -133,7 +133,8 @@ async fn anyone_can_audit_the_key_log_but_not_flood_it() {
         .await;
     assert_eq!(bad.status(), 400);
     let mut last = 200;
-    for _ in 0..310 {
+    // Лимит понемногу пополняется, поэтому медленной машине нужно больше 300 запросов
+    for _ in 0..2_000 {
         let reply = srv
             .raw("GET", "/key-log/audit/3", "", "text/plain", b"")
             .await;

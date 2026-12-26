@@ -13,6 +13,7 @@ export const VOICE_CHUNK_SIZE_BYTES = 32_000;
 export const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 
 const DOWNLOAD_BATCH_CHUNKS = 16;
+const TOO_MUCH = "Файл не соответствует описанию";
 
 /** Файл со своим ключом. Ключ получает только собеседник, внутри сообщения. */
 export interface MediaSecret {
@@ -62,9 +63,16 @@ export async function downloadMedia(
   source: MediaSource,
   onProgress: (ratio: number) => void,
 ): Promise<Uint8Array[]> {
+  // Размер и число частей назвал собеседник. Без проверки «маленькое фото» могло бы скачать
+  // десятки мегабайт
+  const maxChunks = Math.max(1, Math.ceil(source.totalBytes / VOICE_CHUNK_SIZE_BYTES));
+  if (source.totalBytes > ATTACHMENT_MAX_BYTES || source.totalChunks > maxChunks) {
+    throw new ClientError(TOO_MUCH);
+  }
   const session = currentSession();
   const rawId = fromHex(source.mediaId);
   const parts: Uint8Array[] = [];
+  let size = 0;
   while (parts.length < source.totalChunks) {
     const resp = await session.callReliably({
       op: ClientWireOp.FetchMediaChunks,
@@ -76,12 +84,13 @@ export async function downloadMedia(
     });
     if (resp.media_chunks.length === 0) throw new ClientError("Файл на сервере неполный");
     for (const sealed of resp.media_chunks) {
-      const index = parts.length;
-      parts.push(session.crypto.open_media_chunk(source.mediaKey, rawId, index, sealed));
+      const part = session.crypto.open_media_chunk(source.mediaKey, rawId, parts.length, sealed);
+      parts.push(part);
+      size += part.length;
     }
+    if (size > source.totalBytes) throw new ClientError(TOO_MUCH);
     onProgress(Math.min(1, parts.length / source.totalChunks));
   }
-  const size = parts.reduce((sum, part) => sum + part.length, 0);
   if (size !== source.totalBytes) throw new ClientError("Файл поврежден");
   return parts;
 }

@@ -45,3 +45,15 @@ pub enum AuthVaultError {
     #[error("секрет сервера для входа поврежден")]
     CorruptSetup,
 }
+
+impl AuthVaultError {
+    /// Виноват сервер, а не запрос. Испорченный запрос может прислать кто угодно, и сбоем
+    /// он не считается: иначе посторонний нарисовал бы аварию на странице статуса.
+    #[must_use]
+    pub const fn is_server_fault(&self) -> bool {
+        matches!(
+            self,
+            Self::ServiceUnavailable | Self::TooManyPendingLogins | Self::CorruptSetup
+        )
+    }
+}

@@ -157,8 +157,13 @@ async fn exchange(
     body: &[u8],
 ) -> HttpReply {
     let mut s = TcpStream::connect(addr).await.unwrap();
+    let host = if extra_headers.contains("Host: ") {
+        ""
+    } else {
+        "Host: 127.0.0.1\r\n"
+    };
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        "{method} {path} HTTP/1.1\r\n{host}Content-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     s.write_all(head.as_bytes()).await.unwrap();
