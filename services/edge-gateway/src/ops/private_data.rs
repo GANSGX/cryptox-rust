@@ -1,7 +1,11 @@
 //! Личные данные аккаунта, зашифрованные на устройстве владельца.
 
 use super::{OpResult, caller, ok_response};
-use crate::state::{GatewayState, read_failed, save_failed};
+use crate::{
+    session_auth::SESSION_REQUIRED_MESSAGE,
+    session_registry::SessionKey,
+    state::{GatewayState, read_failed, save_failed},
+};
 use cryptox_e2ee::first_private_version;
 use cryptox_proto::{
     ClientWireRequestProto, ClientWireResponseProto, EncryptedVaultBlob, NONCE_LEN, PublicKeyBundle,
@@ -37,17 +41,29 @@ pub fn fetch(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
 
 /// Сохраняет следующую версию. Возвращает то, что теперь лежит на сервере: если другое
 /// устройство успело раньше, приложение объединит изменения и повторит.
-pub fn store(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
+///
+/// Сброс пароля меняет ключи и завершает сессии под тем же замком. Поэтому запрос вора, начатый
+/// до сброса, либо сотрет сам сброс, либо остановит проверка сессии.
+pub fn store(state: &GatewayState, session: &SessionKey, req: &ClientWireRequestProto) -> OpResult {
     let me = caller(state, req)?;
     let blob = req
         .private_data
         .as_ref()
         .filter(|blob| is_acceptable(blob, state.tenant_id.as_bytes(), me.user_id.as_bytes()))
         .ok_or("Некорректные личные данные")?;
-    let saved = state
-        .storage
-        .store_private_data(blob)
-        .map_err(|e| save_failed(&e))?;
+    let saved = me.read(|_| {
+        if state
+            .sessions
+            .resolve(session, GatewayState::now_ms())
+            .is_none()
+        {
+            return Err(SESSION_REQUIRED_MESSAGE.to_string());
+        }
+        state
+            .storage
+            .store_private_data(blob)
+            .map_err(|e| save_failed(&e))
+    })?;
     Ok(ClientWireResponseProto {
         private_data: Some(saved),
         ..ok_response()

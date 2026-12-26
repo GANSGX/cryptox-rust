@@ -226,10 +226,10 @@ pub fn finish_reset(
         },
     };
     let replaced = state.replace_keys(&account, recovery);
-    // Тот, кто знал старый пароль, теряет доступ на всех устройствах
     state
         .reset_tickets
         .retain(|_, other| other.username != account.username);
+    // И при неудаче тоже: сброс начинают, когда аккаунт взломан
     state.sessions.revoke_user(&account.username);
     replaced?;
     Ok(PublicOutcome {
