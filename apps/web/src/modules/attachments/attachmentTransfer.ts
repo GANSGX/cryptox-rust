@@ -5,6 +5,8 @@ import {
   type MediaSecret,
   type MediaSource,
 } from "../../lib/e2ee/media";
+import { ClientError } from "../../lib/errors";
+import { safePhotoType } from "./imageSize";
 
 const UPLOAD_CONCURRENCY = 4;
 
@@ -45,8 +47,20 @@ function notifyProgress(mediaId: string, ratio: number): void {
   progressListeners.get(mediaId)?.forEach((fn) => fn(ratio));
 }
 
+/** Фото показывается сразу, поэтому сначала проверяется, что его безопасно распаковать. */
+async function photoBlob(parts: BlobPart[]): Promise<Blob> {
+  const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+  const type = safePhotoType(bytes);
+  if (!type) throw new ClientError("Фото повреждено или слишком большое");
+  return new Blob([bytes], { type });
+}
+
 /** Скачивает и расшифровывает вложение и запоминает его адрес `blob:`. */
-export function downloadAttachmentBlobUrl(source: MediaSource, mimeType: string): Promise<string> {
+export function downloadAttachmentBlobUrl(
+  source: MediaSource,
+  kind: string | undefined,
+  mimeType: string,
+): Promise<string> {
   const { mediaId } = source;
   const cached = blobUrlCache.get(mediaId);
   if (cached) return Promise.resolve(cached);
@@ -54,9 +68,11 @@ export function downloadAttachmentBlobUrl(source: MediaSource, mimeType: string)
   if (running) return running;
 
   const task = downloadMedia(source, (ratio) => notifyProgress(mediaId, ratio))
-    .then((parts) =>
-      registerLocalAttachmentBlob(mediaId, new Blob(parts as BlobPart[], { type: mimeType })),
-    )
+    .then((parts) => {
+      const data = parts as BlobPart[];
+      return kind === "photo" ? photoBlob(data) : new Blob(data, { type: mimeType });
+    })
+    .then((blob) => registerLocalAttachmentBlob(mediaId, blob))
     .finally(() => {
       inflightDownloads.delete(mediaId);
     });

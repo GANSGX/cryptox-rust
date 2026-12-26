@@ -44,6 +44,22 @@ function safeFileName(raw: string): string {
   return raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, MAX_FILE_NAME_CHARS).trim();
 }
 
+const PHOTO_EXTENSIONS = new Map([
+  ["image/png", "png"],
+  ["image/gif", "gif"],
+  ["image/webp", "webp"],
+]);
+
+/**
+ * Фото и видео приложение называет само. Имя от собеседника не берётся: «фото» с именем
+ * `photo.html` после скачивания открылось бы как страница.
+ */
+function fileNameOf(kind: string, mime: string, raw: string): string {
+  if (kind === "photo") return `photo.${PHOTO_EXTENSIONS.get(mime) ?? "jpg"}`;
+  if (kind === "video" || kind === "animation") return "video.mp4";
+  return safeFileName(raw);
+}
+
 function voiceFields(voice: VoicePayload): MessageContent {
   return {
     voice_media_id: voice.media_id,
@@ -58,12 +74,14 @@ function voiceFields(voice: VoicePayload): MessageContent {
 
 function attachmentFields(file: AttachmentPayload): MessageContent {
   const family = MIME_FAMILIES.get(file.kind);
+  const kind = family ? file.kind : "document";
+  const mime = family ? safeMime(file.mime_type, family) : GENERIC_MIME;
   return {
     attachment_media_id: file.media_id,
     attachment_media_key: file.media_key,
-    attachment_kind: family ? file.kind : "document",
-    attachment_file_name: safeFileName(file.file_name),
-    attachment_mime_type: family ? safeMime(file.mime_type, family) : GENERIC_MIME,
+    attachment_kind: kind,
+    attachment_file_name: fileNameOf(kind, mime, file.file_name),
+    attachment_mime_type: mime,
     attachment_total_bytes: file.total_bytes,
     attachment_total_chunks: file.total_chunks,
     attachment_width: file.width,
