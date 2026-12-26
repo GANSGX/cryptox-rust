@@ -6,15 +6,23 @@ import {
   Input,
   MATROSKA,
   MP4,
+  MkvOutputFormat,
   MovOutputFormat,
   Mp4OutputFormat,
   Output,
   QTFF,
   Quality,
   WEBM,
+  WebMOutputFormat,
   canEncodeAudio,
   type AudioCodec,
+  type AudioSource,
+  type AudioTrackMetadata,
+  type InputFormat,
   type InputVideoTrack,
+  type IsobmffOutputFormat,
+  type VideoSource,
+  type VideoTrackMetadata,
 } from "mediabunny";
 import { ATTACHMENT_MAX_BYTES } from "../../lib/e2ee/media";
 import { ClientError } from "../../lib/errors";
@@ -32,6 +40,7 @@ const AUDIO_BITS_PER_SECOND = 128_000;
 const TARGET_BYTES = ATTACHMENT_MAX_BYTES * 0.88;
 /** Чем снимают телефоны и записывают экран. Список короткий, чтобы страница не росла. */
 const FORMATS = [MP4, QTFF, WEBM, MATROSKA];
+const IN_MEMORY = { fastStart: "in-memory" as const };
 const COPIED_AUDIO = new Set<AudioCodec>(["aac", "mp3"]);
 
 const POSTER_MAX_SIDE = 320;
@@ -81,6 +90,17 @@ function shrunkSize(width: number, height: number): { width: number; height: num
   return { width: even(width), height: even(height) };
 }
 
+/** Файл без названий дорожек: программы записи пишут туда устройство или имя человека. */
+class NamelessOutput extends Output<IsobmffOutputFormat | MkvOutputFormat, BufferTarget> {
+  override addVideoTrack(source: VideoSource, metadata?: VideoTrackMetadata) {
+    return super.addVideoTrack(source, { ...metadata, name: undefined });
+  }
+
+  override addAudioTrack(source: AudioSource, metadata?: AudioTrackMetadata) {
+    return super.addAudioTrack(source, { ...metadata, name: undefined });
+  }
+}
+
 interface VideoPlan {
   conversion: Conversion;
   target: BufferTarget;
@@ -115,7 +135,7 @@ async function planConversion(
   const target = new BufferTarget();
   const conversion = await Conversion.init({
     input,
-    output: new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target }),
+    output: new NamelessOutput({ format: new Mp4OutputFormat(IN_MEMORY), target }),
     tracks: "primary",
     // H.264 играет в любом браузере и на любом телефоне
     video:
@@ -168,6 +188,13 @@ export async function inspectVideo(file: File): Promise<VideoCheck> {
   }
 }
 
+/** Новый файл того же вида, что исходный. */
+function sameFormat(container: InputFormat): IsobmffOutputFormat | MkvOutputFormat {
+  if (container === QTFF) return new MovOutputFormat(IN_MEMORY);
+  if (container === MP4) return new Mp4OutputFormat(IN_MEMORY);
+  return container === WEBM ? new WebMOutputFormat() : new MkvOutputFormat();
+}
+
 /**
  * Видео, которое этот браузер не умеет показывать, например HEVC с iPhone. Картинка и звук
  * переносятся без изменений, скрытые данные нет. `null`: такой файл не пересобрать.
@@ -175,17 +202,13 @@ export async function inspectVideo(file: File): Promise<VideoCheck> {
 export async function cleanUnplayableVideo(file: File): Promise<File | null> {
   const input = openVideo(file);
   try {
-    const container = await input.getFormat();
-    const isQuickTime = container === QTFF;
-    if (!isQuickTime && container !== MP4) return null;
+    const format = sameFormat(await input.getFormat());
     const track = await input.getPrimaryVideoTrack();
     const sound = await input.getPrimaryAudioTrack();
-    const options = { fastStart: "in-memory" as const };
     const target = new BufferTarget();
-    const format = isQuickTime ? new MovOutputFormat(options) : new Mp4OutputFormat(options);
     const conversion = await Conversion.init({
       input,
-      output: new Output({ format, target }),
+      output: new NamelessOutput({ format, target }),
       copy: { mode: "forced", shiftTolerance: Infinity },
       tags: {},
       showWarnings: false,

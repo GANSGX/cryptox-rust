@@ -2,6 +2,7 @@ import { ATTACHMENT_MAX_BYTES } from "../../lib/e2ee/media";
 import { ClientError } from "../../lib/errors";
 import type { AttachmentKind } from "../../lib/protoWire";
 import { cleanHeic } from "./heicMetadata";
+import { cleanImage } from "./imageMetadata";
 import { inspectPhoto, preparePhoto, type PreparedMedia } from "./photoPrep";
 import { cleanUnplayableVideo, inspectVideo, isAnimation, prepareVideo } from "./videoPrep";
 
@@ -12,8 +13,6 @@ export interface PendingAttachment {
   kind: AttachmentKind;
   /** Чем файл станет, если отправить его не как документ. `null`: только документ. */
   mediaKind: AttachmentKind | null;
-  /** Уйдет ли документ нетронутым. Иначе из него убираются скрытые данные. */
-  isOriginal: boolean;
   previewUrl: string | null;
   width: number;
   height: number;
@@ -82,6 +81,18 @@ async function previewMedia(file: File): Promise<MediaPreview | "too_long"> {
   return { mediaKind, width, height, durationMs, thumbJpeg: posterJpeg };
 }
 
+/**
+ * Убирает скрытые данные из фото и видео, которые браузер не умеет показывать. Обычный файл
+ * отдаёт как есть. `null`: это фото или видео, но разобрать его не удалось.
+ */
+async function cleanUnviewable(file: File): Promise<File | null> {
+  if (isVideoFile(file)) return cleanUnplayableVideo(file);
+  if (!isPhotoFile(file) && !isHeicFile(file)) return file;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const clean = cleanImage(bytes)?.bytes ?? cleanHeic(bytes);
+  return clean && new File([clean as BlobPart], file.name, { type: file.type });
+}
+
 export async function stageAttachmentFile(
   file: File,
   forceDocument: boolean,
@@ -101,19 +112,17 @@ export async function stageAttachmentFile(
 
   const { mediaKind } = preview;
   const kind = forceDocument || !mediaKind ? "document" : mediaKind;
+  // Человек отправлял фото или видео, а файлом оно стало только из-за возможностей браузера
+  const ready = forceDocument || mediaKind ? file : await cleanUnviewable(file);
+  if (!ready) {
+    return {
+      ok: false,
+      reason: `В «${file.name}» могут остаться скрытые данные. Отправьте через «Документ»`,
+    };
+  }
   const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const previewUrl = mediaKind ? URL.createObjectURL(file) : null;
-  // Человек отправлял фото или видео, а файлом оно стало только из-за возможностей браузера
-  const isOriginal = forceDocument || mediaKind !== null;
-  return { ok: true, item: { ...preview, id, file, kind, isOriginal, previewUrl } };
-}
-
-/** Убирает скрытые данные из фото и видео, которые браузер не умеет показывать. */
-async function cleanUnviewable(file: File): Promise<File> {
-  if (isVideoFile(file)) return (await cleanUnplayableVideo(file)) ?? file;
-  if (!isHeicFile(file)) return file;
-  const clean = cleanHeic(new Uint8Array(await file.arrayBuffer()));
-  return clean ? new File([clean as BlobPart], file.name, { type: file.type }) : file;
+  return { ok: true, item: { ...preview, id, file: ready, kind, previewUrl } };
 }
 
 /** Готовит файл к отправке. То, что человек сам отправил файлом, уходит без изменений. */
@@ -126,8 +135,7 @@ export async function prepareAttachment(
   if (att.file.size > ATTACHMENT_MAX_BYTES) {
     throw new ClientError(`Файл «${att.file.name}» больше 50 МБ`);
   }
-  const file = att.isOriginal ? att.file : await cleanUnviewable(att.file);
-  return { file, width: 0, height: 0 };
+  return { file: att.file, width: 0, height: 0 };
 }
 
 /** Длительность вида «1:05». */

@@ -2,11 +2,14 @@
 import assert from "node:assert/strict";
 import {
   BufferTarget,
+  EncodedAudioPacketSource,
   EncodedPacket,
   EncodedVideoPacketSource,
+  MkvOutputFormat,
   MovOutputFormat,
   Mp4OutputFormat,
   Output,
+  WebMOutputFormat,
 } from "mediabunny";
 import { test } from "vitest";
 
@@ -65,6 +68,39 @@ async function phoneVideo(format) {
   await output.finalize();
   return Buffer.from(output.target.buffer);
 }
+
+/** Запись экрана: в названии звуковой дорожки программа пишет микрофон хозяина. */
+async function namedTracks(format) {
+  const output = new Output({ format, target: new BufferTarget() });
+  const source = new EncodedAudioPacketSource("opus");
+  const video = new EncodedVideoPacketSource("vp8");
+  output.addVideoTrack(video, { name: `Камера ${SECRET}` });
+  output.addAudioTrack(source, { name: `Микрофон ${SECRET}` });
+  await output.start();
+  const sound = { codec: "opus", numberOfChannels: 1, sampleRate: 48_000 };
+  const picture = { codec: "vp8", codedWidth: 64, codedHeight: 64 };
+  for (let n = 0; n < 3; n += 1) {
+    await video.add(new EncodedPacket(FRAME, "key", n / 10, 0.1), { decoderConfig: picture });
+    await source.add(new EncodedPacket(FRAME, "key", n / 10, 0.1), { decoderConfig: sound });
+  }
+  await output.finalize();
+  return Buffer.from(output.target.buffer);
+}
+
+test("названия дорожек не уходят вместе с видео", async () => {
+  for (const [name, format] of [
+    ["screen.mkv", new MkvOutputFormat()],
+    ["screen.webm", new WebMOutputFormat()],
+    ["screen.mp4", new Mp4OutputFormat()],
+  ]) {
+    const original = await namedTracks(format);
+    assert.ok(original.includes(SECRET), name);
+    const clean = await cleanUnplayableVideo(new File([original], name));
+    const bytes = Buffer.from(await clean.arrayBuffer());
+    assert.equal(bytes.includes(SECRET), false, name);
+    assert.ok(bytes.includes(Buffer.from(FRAME)), "картинка и звук на месте");
+  }
+});
 
 test("из видео, которое браузер не показывает, пропадает место съёмки, но не картинка", async () => {
   for (const [name, format] of [
