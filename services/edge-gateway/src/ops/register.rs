@@ -4,6 +4,7 @@ use super::{
     OpResult, PublicOutcome, SignedIn, account_response, display_name, ok_response, private_data,
 };
 use crate::state::{GatewayState, NewAccount, NewPassword};
+use auth_vault_svc::AuthVaultError;
 use cryptox_proto::{
     AuthResponseProto, ClientWireRequestProto, ClientWireResponseProto, CredentialKind,
 };
@@ -56,6 +57,15 @@ pub fn check_username(state: &GatewayState, req: &ClientWireRequestProto) -> OpR
     })
 }
 
+fn start_error(e: &AuthVaultError) -> String {
+    if !e.is_server_fault() {
+        return "Некорректный запрос регистрации".to_string();
+    }
+    crate::telemetry::note_failure();
+    tracing::warn!(error = %e, "регистрация не начата");
+    "Регистрация временно недоступна, попробуйте позже".to_string()
+}
+
 /// Отвечает на первые сообщения для пароля и ключа восстановления. Ничего не сохраняет.
 pub fn start(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
     let auth = req.auth.as_ref().ok_or("Некорректный запрос регистрации")?;
@@ -69,11 +79,7 @@ pub fn start(state: &GatewayState, req: &ClientWireRequestProto) -> OpResult {
             .gateway
             .auth_service()
             .start_enrollment(&username, kind, message)
-            .map_err(|e| {
-                crate::telemetry::note_failure();
-                tracing::warn!(error = %e, "регистрация не начата");
-                "Регистрация временно недоступна, попробуйте позже".to_string()
-            })
+            .map_err(|e| start_error(&e))
     };
     Ok(ClientWireResponseProto {
         auth: Some(AuthResponseProto {
