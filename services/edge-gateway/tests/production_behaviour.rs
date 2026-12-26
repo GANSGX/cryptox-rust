@@ -7,10 +7,11 @@ mod common;
 use common::{
     TestServer,
     device::{PASSWORD, clock, to_peer},
-    request, start, start_at,
+    request, start, start_at, start_with,
 };
 use cryptox_e2ee::{KeyChain, open_chat_key, open_message};
 use cryptox_proto::{ClientDirectoryPeerProto, ClientWireOp, ClientWireRequestProto};
+use embedded_page::OwnHosts;
 
 async fn chats(srv: &TestServer, user: &str, query: &str) -> Vec<ClientDirectoryPeerProto> {
     let resp = srv
@@ -153,5 +154,21 @@ async fn pages_carry_strict_headers_and_are_cached_by_etag() {
     let html = String::from_utf8_lossy(&page.body);
     for external in ["https://fonts.googleapis.com", "https://fonts.gstatic.com"] {
         assert!(!html.contains(external), "страница ходит на {external}");
+    }
+}
+
+/// Чужая страница может направить имя своего сайта на этот компьютер и прочитать ответ.
+#[tokio::test]
+async fn the_internal_address_answers_only_to_its_own_names() {
+    let srv = start_with(|options| options.admin_hosts = OwnHosts::new("inside.example")).await;
+    for (host, status) in [
+        ("evil.example:9090", 421),
+        ("inside.example:9090", 200),
+        ("host.docker.internal:9090", 200),
+    ] {
+        let headers = format!("Host: {host}\r\n");
+        let reply = srv.admin_with(&headers, "GET", "/metrics").await;
+        assert_eq!(reply.status(), status, "{host}");
+        assert_eq!(reply.text().contains("cryptox_"), status == 200, "{host}");
     }
 }

@@ -27,6 +27,7 @@ use crate::{
 use cryptox_proto::TenantId;
 use cryptox_storage::{DiskTraffic, EncryptedStorageEngine, SecretName, compact_database};
 use dashmap::DashMap;
+use embedded_page::OwnHosts;
 use key_log_svc::{KeyLog, KeyLogKeys};
 use media_ledger::MediaLedger;
 use server_secrets::ServerSecretStore;
@@ -67,6 +68,8 @@ pub struct StateOptions {
     pub storage: StorageOptions,
     /// Маршруты имитации сбоев.
     pub diagnostics: bool,
+    /// Под какими именами открывается внутренний адрес.
+    pub admin_hosts: OwnHosts,
     /// Попыток входа, регистрации и восстановления в минуту с одного адреса.
     pub auth_attempts_per_minute: u32,
     /// Сколько места под файлы получает один человек.
@@ -84,10 +87,11 @@ pub struct StateOptions {
 
 impl StateOptions {
     #[must_use]
-    pub const fn new(storage: StorageOptions) -> Self {
+    pub fn new(storage: StorageOptions) -> Self {
         Self {
             storage,
             diagnostics: false,
+            admin_hosts: OwnHosts::default(),
             auth_attempts_per_minute: 60,
             user_storage_bytes: DEFAULT_USER_STORAGE_BYTES,
             user_messages_bytes: DEFAULT_USER_MESSAGES_BYTES,
@@ -127,6 +131,7 @@ pub struct GatewayState {
     /// Сколько публичных проверок журнала считается одновременно: каждая занимает процессор.
     pub log_audits: Semaphore,
     pub diagnostics: bool,
+    pub admin_hosts: OwnHosts,
     pub trust_proxy: bool,
 }
 
@@ -205,6 +210,7 @@ impl GatewayState {
             operations: Operations::default(),
             started_ms: Self::now_ms(),
             diagnostics: options.diagnostics,
+            admin_hosts: options.admin_hosts,
             trust_proxy: options.trust_proxy,
         });
         state.load_accounts()?;

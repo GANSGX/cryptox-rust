@@ -19,6 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use embedded_page::only_own_hosts;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -44,6 +45,7 @@ pub fn public_router(watcher: Arc<Watcher>) -> Router {
 
 /// Дашборд. Только для своих.
 pub fn admin_router(watcher: Arc<Watcher>) -> Router {
+    let own = middleware::from_fn_with_state(watcher.config.admin_hosts.clone(), only_own_hosts);
     Router::new()
         .route("/", get(pages::dashboard))
         .route("/api/status", get(public_status))
@@ -54,6 +56,7 @@ pub fn admin_router(watcher: Arc<Watcher>) -> Router {
         .route("/api/traces", get(find_traces))
         .route("/api/trace/{id}", get(trace))
         .layer(CompressionLayer::new())
+        .layer(own)
         .layer(middleware::from_fn(safe_headers))
         .with_state(watcher)
 }
