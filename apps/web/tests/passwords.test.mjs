@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-const { evaluatePasswordStrength } = await import("../src/modules/auth/passwordPolicy.ts");
-const { isEasyToGuess } = await import("../src/modules/auth/commonPasswords.ts");
+const { evaluatePasswordStrength } = await import("../src/modules/shared/passwordPolicy.ts");
+const { isEasyToGuess } = await import("../src/modules/shared/commonPasswords.ts");
 const isEasy = (password) => isEasyToGuess(password, ["Анна Орлова", "anna_orlova", "orlova@mail.ru"]);
 
 test("слово с годом и знаком не проходит", () => {

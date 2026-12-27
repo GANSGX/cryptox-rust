@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { login, normalizeUsername, recover, register } from "../../lib/authApi";
 import { errorText } from "../../lib/errors";
 import { callClientWireProtobuf, ClientWireOp } from "../../lib/protoWire";
-import {
-  evaluatePasswordStrength,
-  type AuthView,
-  type UsernameStatus,
-} from "./passwordPolicy";
+import { evaluatePasswordStrength } from "../shared/passwordPolicy";
+
+export type AuthView = "login" | "register" | "recovery-issued" | "recover-password";
+
+export type UsernameStatus = "idle" | "checking" | "available" | "taken" | "invalid";
 
 /** Поля, проверки и отправка форм входа, регистрации и восстановления. */
 export function useAuthForms(onAuthenticated: (username: string) => void) {
