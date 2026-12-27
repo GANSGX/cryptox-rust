@@ -2,7 +2,7 @@ import React from "react";
 import { Check, CheckCheck } from "lucide-react";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
-import { formatShortTime } from "../messaging/chatFormatters";
+import { formatShortTime } from "../shared/chatFormatters";
 
 export interface MessageTimeBadgeProps {
   message: ClientDecryptedMessageItem;

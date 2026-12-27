@@ -9,11 +9,13 @@ CryptoX: мессенджер для всех со сквозным шифров
 - Если файл подходит к 350 строкам, вынесите часть в отдельный модуль, а не дописывайте.
 
 ## 2. Где что лежит
+- Архитектура: модульный монолит с независимым ядром, [ADR-0006](docs/architecture/adr/0006-modular-monolith.md). Ядро не знает о сети, диске и сервисах, сервисы не знают о шлюзе, модули приложения не берут код друг у друга. Это проверяют тесты: не ослабляйте их, а перенесите код.
+- KISS и YAGNI важнее остального: слой или настройка появляются, когда есть второй случай.
 - Шифрование и проверка ключей: `crates/cryptox-e2ee`, `crates/cryptox-keylog`. Браузер вызывает их через `crates/cryptox-e2ee-wasm`. Второй реализации на TypeScript быть не должно.
 - Формат данных: `crates/cryptox-proto` и схемы в `apps/web/src/lib/proto`. Они меняются вместе.
 - Операции сервера: `services/edge-gateway/src/ops`, по файлу на возможность. Диск: `crates/cryptox-storage`, по файлу на таблицу.
 - Наблюдение: `services/watch-svc`, его страницы в `apps/web/src/watch`, хранилища в `ops/watch`. Новая ошибка в журнале сервера получает объяснение в `services/watch-svc/src/advice.rs`. Имена, тексты и ключи в журнал и трассировку не пишутся.
-- Интерфейс: `apps/web/src/modules/{auth,directory,search,voice,attachments,messaging}`.
+- Интерфейс: `apps/web/src/modules/{auth,directory,search,voice,attachments,messaging}`. Общее для модулей в `modules/shared`, экран чата собирает `messaging`.
 
 ## 3. Проверки перед коммитом
 - `just check`: стиль, типы, тесты, сценарии в браузере и покрытие для того, на что повлияли правки. Всё целиком: `just check-all`. Пока работаете, хватит `just quick` и `just test <имя>`. Все команды: `just`.

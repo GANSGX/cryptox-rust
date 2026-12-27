@@ -9,7 +9,7 @@ import {
   formatShortTime,
   getInitials,
   type PeerChatSummary,
-} from "../messaging/chatFormatters";
+} from "../shared/chatFormatters";
 
 export interface ChatSidebarIslandProps {
   isDark: boolean;

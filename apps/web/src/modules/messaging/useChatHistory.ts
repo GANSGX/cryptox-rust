@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { fetchHistory, type HistoryPage, type HistoryQuery } from "../../lib/chatApi";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
-import { isPendingId, mergeFreshPages, prependOlder } from "./messageList";
+import { isPendingId, mergeFreshPages, prependOlder } from "../shared/messageList";
 
 const PAGE_SIZE = 60;
 /** Наибольшая страница, которую отдает сервер. */

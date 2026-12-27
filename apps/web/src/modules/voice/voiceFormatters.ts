@@ -49,16 +49,6 @@ export function formatVoiceRecorderTimer(ms: number): string {
 }
 
 /**
- * Короткий формат длительности для баббла чата: `0:05` или `2:53`.
- */
-export function formatVoiceDurationShort(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
-/**
  * Формат времени для верхней плашки плеера как в ТГ: `00:02` (`MM:SS`).
  */
 export function formatTopPlayerElapsed(ms: number): string {

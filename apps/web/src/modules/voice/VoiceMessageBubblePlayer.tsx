@@ -2,7 +2,8 @@ import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, Pause, Play } from "lucide-react";
 import { cn } from "../../lib/utils";
-import { formatVoiceDurationShort, ICON_MORPH_SPRING } from "./voiceFormatters";
+import { formatVoiceDurationShort } from "../shared/chatFormatters";
+import { ICON_MORPH_SPRING } from "./voiceFormatters";
 import { BubbleWaveformCanvas } from "./WaveformCanvases";
 
 export interface VoiceMessageBubblePlayerProps {

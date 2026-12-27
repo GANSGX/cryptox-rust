@@ -2,7 +2,7 @@ import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Calendar, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { cn } from "../../lib/utils";
-import type { AppliedDateRange } from "../messaging/chatFormatters";
+import type { AppliedDateRange } from "../shared/chatFormatters";
 
 export interface ChatSearchBarProps {
   isDark: boolean;

@@ -13,8 +13,8 @@ import {
   isGroupedWithAdjacent,
   isSameCalendarDay,
   isVisualMedia,
-} from "./chatFormatters";
-import { isPendingId } from "./messageList";
+} from "../shared/chatFormatters";
+import { isPendingId } from "../shared/messageList";
 import { ReplyQuote } from "./ReplyQuote";
 
 export interface ChatMessageFeedProps {

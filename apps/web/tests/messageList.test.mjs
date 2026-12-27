@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 
 const { mergeFreshPages, prependOlder, createPendingMessage } = await import(
-  "../src/modules/messaging/messageList.ts"
+  "../src/modules/shared/messageList.ts"
 );
 
 const message = (message_id, sender_username = "anna", extra = {}) => ({

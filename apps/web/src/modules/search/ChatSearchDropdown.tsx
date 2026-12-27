@@ -10,7 +10,7 @@ import {
   getSearchRowHoverClasses,
   renderHighlightedSnippet,
   type AppliedDateRange,
-} from "../messaging/chatFormatters";
+} from "../shared/chatFormatters";
 
 export interface ChatSearchDropdownProps {
   isDark: boolean;

@@ -1,6 +1,6 @@
 import React from "react";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
-import { isVisualMedia } from "../messaging/chatFormatters";
+import { isVisualMedia } from "../shared/chatFormatters";
 import { DocumentBubble } from "./DocumentBubble";
 import { MediaBubble } from "./MediaBubble";
 import type { LightboxState } from "./MediaLightbox";

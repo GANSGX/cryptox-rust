@@ -5,7 +5,7 @@ import {
   formatMessageSummaryLabel,
   getReplyQuoteClasses,
   stripVoiceEmojiPrefix,
-} from "./chatFormatters";
+} from "../shared/chatFormatters";
 
 export interface ReplyQuoteProps {
   message: ClientDecryptedMessageItem;

@@ -13,7 +13,7 @@ import {
   avatarGradientFor,
   getInitials,
   type AppliedDateRange,
-} from "./chatFormatters";
+} from "../shared/chatFormatters";
 
 export interface ChatTopHeaderProps {
   isDark: boolean;
