@@ -5,6 +5,7 @@ use crate::{
     secrets::{ServerSecrets, is_beside_database},
     state::{StateOptions, StorageOptions},
 };
+use embedded_page::OwnHosts;
 use std::{net::SocketAddr, path::PathBuf};
 
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
@@ -137,6 +138,7 @@ impl ServerConfig {
             admin_bind,
             options: StateOptions {
                 diagnostics: flag("CRYPTOX_ENABLE_DIAGNOSTICS"),
+                admin_hosts: OwnHosts::new(&get("CRYPTOX_ADMIN_HOSTS").unwrap_or_default()),
                 trust_proxy,
                 auth_attempts_per_minute,
                 user_storage_bytes,

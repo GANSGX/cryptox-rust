@@ -5,6 +5,7 @@ import {
   getCachedAttachmentUrl,
   subscribeAttachmentProgress,
 } from "./attachmentTransfer";
+import { isSafeThumb } from "./imageSize";
 
 export interface UseAttachmentBlobParams {
   message: ClientDecryptedMessageItem;
@@ -46,7 +47,11 @@ export function useAttachmentBlob({
         totalChunks: message.attachment_total_chunks ?? 0,
         totalBytes: message.attachment_total_bytes ?? 0,
       };
-      const blobUrl = await downloadAttachmentBlobUrl(source, message.attachment_mime_type ?? "");
+      const blobUrl = await downloadAttachmentBlobUrl(
+        source,
+        message.attachment_kind,
+        message.attachment_mime_type ?? "",
+      );
       setUrl(blobUrl);
       return blobUrl;
     } catch {
@@ -78,7 +83,7 @@ export function useAttachmentBlob({
 /** Создаёт `blob:` URL для мини-превью (`attachment_thumb_jpeg`) и освобождает его при размонтировании. */
 export function useThumbObjectUrl(bytes: Uint8Array | undefined): string | null {
   const url = useMemo(() => {
-    if (!bytes || bytes.length === 0) return null;
+    if (!bytes || !isSafeThumb(bytes)) return null;
     return URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/jpeg" }));
   }, [bytes]);
   useEffect(() => {

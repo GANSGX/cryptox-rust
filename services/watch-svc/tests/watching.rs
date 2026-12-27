@@ -93,6 +93,21 @@ async fn the_public_address_does_not_show_the_insides() {
     assert!(page.head.contains("x-frame-options: DENY"));
 }
 
+/// Чужая страница может направить имя своего сайта на этот компьютер.
+#[tokio::test]
+async fn the_dashboard_answers_only_to_its_own_names() {
+    let stand = start().await;
+    for path in ["/", "/api/overview", "/api/journal"] {
+        let reply = stand.admin_as("evil.example:9091", path).await;
+        assert_eq!(reply.status, 421, "{path}");
+        assert!(!reply.body.contains("CryptoX") && !reply.body.contains('{'));
+        assert!(reply.head.contains("nosniff"), "{}", reply.head);
+        for own in ["localhost:9091", "watch.example"] {
+            assert_eq!(stand.admin_as(own, path).await.status, 200, "{own}{path}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_dashboard_reads_all_stores() {
     let stand = start().await;

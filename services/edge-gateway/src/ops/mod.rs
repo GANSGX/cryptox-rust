@@ -21,6 +21,7 @@ pub use media::purge_stale_uploads;
 
 use crate::{
     disk_space::{DISK_IS_FULL, needs_space},
+    session_registry::SessionKey,
     state::{Account, GatewayState},
     telemetry::note_failure,
 };
@@ -137,7 +138,11 @@ pub fn execute_public(
 }
 
 /// Операции вошедшего пользователя.
-pub fn execute(state: &GatewayState, req: &ClientWireRequestProto) -> ClientWireResponseProto {
+pub fn execute(
+    state: &GatewayState,
+    session: &SessionKey,
+    req: &ClientWireRequestProto,
+) -> ClientWireResponseProto {
     if let Err(refused) = check_space(state, req.op) {
         return error_response(refused);
     }
@@ -155,7 +160,7 @@ pub fn execute(state: &GatewayState, req: &ClientWireRequestProto) -> ClientWire
         Some(ClientWireOp::FetchMediaChunks) => media::fetch_chunks(state, req),
         Some(ClientWireOp::DiscardMediaUpload) => media::discard_upload(state, req),
         Some(ClientWireOp::FetchPrivateData) => private_data::fetch(state, req),
-        Some(ClientWireOp::StorePrivateData) => private_data::store(state, req),
+        Some(ClientWireOp::StorePrivateData) => private_data::store(state, session, req),
         Some(ClientWireOp::FetchKeyLog) => key_log::fetch(state, req),
         Some(ClientWireOp::AuditKeyLog) => key_log::audit(state, req),
         _ => Err("Неизвестный код операции".to_string()),

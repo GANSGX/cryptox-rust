@@ -11,10 +11,18 @@ use common::{
     request, start, start_at,
 };
 use cryptox_e2ee::{
-    KeyChain, NewMessage, create_chat_key, open_private_data, seal_message, seal_private_data,
+    KeyChain, NewMessage, create_chat_key, first_private_version, open_private_data, seal_message,
+    seal_private_data,
 };
 use cryptox_keylog::{KeyLogWatcher, Subject};
 use cryptox_proto::{ClientWireOp, ClientWireRequestProto, CredentialKind, PublicKeyBundle};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 const NEW_PASSWORD: &str = "OtherPass#806";
 
@@ -234,6 +242,57 @@ async fn recovery_replaces_private_data_the_thief_could_spoil() {
     }
     let kept = store(poison(3)).await.private_data.unwrap();
     assert!(open_private_data(&srv.keys_of("anna"), &kept).is_ok());
+}
+
+/// Вор пишет в личные данные без остановки, пока хозяин сбрасывает пароль. Новые данные остаются
+/// целыми, иначе хозяин их не откроет.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thief_cannot_spoil_private_data_during_the_reset() {
+    let srv = Arc::new(start().await);
+    let owners = (0..12).map(|n| {
+        let srv = Arc::clone(&srv);
+        tokio::spawn(async move {
+            let user = format!("anna{n}");
+            let recovery_key = srv.register(&user).await;
+            srv.login(&user, PASSWORD).await.unwrap();
+            let mut junk = first_private_data(&srv.keys_of(&user));
+            junk.vault_version = first_private_version(2) + 1;
+            let store = ClientWireRequestProto {
+                private_data: Some(junk),
+                ..request(ClientWireOp::StorePrivateData, &user)
+            };
+            let cookie = format!("Cookie: {}\r\n", srv.cookie_of(&user));
+            let is_over = Arc::new(AtomicBool::new(false));
+            let thieves: Vec<_> = (0..4)
+                .map(|_| {
+                    let (srv, over) = (Arc::clone(&srv), Arc::clone(&is_over));
+                    let (cookie, store) = (cookie.clone(), store.clone());
+                    tokio::spawn(async move {
+                        while !over.load(Ordering::Relaxed) {
+                            srv.proto_with(&cookie, &store).await;
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                    })
+                })
+                .collect();
+            srv.recover(&user, &recovery_key, NEW_PASSWORD)
+                .await
+                .unwrap();
+            is_over.store(true, Ordering::Relaxed);
+            for thief in thieves {
+                thief.await.unwrap();
+            }
+            let saved = srv
+                .proto(request(ClientWireOp::FetchPrivateData, &user))
+                .await
+                .private_data
+                .unwrap();
+            open_private_data(&srv.keys_of(&user), &saved).is_ok()
+        })
+    });
+    for owner in owners.collect::<Vec<_>>() {
+        assert!(owner.await.unwrap(), "вор испортил новые личные данные");
+    }
 }
 
 /// Прежние ключи получает каждый собеседник, поэтому их число растет медленно.

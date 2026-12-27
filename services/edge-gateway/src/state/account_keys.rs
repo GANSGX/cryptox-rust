@@ -49,7 +49,7 @@ impl GatewayState {
     }
 
     /// Меняет ключи аккаунта, пароль, сейфы и личные данные одной записью. Прежние ключи знает тот, кто
-    /// взломал аккаунт: новых сообщений они больше не откроют.
+    /// взломал аккаунт: новых сообщений они больше не откроют. Все сессии завершаются.
     pub fn replace_keys(&self, account: &Account, new: AccountRecovery) -> Result<(), String> {
         let bad = || "Некорректные данные аккаунта".to_string();
         // Журнал обязан знать прежние ключи раньше новых, иначе в нем пропадет версия
@@ -60,7 +60,7 @@ impl GatewayState {
         }
         check_vault(&new.previous_master, &new.keys)?;
 
-        {
+        let is_active = {
             let mut record = account.lock_record();
             let now_ms = Self::now_ms();
             check_key_changes(&record.key_changes_ms, now_ms)?;
@@ -88,25 +88,28 @@ impl GatewayState {
                 })?;
             *record = updated;
             account.set_keys(Arc::new(chain));
-        }
+            // Замок еще держится: иначе вор со старой сессией или старым паролем успел бы
+            // испортить новые личные данные. Сначала пароль, потом сессии: открытая между ними
+            // увидит, что пароль уже другой
+            let replaced = self.gateway.auth_service().replace_credentials(
+                self.tenant_id,
+                &account.username,
+                &new.password.record,
+                &new.recovery.record,
+            );
+            self.sessions.revoke_user(&account.username);
+            replaced
+        };
         // Ошибка здесь не страшна: журнал дополнится, когда ключи впервые спросят
         let _ = self.log_keys(account);
         if let Err(e) = self.publish_to_directory(account) {
             tracing::warn!(error = %e, "новые ключи не попали в поиск");
         }
-        self.gateway
-            .auth_service()
-            .replace_credentials(
-                self.tenant_id,
-                &account.username,
-                &new.password.record,
-                &new.recovery.record,
-            )
-            .map_err(|e| {
-                crate::telemetry::note_failure();
-                tracing::error!(error = %e, "новый пароль сохранен, но пока не действует");
-                "Вход временно недоступен, попробуйте позже".to_string()
-            })
+        is_active.map_err(|e| {
+            crate::telemetry::note_failure();
+            tracing::error!(error = %e, "новый пароль сохранен, но пока не действует");
+            "Вход временно недоступен, попробуйте позже".to_string()
+        })
     }
 }
 

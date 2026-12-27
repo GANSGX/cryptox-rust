@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Веб-страница внутри программы: выполняются только ее собственные скрипты"
+description = "Веб-страница внутри программы и защита внутренних адресов от чужих сайтов"
 
 [dependencies]
 axum.workspace = true

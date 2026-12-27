@@ -19,6 +19,7 @@ use axum::{
     middleware,
     routing::{get, post},
 };
+use embedded_page::only_own_hosts;
 use std::{
     future::Future,
     net::SocketAddr,
@@ -51,7 +52,8 @@ fn admin_router(state: Arc<GatewayState>) -> Router {
             )
             .route("/api/chaos/toggle", post(diagnostics::api_chaos_toggle));
     }
-    with_common_layers(router, state)
+    let own = middleware::from_fn_with_state(state.admin_hosts.clone(), only_own_hosts);
+    with_common_layers(router, state).layer(own)
 }
 
 fn public_router(state: Arc<GatewayState>) -> Router {

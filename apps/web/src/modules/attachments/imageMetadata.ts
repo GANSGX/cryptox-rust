@@ -104,15 +104,32 @@ function gifBlocksEnd(bytes: Uint8Array, start: number): number {
   return -1;
 }
 
+/** Нужны только задержка кадра и число повторов. Комментарии и прочее на картинке не видны. */
 function isKeptGifExtension(bytes: Uint8Array, offset: number): boolean {
   const label = bytes[offset + 1];
-  if (label === 0xff) return GIF_KEPT_APPS.has(ascii(bytes, offset + 3, 11));
-  // Комментарий не виден на картинке
-  return label !== 0xfe;
+  return label === 0xf9 || (label === 0xff && GIF_KEPT_APPS.has(ascii(bytes, offset + 3, 11)));
+}
+
+/** Где заканчивается блок GIF, который начинается с `offset`, или -1. */
+function gifBlockEnd(bytes: Uint8Array, offset: number): number {
+  if (bytes[offset] === 0x21) return gifBlocksEnd(bytes, offset + 2);
+  if (bytes[offset] !== 0x2c) return -1;
+  return gifBlocksEnd(bytes, offset + 11 + gifPaletteSize(bytes[offset + 9] ?? 0));
+}
+
+const gifHeaderEnd = (bytes: Uint8Array) => 13 + gifPaletteSize(bytes[10] ?? 0);
+
+/** Где начинаются кадры GIF. */
+export function* gifFrames(bytes: Uint8Array): Generator<number> {
+  let offset = gifHeaderEnd(bytes);
+  while (offset >= 0 && offset < bytes.length) {
+    if (bytes[offset] === 0x2c) yield offset;
+    offset = gifBlockEnd(bytes, offset);
+  }
 }
 
 function cleanGif(bytes: Uint8Array): CleanImage | null {
-  let offset = 13 + gifPaletteSize(bytes[10] ?? 0);
+  let offset = gifHeaderEnd(bytes);
   const parts = [bytes.subarray(0, offset)];
   let frames = 0;
   while (offset < bytes.length) {
@@ -121,17 +138,10 @@ function cleanGif(bytes: Uint8Array): CleanImage | null {
       parts.push(bytes.subarray(offset, offset + 1));
       return { bytes: concat(parts), isAnimated: frames > 1, hadExif: false };
     }
-    let end = -1;
-    let isKept = true;
-    if (kind === 0x21) {
-      end = gifBlocksEnd(bytes, offset + 2);
-      isKept = isKeptGifExtension(bytes, offset);
-    } else if (kind === 0x2c) {
-      frames += 1;
-      end = gifBlocksEnd(bytes, offset + 11 + gifPaletteSize(bytes[offset + 9] ?? 0));
-    }
+    const end = gifBlockEnd(bytes, offset);
     if (end < 0) return null;
-    if (isKept) parts.push(bytes.subarray(offset, end));
+    if (kind === 0x2c) frames += 1;
+    if (kind === 0x2c || isKeptGifExtension(bytes, offset)) parts.push(bytes.subarray(offset, end));
     offset = end;
   }
   return null;

@@ -1,5 +1,9 @@
 //! Страница, встроенная в программу. Выполняются только ее собственные скрипты.
 
+mod own_hosts;
+
+pub use own_hosts::{OwnHosts, only_own_hosts};
+
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Response},

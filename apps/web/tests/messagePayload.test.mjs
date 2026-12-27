@@ -17,6 +17,17 @@ test("имя файла не может притвориться другим", 
   assert.equal(name("я".repeat(400)).length, 255);
 });
 
+test("фото и видео называет приложение, а не собеседник", () => {
+  const name = (kind, mime) =>
+    received({ attachment_kind: kind, attachment_mime_type: mime, attachment_file_name: "photo.html" })
+      .attachment_file_name;
+  assert.equal(name("photo", "image/png"), "photo.png");
+  assert.equal(name("photo", "text/html"), "photo.jpg");
+  assert.equal(name("video", "video/mp4"), "video.mp4");
+  assert.equal(name("animation", "video/mp4"), "video.mp4");
+  assert.equal(name("document", "text/html"), "photo.html", "у документа имя настоящее");
+});
+
 test("опасный тип файла заменяется безопасным", () => {
   const mime = (raw) =>
     received({ attachment_kind: "photo", attachment_mime_type: raw }).attachment_mime_type;

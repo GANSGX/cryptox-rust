@@ -204,6 +204,7 @@ impl Stand {
             }
             "CRYPTOX_TELEGRAM_TOKEN" => Some(TOKEN.to_string()),
             "CRYPTOX_TELEGRAM_CHAT" => Some("7".to_string()),
+            "CRYPTOX_WATCH_HOSTS" => Some("watch.example".to_string()),
             "CRYPTOX_WATCH_DB" => Some(dir.path().join("watch.redb").display().to_string()),
             "CRYPTOX_CHECKS_FILE" => Some(checks.display().to_string()),
             _ => None,
@@ -260,12 +261,21 @@ impl Stand {
     pub async fn admin(&self, path: &str) -> Reply {
         get(&self.admin, path).await
     }
+
+    /// Дашборд, открытый под другим именем.
+    pub async fn admin_as(&self, host: &str, path: &str) -> Reply {
+        get_as(&self.admin, host, path).await
+    }
 }
 
 async fn get(address: &str, path: &str) -> Reply {
+    get_as(address, address, path).await
+}
+
+async fn get_as(address: &str, host: &str, path: &str) -> Reply {
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
     // HTTP/1.0: тело приходит целиком, без разбивки на куски
-    let request = format!("GET {path} HTTP/1.0\r\nHost: {address}\r\n\r\n");
+    let request = format!("GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut reply = String::new();
     stream.read_to_string(&mut reply).await.unwrap();

@@ -1,5 +1,6 @@
 //! Настройки из окружения.
 
+use embedded_page::OwnHosts;
 use std::{net::SocketAddr, path::PathBuf};
 
 pub struct TelegramConfig {
@@ -13,6 +14,8 @@ pub struct Config {
     pub public_bind: SocketAddr,
     /// Дашборд. Наружу его открывать нельзя.
     pub admin_bind: SocketAddr,
+    /// Под какими именами открывается дашборд.
+    pub admin_hosts: OwnHosts,
     pub messenger: String,
     pub messenger_admin: String,
     pub db: PathBuf,
@@ -76,6 +79,7 @@ impl Config {
         Ok(Self {
             public_bind: address("CRYPTOX_STATUS_BIND", "127.0.0.1:8090")?,
             admin_bind: address("CRYPTOX_WATCH_BIND", "127.0.0.1:9091")?,
+            admin_hosts: OwnHosts::new(&get("CRYPTOX_WATCH_HOSTS").unwrap_or_default()),
             messenger: or(url("CRYPTOX_WATCH_URL")?, "http://127.0.0.1:8080"),
             messenger_admin: or(url("CRYPTOX_WATCH_ADMIN_URL")?, "http://127.0.0.1:9090"),
             db: get("CRYPTOX_WATCH_DB")

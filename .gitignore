@@ -12,6 +12,8 @@ apps/web/src/lib/e2ee/pkg/
 *.sqlite
 *.redb
 *.key
+*.key.*
+*.secrets/
 *.proptest-regressions
 
 # OS & IDE
