@@ -13,6 +13,7 @@ import { fromHex } from "../bytes";
 const MAX_PAYLOAD_BYTES = 60_000;
 const MAX_REPLY_CHARS = 200;
 const MAX_FILE_NAME_CHARS = 255;
+const MAX_AUTHOR_CHARS = 64;
 const MEDIA_ID_PATTERN = /^[0-9a-f]{32}$/;
 /** Какого рода файл допустим для каждого вида вложения. */
 const MIME_FAMILIES = new Map([
@@ -37,11 +38,11 @@ function safeMime(raw: string, family: string): string {
 }
 
 /**
- * Имя файла тоже выбрал собеседник. Знаки, переворачивающие текст, выдали бы программу
+ * Имя файла и автора тоже выбрал собеседник. Знаки, переворачивающие текст, выдали бы программу
  * за картинку: `gpj.exe` выглядело бы как `exe.jpg`.
  */
-function safeFileName(raw: string): string {
-  return raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, MAX_FILE_NAME_CHARS).trim();
+function safeName(raw: string, maxChars: number): string {
+  return raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, maxChars).trim();
 }
 
 const PHOTO_EXTENSIONS = new Map([
@@ -57,7 +58,7 @@ const PHOTO_EXTENSIONS = new Map([
 function fileNameOf(kind: string, mime: string, raw: string): string {
   if (kind === "photo") return `photo.${PHOTO_EXTENSIONS.get(mime) ?? "jpg"}`;
   if (kind === "video" || kind === "animation") return "video.mp4";
-  return safeFileName(raw);
+  return safeName(raw, MAX_FILE_NAME_CHARS);
 }
 
 function voiceFields(voice: VoicePayload): MessageContent {
@@ -109,6 +110,7 @@ function contentOf(payload: MessagePayload): MessageContent {
     reply_to_message_id: payload.reply_to_message_id,
     reply_to_sender: payload.reply_to_sender,
     reply_to_text: payload.reply_to_text,
+    forwarded_from: safeName(payload.forwarded_from, MAX_AUTHOR_CHARS),
     ...(voice && MEDIA_ID_PATTERN.test(voice.media_id) ? voiceFields(voice) : {}),
     ...(attachment && MEDIA_ID_PATTERN.test(attachment.media_id)
       ? attachmentFields(attachment)
@@ -145,6 +147,7 @@ export function encodePayload(content: MessageContent, logView: Uint8Array): Uin
       thumb_jpeg: content.attachment_thumb_jpeg,
     },
     key_log: logView,
+    forwarded_from: content.forwarded_from?.slice(0, MAX_AUTHOR_CHARS),
   });
   if (bytes.length > MAX_PAYLOAD_BYTES) {
     throw new ClientError("Сообщение слишком длинное, отправьте его частями или файлом");
