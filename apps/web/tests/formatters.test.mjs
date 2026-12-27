@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
-const chat = await import("../src/modules/messaging/chatFormatters.ts");
+const chat = await import("../src/modules/shared/chatFormatters.ts");
 const voice = await import("../src/modules/voice/voiceFormatters.ts");
 const files = await import("../src/modules/attachments/attachmentUtils.ts");
 
@@ -62,7 +62,7 @@ test("размеры и длительность округляются поня
   assert.deepEqual(["a.tar.gz", ".env", "без точки", "a."].map(files.getFileExtension), ["GZ", "", "", ""]);
   assert.equal(files.formatDuration(65_400), "1:05");
   assert.equal(voice.formatVoiceRecorderTimer(65_289), "1:05,28");
-  assert.equal(voice.formatVoiceDurationShort(-5), "0:00");
+  assert.equal(chat.formatVoiceDurationShort(-5), "0:00");
   assert.equal(voice.formatTopPlayerElapsed(61_000), "01:01");
 });
 

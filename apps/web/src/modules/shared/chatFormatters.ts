@@ -1,6 +1,5 @@
 import React from "react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
-import { formatVoiceDurationShort } from "../voice/voiceFormatters";
 
 export interface PeerChatSummary {
   lastText: string;
@@ -70,6 +69,16 @@ export function formatShortTime(ms: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/**
+ * Короткий формат длительности для баббла чата: `0:05` или `2:53`.
+ */
+export function formatVoiceDurationShort(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 export function stripVoiceEmojiPrefix(text: string): string {

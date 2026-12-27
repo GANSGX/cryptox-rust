@@ -4,8 +4,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Copy, Pencil, Reply, Trash2 } from "lucide-react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
-import { type MessageContextMenuState } from "./chatFormatters";
-import { isPendingId } from "./messageList";
+import { type MessageContextMenuState } from "../shared/chatFormatters";
+import { isPendingId } from "../shared/messageList";
 
 export interface MessageOverlaysProps {
   isDark: boolean;

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { deleteMessage } from "../../lib/chatApi";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
+import type { MessageSending } from "../shared/messageSending";
 import type { useChatHistory } from "./useChatHistory";
 import type { useChatList } from "./useChatList";
 
@@ -13,7 +14,7 @@ export function useMessageSending(
   { appendPending, confirmPending, removeMessage }: History,
   { noteSending, forgetSending, scheduleRefresh }: ChatList,
   onError: (message: string) => void,
-) {
+): MessageSending {
   /** Удалённые до ответа сервера. Значение: удалять ли у собеседника. */
   const cancelledRef = useRef(new Map<string, boolean>());
 
@@ -68,5 +69,3 @@ export function useMessageSending(
     [beginSending, finishSending, failSending, cancelSending, isCancelled],
   );
 }
-
-export type MessageSending = ReturnType<typeof useMessageSending>;

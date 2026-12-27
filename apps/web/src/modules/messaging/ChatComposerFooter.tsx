@@ -6,7 +6,7 @@ import { cn } from "../../lib/utils";
 import { AttachMenuButton } from "../attachments/AttachMenuButton";
 import { VoiceRecorderControls } from "../voice/VoiceRecorderControls";
 import { type LiveWaveformSample } from "../voice/voiceFormatters";
-import { formatMessageSummaryLabel } from "./chatFormatters";
+import { formatMessageSummaryLabel } from "../shared/chatFormatters";
 import { OrigamiPaperPlaneIcon } from "./OrigamiPaperPlaneIcon";
 
 export interface ChatComposerFooterProps {

@@ -2,8 +2,8 @@ import React, { useRef, useState } from "react";
 import { deleteMessage, editMessage, sendMessage } from "../../lib/chatApi";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
-import { type MessageContextMenuState } from "./chatFormatters";
-import { createPendingMessage, isPendingId, replyFields } from "./messageList";
+import { type MessageContextMenuState } from "../shared/chatFormatters";
+import { createPendingMessage, isPendingId, replyFields } from "../shared/messageList";
 import type { ChatSync } from "./useRealtimeChatSync";
 
 export interface UseChatMessageActionsParams {

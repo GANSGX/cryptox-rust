@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { isSameCalendarDay, type AppliedDateRange } from "../messaging/chatFormatters";
+import { isSameCalendarDay, type AppliedDateRange } from "../shared/chatFormatters";
 
 export interface CalendarSelection {
   range: AppliedDateRange;

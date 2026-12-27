@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchChats, searchPeople } from "../../lib/chatApi";
 import type { ClientDecryptedMessageItem, ClientDirectoryPeer } from "../../lib/protoWire";
-import { formatMessageSummaryLabel, type PeerChatSummary } from "./chatFormatters";
-import { isPendingId } from "./messageList";
+import { formatMessageSummaryLabel, type PeerChatSummary } from "../shared/chatFormatters";
+import { isPendingId } from "../shared/messageList";
 
 const SEARCH_DELAY_MS = 180;
 /** Серия событий подряд обновляет список одним запросом. */

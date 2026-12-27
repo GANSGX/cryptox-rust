@@ -8,7 +8,7 @@ import {
   getCalendarDayCellClasses,
   isSameCalendarDay,
   MONTH_NAMES_RU,
-} from "../messaging/chatFormatters";
+} from "../shared/chatFormatters";
 
 export interface ChatCalendarModalProps {
   isDark: boolean;

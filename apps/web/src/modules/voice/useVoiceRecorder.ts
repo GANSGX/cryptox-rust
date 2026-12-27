@@ -3,8 +3,8 @@ import { sendMessage } from "../../lib/chatApi";
 import { discardMedia } from "../../lib/e2ee/media";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
-import { createPendingMessage, replyFields } from "../messaging/messageList";
-import type { MessageSending } from "../messaging/useMessageSending";
+import { createPendingMessage, replyFields } from "../shared/messageList";
+import type { MessageSending } from "../shared/messageSending";
 import { quantizeWaveformTo64Bars, type LiveWaveformSample } from "./voiceFormatters";
 import { VoiceRecordingSession } from "./voiceRecordingSession";
 
