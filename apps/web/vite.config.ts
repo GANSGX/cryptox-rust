@@ -37,6 +37,10 @@ export default defineConfig({
   build: {
     outDir: `dist/${page}`,
     emptyOutDir: true,
-    rollupOptions: { input: `${page}.html` },
+    rollupOptions: {
+      input: `${page}.html`,
+      // Из pdf-lib нужен только разбор файла: без этого в страницу попадают и шрифты
+      treeshake: { moduleSideEffects: (id) => !/[\\/]@?pdf-lib[\\/]/.test(id) },
+    },
   },
 });

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-const { cleanImage } = await import("../src/modules/attachments/imageMetadata.ts");
+const { cleanImage } = await import("../src/modules/attachments/cleaning/imageMetadata.ts");
 
 const SECRET = "GPS 55.7558 37.6173";
 const text = (value) => Buffer.from(value, "latin1");

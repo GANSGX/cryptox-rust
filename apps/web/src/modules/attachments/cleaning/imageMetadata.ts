@@ -3,6 +3,8 @@
  * Сами пиксели не трогает, поэтому годится для анимаций и снимков экрана.
  */
 
+import { joined } from "./jpegMetadata";
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 /** Без этих частей PNG и APNG не нарисовать или цвета изменятся. Остальное выбрасывается. */
 const PNG_KEPT = new Set([
@@ -31,16 +33,6 @@ function viewOf(bytes: Uint8Array): DataView {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-function concat(parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
-}
-
 function cleanPng(bytes: Uint8Array): CleanImage | null {
   const view = viewOf(bytes);
   const parts = [bytes.subarray(0, PNG_SIGNATURE.length)];
@@ -54,7 +46,7 @@ function cleanPng(bytes: Uint8Array): CleanImage | null {
     if (type === "acTL") isAnimated = true;
     if (type === "eXIf") hadExif = true;
     if (PNG_KEPT.has(type)) parts.push(bytes.subarray(offset, end));
-    if (type === "IEND") return { bytes: concat(parts), isAnimated, hadExif };
+    if (type === "IEND") return { bytes: joined(parts), isAnimated, hadExif };
     offset = end;
   }
   return null;
@@ -83,7 +75,7 @@ function cleanWebp(bytes: Uint8Array): CleanImage | null {
     }
     offset = end;
   }
-  const out = concat(parts);
+  const out = joined(parts);
   viewOf(out).setUint32(4, out.length - 8, true);
   return { bytes: out, isAnimated, hadExif };
 }
@@ -136,7 +128,7 @@ function cleanGif(bytes: Uint8Array): CleanImage | null {
     const kind = bytes[offset];
     if (kind === 0x3b) {
       parts.push(bytes.subarray(offset, offset + 1));
-      return { bytes: concat(parts), isAnimated: frames > 1, hadExif: false };
+      return { bytes: joined(parts), isAnimated: frames > 1, hadExif: false };
     }
     const end = gifBlockEnd(bytes, offset);
     if (end < 0) return null;

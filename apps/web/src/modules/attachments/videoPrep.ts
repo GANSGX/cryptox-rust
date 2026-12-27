@@ -4,28 +4,15 @@ import {
   CanvasSink,
   Conversion,
   Input,
-  MATROSKA,
-  MP4,
-  MkvOutputFormat,
-  MovOutputFormat,
   Mp4OutputFormat,
-  Output,
-  QTFF,
   Quality,
-  WEBM,
-  WebMOutputFormat,
   canEncodeAudio,
   type AudioCodec,
-  type AudioSource,
-  type AudioTrackMetadata,
-  type InputFormat,
   type InputVideoTrack,
-  type IsobmffOutputFormat,
-  type VideoSource,
-  type VideoTrackMetadata,
 } from "mediabunny";
 import { ATTACHMENT_MAX_BYTES } from "../../lib/e2ee/media";
 import { ClientError } from "../../lib/errors";
+import { NamelessOutput, NO_TAGS, VIDEO_FORMATS } from "./cleaning/mediaMetadata";
 import { renderJpeg, type PreparedMedia } from "./photoPrep";
 
 /** Видео крупнее или тяжелее уменьшается, иначе ролик с телефона не прошел бы предел размера. */
@@ -38,8 +25,6 @@ const MIN_BITS_PER_SECOND = 500_000;
 const AUDIO_BITS_PER_SECOND = 128_000;
 /** Запас на служебные данные и неточность сжатия. */
 const TARGET_BYTES = ATTACHMENT_MAX_BYTES * 0.88;
-/** Чем снимают телефоны и записывают экран. Список короткий, чтобы страница не росла. */
-const FORMATS = [MP4, QTFF, WEBM, MATROSKA];
 const IN_MEMORY = { fastStart: "in-memory" as const };
 const COPIED_AUDIO = new Set<AudioCodec>(["aac", "mp3"]);
 
@@ -67,7 +52,7 @@ export type VideoCheck =
   | { status: "unsupported" };
 
 function openVideo(file: Blob): Input {
-  return new Input({ source: new BlobSource(file), formats: FORMATS });
+  return new Input({ source: new BlobSource(file), formats: VIDEO_FORMATS });
 }
 
 /** Сколько бит в секунду можно потратить на картинку. `null`: сжимать не нужно. */
@@ -88,17 +73,6 @@ function shrunkSize(width: number, height: number): { width: number; height: num
   const scale = Math.min(1, SHRUNK_MAX_SIDE / Math.max(width, height));
   const even = (side: number) => Math.max(2, Math.round((side * scale) / 2) * 2);
   return { width: even(width), height: even(height) };
-}
-
-/** Файл без названий дорожек: программы записи пишут туда устройство или имя человека. */
-class NamelessOutput extends Output<IsobmffOutputFormat | MkvOutputFormat, BufferTarget> {
-  override addVideoTrack(source: VideoSource, metadata?: VideoTrackMetadata) {
-    return super.addVideoTrack(source, { ...metadata, name: undefined });
-  }
-
-  override addAudioTrack(source: AudioSource, metadata?: AudioTrackMetadata) {
-    return super.addAudioTrack(source, { ...metadata, name: undefined });
-  }
 }
 
 interface VideoPlan {
@@ -145,7 +119,7 @@ async function planConversion(
     audio: isSoundCopied
       ? {}
       : { codec: newSoundCodec, quality: new Quality({ bitrate: AUDIO_BITS_PER_SECOND }) },
-    tags: {},
+    tags: NO_TAGS,
     showWarnings: false,
   });
   const used = conversion.utilizedTracks;
@@ -183,43 +157,6 @@ export async function inspectVideo(file: File): Promise<VideoCheck> {
     return { status: "ready", info };
   } catch {
     return { status: "unsupported" };
-  } finally {
-    input.dispose();
-  }
-}
-
-/** Новый файл того же вида, что исходный. */
-function sameFormat(container: InputFormat): IsobmffOutputFormat | MkvOutputFormat {
-  if (container === QTFF) return new MovOutputFormat(IN_MEMORY);
-  if (container === MP4) return new Mp4OutputFormat(IN_MEMORY);
-  return container === WEBM ? new WebMOutputFormat() : new MkvOutputFormat();
-}
-
-/**
- * Видео, которое этот браузер не умеет показывать, например HEVC с iPhone. Картинка и звук
- * переносятся без изменений, скрытые данные нет. `null`: такой файл не пересобрать.
- */
-export async function cleanUnplayableVideo(file: File): Promise<File | null> {
-  const input = openVideo(file);
-  try {
-    const format = sameFormat(await input.getFormat());
-    const track = await input.getPrimaryVideoTrack();
-    const sound = await input.getPrimaryAudioTrack();
-    const target = new BufferTarget();
-    const conversion = await Conversion.init({
-      input,
-      output: new NamelessOutput({ format, target }),
-      copy: { mode: "forced", shiftTolerance: Infinity },
-      tags: {},
-      showWarnings: false,
-    });
-    const used = conversion.utilizedTracks;
-    const isComplete = track && used.includes(track) && (!sound || used.includes(sound));
-    if (!conversion.isValid || !isComplete) return null;
-    await conversion.execute();
-    return target.buffer && new File([target.buffer], file.name, { type: file.type });
-  } catch {
-    return null;
   } finally {
     input.dispose();
   }

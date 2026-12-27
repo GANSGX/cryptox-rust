@@ -8,13 +8,19 @@ import {
   MkvOutputFormat,
   MovOutputFormat,
   Mp4OutputFormat,
+  OggOutputFormat,
   Output,
+  WavOutputFormat,
   WebMOutputFormat,
 } from "mediabunny";
 import { test } from "vitest";
 
-const { chooseVideoBitrate, cleanUnplayableVideo, inspectVideo, isAnimation, prepareVideo } =
-  await import("../src/modules/attachments/videoPrep.ts");
+const { chooseVideoBitrate, inspectVideo, isAnimation, prepareVideo } = await import(
+  "../src/modules/attachments/videoPrep.ts"
+);
+const { cleanMedia } = await import("../src/modules/attachments/cleaning/mediaMetadata.ts");
+
+const { eraseMp4Times } = await import("../src/modules/shared/mp4Times.ts");
 
 const SECRET = "+55.7539+037.6208/";
 /** Один кадр H.264: длина и сами данные. */
@@ -95,8 +101,7 @@ test("названия дорожек не уходят вместе с виде
   ]) {
     const original = await namedTracks(format);
     assert.ok(original.includes(SECRET), name);
-    const clean = await cleanUnplayableVideo(new File([original], name));
-    const bytes = Buffer.from(await clean.arrayBuffer());
+    const bytes = Buffer.from(await cleanMedia(original));
     assert.equal(bytes.includes(SECRET), false, name);
     assert.ok(bytes.includes(Buffer.from(FRAME)), "картинка и звук на месте");
   }
@@ -109,16 +114,85 @@ test("из видео, которое браузер не показывает, 
   ]) {
     const original = await phoneVideo(format);
     assert.ok(original.includes(SECRET), name);
-    const clean = await cleanUnplayableVideo(new File([original], name));
-    const bytes = Buffer.from(await clean.arrayBuffer());
+    const bytes = Buffer.from(await cleanMedia(original));
     assert.equal(bytes.includes(SECRET), false, name);
     assert.equal(bytes.toString("latin1").split(Buffer.from(FRAME).toString("latin1")).length, 4);
-    assert.equal(clean.name, name);
   }
 });
 
 test("то, что не разобрать, честно не пересобирается", async () => {
-  assert.equal(await cleanUnplayableVideo(new File(["мусор"], "a.mp4")), null);
+  assert.equal(await cleanMedia(Buffer.from("мусор")), null);
   assert.equal((await inspectVideo(new File(["мусор"], "a.mp4"))).status, "unsupported");
   await assert.rejects(prepareVideo(new File(["мусор"], "a.mp4"), () => {}));
+});
+
+/** Звук с автором и временем записи. */
+async function namedSound(format, codec) {
+  const output = new Output({ format, target: new BufferTarget() });
+  const source = new EncodedAudioPacketSource(codec);
+  output.addAudioTrack(source);
+  output.setMetadataTags({ artist: SECRET, comment: SECRET, date: new Date() });
+  await output.start();
+  const decoderConfig = { codec, numberOfChannels: 1, sampleRate: 48_000 };
+  if (codec === "opus") decoderConfig.description = Uint8Array.of(...Buffer.from("OpusHead"), 1, 1, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0);
+  for (let n = 0; n < 3; n += 1) {
+    await source.add(new EncodedPacket(FRAME, "key", n / 10, 0.1), { decoderConfig });
+  }
+  await output.finalize();
+  return Buffer.from(output.target.buffer);
+}
+
+test("из звука пропадают автор и дата, а сам звук остаётся", async () => {
+  for (const [name, format, codec] of [
+    ["голос.ogg", new OggOutputFormat(), "opus"],
+    ["запись.wav", new WavOutputFormat(), "pcm-s16"],
+  ]) {
+    const original = await namedSound(format, codec);
+    assert.ok(original.includes(SECRET), name);
+    const bytes = Buffer.from(await cleanMedia(original));
+    assert.equal(bytes.includes(SECRET), false, name);
+    assert.ok(bytes.includes(Buffer.from(FRAME)), name);
+  }
+});
+
+/** Время создания из каждой части MP4 и из заголовка MKV: сами байты даты. */
+function dates(bytes) {
+  const found = [];
+  for (const type of ["mvhd", "tkhd", "mdhd"]) {
+    for (let at = 0; (at = bytes.indexOf(type, at)) >= 0; at += 4) {
+      const isLong = bytes[at + 4] === 1;
+      found.push(bytes.subarray(at + 8, at + (isLong ? 24 : 16)));
+    }
+  }
+  const mkv = bytes.indexOf(Buffer.from([0x44, 0x61, 0x88]));
+  return mkv < 0 ? found : [...found, bytes.subarray(mkv + 3, mkv + 11)];
+}
+const isErased = (date) => date.every((byte) => byte === 0);
+
+test("в очищенном видео нет ни времени съёмки, ни времени отправки", async () => {
+  for (const [name, original] of [
+    ["mov", await phoneVideo(new MovOutputFormat())],
+    ["mp4", await phoneVideo(new Mp4OutputFormat())],
+    ["mkv", await namedTracks(new MkvOutputFormat())],
+    ["webm", await namedTracks(new WebMOutputFormat())],
+  ]) {
+    assert.ok(dates(original).some((date) => !isErased(date)), `${name}: дата была`);
+    const clean = dates(Buffer.from(await cleanMedia(original)));
+    assert.ok(clean.every(isErased), name);
+  }
+});
+
+test("из записи голоса в MP4 время стирается на месте, без пересборки", async () => {
+  const original = await phoneVideo(new Mp4OutputFormat({ fastStart: "in-memory" }));
+  const erased = Buffer.from(original);
+  eraseMp4Times(erased);
+  assert.ok(dates(original).length >= 3 && !dates(original).every(isErased));
+  assert.ok(dates(erased).every(isErased));
+  assert.equal(erased.length, original.length);
+  const changed = original.filter((byte, i) => byte !== erased[i]).length;
+  assert.ok(changed <= dates(original).length * 16, "остальное не тронуто");
+  const webm = await namedTracks(new WebMOutputFormat());
+  const same = Buffer.from(webm);
+  eraseMp4Times(same);
+  assert.ok(same.equals(webm));
 });

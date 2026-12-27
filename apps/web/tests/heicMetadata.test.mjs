@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-const { cleanHeic } = await import("../src/modules/attachments/heicMetadata.ts");
+const { cleanHeic } = await import("../src/modules/attachments/cleaning/heicMetadata.ts");
 const { prepareAttachment, stageAttachmentFile } = await import(
   "../src/modules/attachments/attachmentUtils.ts"
 );
@@ -117,17 +117,17 @@ test("фото и видео, которые не разобрать, не ух�
     ["clip.mov", "video/quicktime"],
   ]) {
     const file = new File([text(GPS)], name, { type });
-    const refused = await stageAttachmentFile(file, false);
-    assert.equal(refused.ok, false, name);
-    assert.match(refused.reason, /скрытые данные.*«Документ»/);
-    const chosen = await stageAttachmentFile(file, true);
-    assert.ok(chosen.ok && chosen.item.file === file, "выбор человека уважается");
+    for (const asDocument of [false, true]) {
+      const refused = await stageAttachmentFile(file, asDocument);
+      assert.equal(refused.ok, false, name);
+      assert.match(refused.reason, /скрытые данные/);
+    }
   }
   const letter = new File(["текст"], "letter.txt", { type: "text/plain" });
   assert.equal((await stageAttachmentFile(letter, false)).item.file, letter);
 });
 
-test("фото уходит без EXIF, а выбранное файлом остаётся как было", async () => {
+test("фото уходит без EXIF, даже если выбрано файлом", async () => {
   const photo = new File([SAMPLE], "IMG_1.HEIC");
   const sent = async (asDocument) => {
     const staged = await stageAttachmentFile(photo, asDocument);
@@ -136,6 +136,9 @@ test("фото уходит без EXIF, а выбранное файлом ос
     const { file } = await prepareAttachment(staged.item, () => {});
     return Buffer.from(await file.arrayBuffer());
   };
-  assert.equal((await sent(false)).includes("SECRETCAMERA"), false);
-  assert.ok((await sent(true)).equals(SAMPLE));
+  for (const asDocument of [false, true]) {
+    const bytes = await sent(asDocument);
+    assert.equal(bytes.length, SAMPLE.length);
+    assert.equal(bytes.includes("SECRETCAMERA"), false);
+  }
 });
