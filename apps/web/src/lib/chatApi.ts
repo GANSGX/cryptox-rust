@@ -1,4 +1,5 @@
 import type { MessageContent } from "./e2ee/messagePayload";
+import type { PinnedChats } from "./e2ee/pinnedChats";
 import { currentSession } from "./e2ee/secureSession";
 import { ClientError, KeysOutdatedError } from "./errors";
 import {
@@ -118,6 +119,29 @@ async function openCard(card: WireDirectoryPeer): Promise<ClientDirectoryPeer> {
   } catch {
     return plainCard(card);
   }
+}
+
+let ownName: Promise<string> | undefined;
+
+/** Имя, под которым человека знают другие. */
+export function fetchOwnName(): Promise<string> {
+  const session = currentSession();
+  ownName ??= session.call({ op: ClientWireOp.GetState }).then((resp) => resp.display_name);
+  return ownName.catch(() => {
+    ownName = undefined;
+    return session.username;
+  });
+}
+
+export function pinnedChats(): PinnedChats {
+  return currentSession().pins.pinnedChats;
+}
+
+/** Закрепления и запомненные ключи с других устройств. Без `version` перечитывает всегда. */
+export async function syncPrivateData(version?: number): Promise<void> {
+  const { pins } = currentSession();
+  // Не вышло сейчас: данные придут со следующим изменением или при следующем соединении
+  await (version === undefined ? pins.reload() : pins.noteSaved(version)).catch(() => undefined);
 }
 
 let hasListedKeys = false;

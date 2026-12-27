@@ -1,6 +1,6 @@
 // Запомненные ключи собеседников против сервера, который хочет их подменить.
 import assert from "node:assert/strict";
-import { onTestFinished, test } from "vitest";
+import { onTestFinished, test, vi } from "vitest";
 
 const { PeerPins } = await import("../src/lib/e2ee/peerPins.ts");
 const { ClientError, KeysChangedError } = await import("../src/lib/errors.ts");
@@ -53,10 +53,17 @@ function device(server) {
       },
     },
     call: async (req) => {
-      if (req.private_data) server.cloud = req.private_data;
+      if (req.private_data) {
+        server.cloud = req.private_data;
+        await server.onStore?.();
+        server.isStored = true;
+      }
       return { private_data: server.cloud };
     },
-    callReliably: async () => ({ private_data: server.cloud }),
+    callReliably: async () => {
+      server.loads = (server.loads ?? 0) + 1;
+      return { private_data: server.cloud };
+    },
     keepLocally: async (data) => {
       server.local = data;
     },
@@ -149,6 +156,40 @@ test("после сброса пароля испорченный вором с�
     assert.equal(await anna.pins.trust("boris", real), real);
     assert.equal(anna.blocked.size, 0);
   }
+});
+
+/** Ждёт, пока отложенная запись дойдёт до сервера. */
+const saved = (server, previous) =>
+  vi.waitFor(() => assert.notEqual(server.cloud, previous), { timeout: 1_000 });
+
+test("закреплённый чат сразу сохраняется и виден на другом устройстве", async () => {
+  const server = { cloud: emptyCloud(), generation: 1, logged: real };
+  const [phone, laptop] = [device(server), device(server)];
+  await Promise.all([phone.pins.load(NOTHING), laptop.pins.load(NOTHING)]);
+  const before = server.cloud;
+  phone.pins.pinnedChats.toggle("boris");
+  await saved(server, before);
+  assert.deepEqual(laptop.pins.pinnedChats.list(), []);
+  await laptop.pins.noteSaved(2);
+  assert.deepEqual(laptop.pins.pinnedChats.list(), ["boris"]);
+  assert.deepEqual(decodeMessage(PRIVATE_DATA_SCHEMA, server.local).pinned_chats, ["boris"]);
+});
+
+test("собственное изменение с сервера не загружается", async () => {
+  const server = { cloud: emptyCloud(), generation: 1, logged: real };
+  const anna = device(server);
+  await anna.pins.load(NOTHING);
+  const loads = server.loads;
+  // О версии 2 сервер сообщает раньше, чем отвечает на запрос, который её создал
+  server.onStore = () => anna.pins.noteSaved(2);
+  const before = server.cloud;
+  anna.pins.pinnedChats.toggle("boris");
+  await saved(server, before);
+  await vi.waitFor(() => assert.ok(server.isStored));
+  await anna.pins.noteSaved(2);
+  assert.equal(server.loads, loads);
+  await anna.pins.noteSaved(3);
+  assert.equal(server.loads, loads + 1);
 });
 
 test("запись о ключах переживает кодирование", () => {
