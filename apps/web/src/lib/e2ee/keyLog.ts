@@ -119,6 +119,11 @@ export class KeyLogGuard {
   /** Действующие ключи человека, подтвержденные журналом. */
   confirm(peer: string): Promise<ConfirmedKeys> {
     return this.enqueue(async () => {
+      if (peer === this.owner.username) {
+        await this.proveOwn();
+        // Свои ключи лежат на устройстве, сервер на них не влияет
+        return { keys: this.owner.account.key_chain(), generation: this.log.generation() };
+      }
       const resp = await this.ask({ peer_username: peer });
       this.judge(this.log.check_peer(resp.public_keys, resp.key_log, Date.now()), peer);
       return { keys: resp.public_keys, generation: this.log.generation() };
@@ -155,10 +160,9 @@ export class KeyLogGuard {
   }
 
   private checkOwn(): Promise<void> {
-    const { username, account } = this.owner;
+    const { username } = this.owner;
     return this.enqueue(async () => {
-      const resp = await this.ask({ peer_username: username });
-      this.judge(this.log.check_owner(account, resp.key_log, Date.now()), username);
+      await this.proveOwn();
       for (let view = this.unverified.at(0); view; view = this.unverified.at(0)) {
         const verdict = await this.compare(view);
         this.judge(verdict, username);
@@ -167,6 +171,13 @@ export class KeyLogGuard {
       const steps = this.log.size() - 1;
       if (steps >= 1) await this.auditStep(randomBelow(steps));
     });
+  }
+
+  /** Все записи журнала о владельце сделаны им самим. */
+  private async proveOwn(): Promise<void> {
+    const { username, account } = this.owner;
+    const resp = await this.ask({ peer_username: username });
+    this.judge(this.log.check_owner(account, resp.key_log, Date.now()), username);
   }
 
   private async auditStep(epoch: number): Promise<void> {

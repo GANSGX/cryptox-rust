@@ -9,6 +9,7 @@ const { ClientWireOp } = await import("../src/lib/protoWire.ts");
 const LogVerdict = { Honest: 0, WrongKeys: 1, Forked: 2 };
 const VIEW = new Uint8Array([7]);
 const NOTHING = new Uint8Array(0);
+const OWN_KEYS = new Uint8Array([4, 2]);
 
 /** Сам журнал написан на Rust и проверен там. Здесь важно, что делают с его ответами. */
 function guardWith(answers = {}) {
@@ -33,7 +34,7 @@ function guardWith(answers = {}) {
   }
   const owner = {
     username: "anna",
-    account: {},
+    account: { key_chain: () => OWN_KEYS },
     crypto: { KeyLog, LogVerdict, log_view_size: () => 5 },
     call: async (req) => {
       asked.push(req);
@@ -71,6 +72,14 @@ test("подмена собственных ключей закрывает вс
   guard.watch();
   await assert.rejects(guard.settle("boris"), KeysChangedError);
   refuses(guard, "vera");
+});
+
+test("для чата с собой ключи берутся с устройства, а запись о себе проверяется строго", async () => {
+  const honest = guardWith({ peer: LogVerdict.WrongKeys });
+  assert.deepEqual(await honest.guard.confirm("anna"), { keys: OWN_KEYS, generation: 3 });
+  const { guard } = guardWith({ owner: LogVerdict.WrongKeys });
+  await assert.rejects(guard.confirm("anna"), KeysChangedError);
+  refuses(guard, "boris");
 });
 
 test("собеседник видел другой журнал: закрывается только чат с ним", async () => {
