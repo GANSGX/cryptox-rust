@@ -46,7 +46,17 @@ const browser = {
   failures: reports.webFailures,
 };
 
-export const stepsFor = (isQuick) =>
-  (isQuick ? [style, unit] : [style, server, browser]).map((step) => ({ ...step, state: "waiting" }));
+/** `areas` приходит из tools/ci/affected.mjs. */
+export function stepsFor(areas, isQuick) {
+  const isNeeded = (...names) => names.some((name) => areas.includes(name));
+  const steps = [
+    isNeeded("server", "unit") && style,
+    isNeeded("server") && !isQuick && server,
+    // Обычные тесты входят и в проверку покрытия
+    isNeeded("app") && !isQuick && browser,
+    isNeeded("unit") && (isQuick || !isNeeded("app")) && unit,
+  ];
+  return steps.filter(Boolean).map((step) => ({ ...step, state: "waiting" }));
+}
 
 export { plain };
