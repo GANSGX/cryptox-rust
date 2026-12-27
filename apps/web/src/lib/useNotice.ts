@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const NOTICE_MS = 3_200;
+/** Длинное сообщение нужно успеть прочитать. */
+const MS_PER_LETTER = 60;
 
 /** Короткое всплывающее сообщение, которое исчезает само. */
 export function useNotice() {
@@ -11,7 +13,10 @@ export function useNotice() {
     if (!message) return;
     setNotice(message);
     window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    timerRef.current = window.setTimeout(
+      () => setNotice(null),
+      Math.max(NOTICE_MS, message.length * MS_PER_LETTER),
+    );
   }, []);
 
   useEffect(() => () => window.clearTimeout(timerRef.current), []);

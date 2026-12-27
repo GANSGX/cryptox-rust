@@ -74,13 +74,14 @@ export const VoiceRecorderControls: React.FC<VoiceRecorderControlsProps> = ({
   };
 
   const playPreview = (audio: HTMLAudioElement) => {
-    void audio
-      .play()
-      .then(() => {
-        setIsPreviewPlaying(true);
-        startPreviewProgressRaf(audio);
-      })
-      .catch(() => {});
+    // Сразу, не дожидаясь звука: полоску могут потянуть, пока он ещё запускается
+    setIsPreviewPlaying(true);
+    audio.play().catch((err: unknown) => {
+      // Запуск прервала сама перемотка, после неё звук пойдёт снова
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setIsPreviewPlaying(false);
+    });
+    startPreviewProgressRaf(audio);
   };
 
   const movePreviewTo = (audio: HTMLAudioElement, ratio: number) => {

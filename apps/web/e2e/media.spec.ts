@@ -1,6 +1,7 @@
 import { expect, test } from "./support/test";
 import { animatedGif, confirmSending, download, drawImage, pickFiles, withExif } from "./support/files";
 import { Person } from "./support/person";
+import { leaks, SECRET, wordFile } from "../tests/support/hiddenData.mjs";
 
 const GPS = "55.7539-37.6208";
 let anna: Person;
@@ -12,7 +13,7 @@ test.beforeEach(async ({ browser }) => {
 
 const dialog = () => anna.page.getByRole("textbox", { name: "Подпись к вложению" });
 
-test("фото доходит без места съёмки, а отправленное файлом остаётся как было", async () => {
+test("фото доходит без места съёмки, а отправленное файлом не пережимается", async () => {
   const buffer = withExif(await drawImage(anna.page, "image/jpeg", 3_000, 1_500), GPS);
   const photo = { name: "dacha.jpg", mimeType: "image/jpeg", buffer };
   await pickFiles(anna, "Фото или видео", [photo]);
@@ -25,11 +26,12 @@ test("фото доходит без места съёмки, а отправл�
   const received = await download(boris.page, "Скачать");
   expect(received.includes(GPS)).toBe(false);
   expect(received.length).toBeLessThan(buffer.length * 2);
-  const size = await boris.page.evaluate(async (data) => {
-    const bitmap = await createImageBitmap(new Blob([new Uint8Array(data)]));
-    return [bitmap.width, bitmap.height];
-  }, [...received]);
-  expect(size).toEqual([2_560, 1_280]);
+  const sizeOf = (photoBytes: Buffer) =>
+    boris.page.evaluate(async (data) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(data)]));
+      return [bitmap.width, bitmap.height];
+    }, [...photoBytes]);
+  expect(await sizeOf(received)).toEqual([2_560, 1_280]);
   await boris.page.keyboard.press("Escape");
   await expect(boris.page.getByRole("button", { name: "Закрыть просмотр" })).toHaveCount(0);
 
@@ -39,7 +41,8 @@ test("фото доходит без места съёмки, а отправл�
   await anna.page.getByRole("button", { name: "Как файл" }).click();
   await confirmSending(anna);
   const original = await download(boris.page, "Скачать файл dacha.jpg");
-  expect(original.equals(buffer)).toBe(true);
+  expect(original.includes(GPS)).toBe(false);
+  expect(await sizeOf(original)).toEqual([3_000, 1_500]);
 });
 
 test("небольшой снимок экрана и гифка не пережимаются", async () => {
@@ -125,4 +128,21 @@ test("обрыв во время отправки не оставляет пол
   await boris.openChat(anna);
   const received = await download(boris.page, "Скачать файл pismo.txt");
   expect(received.equals(letter.buffer)).toBe(true);
+});
+
+test("фото и документ Word уходят файлами без места съёмки и автора", async () => {
+  const photo = withExif(await drawImage(anna.page, "image/jpeg", 40, 30), SECRET);
+  const report = wordFile();
+  const files = [
+    { name: "dacha.jpg", mimeType: "image/jpeg", buffer: photo },
+    { name: "otchet.docx", mimeType: "application/octet-stream", buffer: report },
+  ];
+  for (const file of files) {
+    expect(leaks(file.buffer).length).toBeGreaterThan(0);
+    await pickFiles(anna, "Документ", [file]);
+    await confirmSending(anna);
+    await boris.openChat(anna);
+    const received = await download(boris.page, `Скачать файл ${file.name}`);
+    expect(leaks(received)).toEqual([]);
+  }
 });

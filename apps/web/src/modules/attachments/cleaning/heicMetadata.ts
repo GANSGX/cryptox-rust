@@ -5,7 +5,7 @@
  * поэтому адреса внутри файла не меняются.
  */
 
-import { blankBox, boxesIn, leadingBoxes, Reader, type Box } from "./mediaBoxes";
+import { blankBox, boxesIn, leadingBoxes, Reader, type Box } from "../../shared/mediaBoxes";
 
 /** Остальное на верхнем уровне к картинке не относится, например ролик `mpvd` у Samsung. */
 const PICTURE_BOXES = new Set(["ftyp", "meta", "mdat"]);

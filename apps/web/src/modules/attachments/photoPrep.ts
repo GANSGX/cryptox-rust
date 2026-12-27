@@ -1,5 +1,5 @@
 import { ClientError } from "../../lib/errors";
-import { cleanImage } from "./imageMetadata";
+import { cleanImage } from "./cleaning/imageMetadata";
 
 /** Длинная сторона фото после сжатия. Этого хватает на весь экран. */
 const PHOTO_MAX_SIDE = 2560;

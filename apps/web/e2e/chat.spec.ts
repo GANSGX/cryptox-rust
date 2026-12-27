@@ -27,7 +27,7 @@ test("правка и удаление видны собеседнику", async
   await expect(boris.message("Встреча в пять")).toHaveCount(0);
 
   await anna.openMessageMenu("Встреча в шесть", "Удалить");
-  await anna.page.getByRole("checkbox", { name: /Также удалить для/ }).check();
+  await anna.page.getByRole("checkbox", { name: /у собеседника/ }).check();
   await anna.confirmDelete();
   await expect(anna.message("Встреча в шесть")).toHaveCount(0);
   await expect(boris.message("Встреча в шесть")).toHaveCount(0);

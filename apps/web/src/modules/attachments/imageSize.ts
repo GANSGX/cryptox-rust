@@ -3,7 +3,7 @@
  * несколько килобайт может распаковаться в гигабайты и подвесить приложение.
  */
 
-import { gifFrames } from "./imageMetadata";
+import { gifFrames } from "./cleaning/imageMetadata";
 
 /** Отправитель сжимает фото до 2560 точек по длинной стороне, запас нужен гифкам. */
 const MAX_PHOTO_PIXELS = 32_000_000;

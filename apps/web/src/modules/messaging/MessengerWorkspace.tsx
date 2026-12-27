@@ -292,7 +292,6 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
             <MessageOverlays
               isDark={isDark}
               activeUsername={activeUsername}
-              peerDisplayName={activePeerObj.display_name}
               copiedToastVisible={actions.copiedToastVisible}
               contextMenu={actions.contextMenu}
               deleteModalMessage={actions.deleteModalMessage}

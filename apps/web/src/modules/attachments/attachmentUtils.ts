@@ -1,15 +1,14 @@
 import { ATTACHMENT_MAX_BYTES } from "../../lib/e2ee/media";
-import { ClientError } from "../../lib/errors";
+import { ClientError, errorText } from "../../lib/errors";
 import type { AttachmentKind } from "../../lib/protoWire";
-import { cleanHeic } from "./heicMetadata";
-import { cleanImage } from "./imageMetadata";
+import { cleanFile } from "./cleaning/cleanFile";
 import { inspectPhoto, preparePhoto, type PreparedMedia } from "./photoPrep";
-import { cleanUnplayableVideo, inspectVideo, isAnimation, prepareVideo } from "./videoPrep";
+import { inspectVideo, isAnimation, prepareVideo } from "./videoPrep";
 
 export interface PendingAttachment {
   id: string;
   file: File;
-  /** Выбранный способ отправки: фото и видео обрабатываются, файл уходит как есть. */
+  /** Выбранный способ отправки: фото и видео сжимаются, файл остаётся того же вида. */
   kind: AttachmentKind;
   /** Чем файл станет, если отправить его не как документ. `null`: только документ. */
   mediaKind: AttachmentKind | null;
@@ -47,10 +46,6 @@ function isVideoFile(file: File): boolean {
   return file.type.startsWith("video/") || /\.(mp4|m4v|mov|3gp|webm|mkv)$/i.test(file.name);
 }
 
-function isHeicFile(file: File): boolean {
-  return /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name);
-}
-
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -81,16 +76,23 @@ async function previewMedia(file: File): Promise<MediaPreview | "too_long"> {
   return { mediaKind, width, height, durationMs, thumbJpeg: posterJpeg };
 }
 
-/**
- * Убирает скрытые данные из фото и видео, которые браузер не умеет показывать. Обычный файл
- * отдаёт как есть. `null`: это фото или видео, но разобрать его не удалось.
- */
-async function cleanUnviewable(file: File): Promise<File | null> {
-  if (isVideoFile(file)) return cleanUnplayableVideo(file);
-  if (!isPhotoFile(file) && !isHeicFile(file)) return file;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const clean = cleanImage(bytes)?.bytes ?? cleanHeic(bytes);
-  return clean && new File([clean as BlobPart], file.name, { type: file.type });
+const tooLargeText = (file: File) => `Файл «${file.name}» больше 50 МБ`;
+
+/** Файл без скрытых данных. После очистки он бывает и чуть больше исходного. */
+async function prepareDocument(file: File): Promise<File> {
+  if (file.size > ATTACHMENT_MAX_BYTES) throw new ClientError(tooLargeText(file));
+  const ready = await cleanFile(file);
+  if (ready.size > ATTACHMENT_MAX_BYTES) throw new ClientError(tooLargeText(file));
+  return ready;
+}
+
+/** Готовый документ или причина, по которой его нельзя отправить. */
+async function stageDocument(file: File): Promise<File | string> {
+  try {
+    return await prepareDocument(file);
+  } catch (err) {
+    return errorText(err, `Не удалось прочитать «${file.name}»`);
+  }
 }
 
 export async function stageAttachmentFile(
@@ -100,42 +102,33 @@ export async function stageAttachmentFile(
   if (file.size === 0) {
     return { ok: false, reason: `Файл «${file.name}» пустой` };
   }
-  const tooLarge: StageResult = { ok: false, reason: `Файл «${file.name}» больше 50 МБ` };
+  const tooLarge: StageResult = { ok: false, reason: tooLargeText(file) };
   const isTooLarge = file.size > ATTACHMENT_MAX_BYTES;
   if (isTooLarge && forceDocument) return tooLarge;
 
   const preview = await previewMedia(file);
   if (preview === "too_long") return tooLarge;
-  // Большое видео уменьшится перед отправкой, остальное ушло бы как есть
+  // Большое видео уменьшится перед отправкой, остальное останется большим
   const willShrink = preview.mediaKind === "video";
   if (isTooLarge && !willShrink) return tooLarge;
 
   const { mediaKind } = preview;
   const kind = forceDocument || !mediaKind ? "document" : mediaKind;
-  // Человек отправлял фото или видео, а файлом оно стало только из-за возможностей браузера
-  const ready = forceDocument || mediaKind ? file : await cleanUnviewable(file);
-  if (!ready) {
-    return {
-      ok: false,
-      reason: `В «${file.name}» могут остаться скрытые данные. Отправьте через «Документ»`,
-    };
-  }
+  const ready = kind === "document" ? await stageDocument(file) : file;
+  if (typeof ready === "string") return { ok: false, reason: ready };
   const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const previewUrl = mediaKind ? URL.createObjectURL(file) : null;
   return { ok: true, item: { ...preview, id, file: ready, kind, previewUrl } };
 }
 
-/** Готовит файл к отправке. То, что человек сам отправил файлом, уходит без изменений. */
+/** Готовит файл к отправке. Скрытые данные не уходят ни из чего, как бы человек его ни отправил. */
 export async function prepareAttachment(
   att: PendingAttachment,
   onProgress: (ratio: number) => void,
 ): Promise<PreparedMedia> {
   if (att.kind === "photo") return preparePhoto(att.file);
   if (att.kind === "video" || att.kind === "animation") return prepareVideo(att.file, onProgress);
-  if (att.file.size > ATTACHMENT_MAX_BYTES) {
-    throw new ClientError(`Файл «${att.file.name}» больше 50 МБ`);
-  }
-  return { file: att.file, width: 0, height: 0 };
+  return { file: await prepareDocument(att.file), width: 0, height: 0 };
 }
 
 /** Длительность вида «1:05». */

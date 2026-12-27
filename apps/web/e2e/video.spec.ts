@@ -131,14 +131,13 @@ test("ролик без звука крутится по кругу, как ги
   await expect.poll(() => looping.evaluate((el: HTMLVideoElement) => el.loop && !el.paused)).toBe(true);
 });
 
-test("видео, которое не разобрать, уходит только через «Документ»", async () => {
+test("видео, которое не разобрать, не уходит и документом", async () => {
   const broken = webm(Buffer.from("это не видео"));
-  await pickFiles(anna, "Фото или видео", [broken]);
-  await expect(anna.page.getByText(/otpusk\.webm.*скрытые данные.*«Документ»/)).toBeVisible();
-  await expect(anna.page.getByRole("button", { name: "Отправить", exact: true })).toHaveCount(0);
-  await pickFiles(anna, "Документ", [broken]);
-  await confirmSending(anna);
-  await boris.openChat(anna);
-  const received = await download(boris.page, "Скачать файл otpusk.webm");
-  expect(received.equals(broken.buffer)).toBe(true);
+  for (const item of ["Фото или видео", "Документ"]) {
+    await pickFiles(anna, item, [broken]);
+    const notice = anna.page.getByText(/otpusk\.webm.*скрытые данные/);
+    await expect(notice).toBeVisible();
+    await expect(anna.page.getByRole("button", { name: "Отправить", exact: true })).toHaveCount(0);
+    await expect(notice).toHaveCount(0, { timeout: 15_000 });
+  }
 });

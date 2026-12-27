@@ -16,6 +16,7 @@ CryptoX: мессенджер для всех со сквозным шифров
 - Операции сервера: `services/edge-gateway/src/ops`, по файлу на возможность. Диск: `crates/cryptox-storage`, по файлу на таблицу.
 - Наблюдение: `services/watch-svc`, его страницы в `apps/web/src/watch`, хранилища в `ops/watch`. Новая ошибка в журнале сервера получает объяснение в `services/watch-svc/src/advice.rs`. Имена, тексты и ключи в журнал и трассировку не пишутся.
 - Интерфейс: `apps/web/src/modules/{auth,directory,search,voice,attachments,messaging}`. Общее для модулей в `modules/shared`, экран чата собирает `messaging`.
+- Файлы людей уходят только через `cleanFile` из `attachments/cleaning`: автор, место и дата не должны покидать устройство. Обходных путей не делаем.
 
 ## 3. Проверки перед коммитом
 - `just check`: стиль, типы, тесты, сценарии в браузере и покрытие для того, на что повлияли правки. Всё целиком: `just check-all`. Пока работаете, хватит `just quick` и `just test <имя>`. Все команды: `just`.

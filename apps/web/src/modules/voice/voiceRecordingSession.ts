@@ -1,3 +1,4 @@
+import { eraseMp4Times } from "../shared/mp4Times";
 import {
   newMediaSecret,
   uploadMediaChunk,
@@ -174,6 +175,8 @@ export class VoiceRecordingSession {
     // Части читаются строго по очереди, иначе звук мог бы склеиться в неверном порядке
     this.readChain = this.readChain.then(async () => {
       const bytes = new Uint8Array(await data.arrayBuffer());
+      // Safari пишет в начало файла дату записи
+      if (this.parts.length === 0) eraseMp4Times(bytes);
       this.parts.push(bytes);
       this.pendingBytes = concatUint8Arrays(this.pendingBytes, bytes);
       this.queueUploads(false);
