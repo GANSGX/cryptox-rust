@@ -85,6 +85,33 @@ test("видео превращается в MP4 и играет в своём �
   await expect.poll(async () => (await state()).volume).toBeGreaterThan(0);
   await page.getByLabel("Перемотка").last().fill("1");
   await expect.poll(async () => (await state()).time).toBeCloseTo(1, 0);
+  // Пока ползунок держат, ролик молчит, а кадр меняется. Отпустили, и он играет дальше
+  const seek = page.getByLabel("Перемотка").last();
+  const box = await seek.boundingBox();
+  if (!box) throw new Error("ползунка нет на экране");
+  const y = box.y + box.height / 2;
+  if ((await state()).paused) await page.keyboard.press("k");
+  await expect.poll(async () => (await state()).paused).toBe(false);
+  await page.mouse.move(box.x + box.width * 0.2, y);
+  await page.mouse.down();
+  for (const place of [0.5, 0.3]) {
+    await page.mouse.move(box.x + box.width * place, y);
+    await page.waitForTimeout(100);
+    expect((await state()).paused).toBe(true);
+    await expect(page.getByRole("button", { name: "Пауза" }).last()).toBeVisible();
+  }
+  const chosen = (await state()).time;
+  expect(chosen).toBeGreaterThan(1);
+  await page.mouse.up();
+  await expect.poll(async () => (await state()).paused).toBe(false);
+  expect((await state()).time).toBeGreaterThanOrEqual(chosen);
+  // Довели до конца: ролик закончился, а не пошёл сначала
+  await page.mouse.move(box.x + box.width * 0.5, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 40, y);
+  await page.mouse.up();
+  await expect.poll(async () => (await state()).paused).toBe(true);
+  expect((await state()).time).toBeGreaterThan(chosen);
   await page.getByRole("button", { name: "На весь экран" }).last().click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
   await page.keyboard.press("f");
