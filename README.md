@@ -332,13 +332,15 @@ Workspace-линты: `unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"`, 
 
 </details>
 
-## ⚖️ Лицензия
+## ⚖️ License · Лицензия
 
-Код открыт для чтения, учёбы, проверки и любого некоммерческого использования по [PolyForm Noncommercial 1.0.0](LICENSE.md). Правообладатель: [@GANSGX](https://github.com/GANSGX).
+Copyright 2026 [GANSGX](https://github.com/GANSGX)
 
-Для бизнеса нужно отдельное письменное разрешение: чтобы использовать CryptoX в коммерческой организации, продавать его или строить на нём платный сервис, напишите [@GANSGX](https://github.com/GANSGX).
+**English.** CryptoX is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may read, study, test, modify, and share it for noncommercial purposes. Any commercial use requires a separate written license from the copyright holder: see [Commercial Licensing](docs/legal/COMMERCIAL-LICENSE.md). Contributions are accepted under the [Contributor License Agreement](docs/legal/CLA.md).
 
-Чужие библиотеки перечислены в [THIRD_PARTY.md](THIRD_PARTY.md), условия для своих изменений в [CONTRIBUTING.md](CONTRIBUTING.md).
+**Русский.** CryptoX распространяется по лицензии [PolyForm Noncommercial 1.0.0](LICENSE.ru.md). Программу можно читать, изучать, проверять, изменять и распространять в некоммерческих целях. Для любого коммерческого использования нужна отдельная письменная лицензия правообладателя: см. [«Коммерческое лицензирование»](docs/legal/COMMERCIAL-LICENSE.ru.md). Изменения принимаются на условиях [лицензионного соглашения с участником](docs/legal/CLA.ru.md).
+
+Third-party components · Чужие компоненты: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ---
 
