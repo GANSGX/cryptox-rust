@@ -149,7 +149,7 @@ dependencies = [
  "ed25519-dalek",
  "opaque-ke",
  "proptest",
- "prost 0.13.5",
+ "prost",
  "rand_core 0.6.4",
  "serde",
  "thiserror 2.0.24",
@@ -648,7 +648,7 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.4",
  "key-log-svc",
- "prost 0.13.5",
+ "prost",
  "tempfile",
  "uuid",
  "wasm-bindgen",
@@ -676,7 +676,7 @@ dependencies = [
  "blake3",
  "bytes",
  "proptest",
- "prost 0.13.5",
+ "prost",
  "serde",
  "subtle",
  "thiserror 2.0.24",
@@ -694,7 +694,7 @@ dependencies = [
  "cryptox-proto",
  "dashmap 6.2.1",
  "proptest",
- "prost 0.13.5",
+ "prost",
  "rand_core 0.6.4",
  "redb",
  "serde",
@@ -922,7 +922,7 @@ version = "0.1.0"
 dependencies = [
  "auth-vault-svc",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "blake3",
  "bytes",
  "chacha20poly1305 0.10.1",
@@ -941,7 +941,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "presence-receipts-svc",
- "prost 0.13.5",
+ "prost",
  "rand_core 0.6.4",
  "redb",
  "serde",
@@ -950,7 +950,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
- "tower-http",
+ "tower-http 0.7.1",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -1001,7 +1001,7 @@ name = "embedded-page"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "blake3",
  "sha2 0.10.9",
 ]
@@ -1618,7 +1618,7 @@ dependencies = [
  "cryptox-proto",
  "cryptox-storage",
  "key-log-svc",
- "prost 0.13.5",
+ "prost",
  "tempfile",
  "thiserror 2.0.24",
  "ureq",
@@ -1926,7 +1926,7 @@ dependencies = [
  "opentelemetry-http",
  "opentelemetry-proto",
  "opentelemetry_sdk",
- "prost 0.14.6",
+ "prost",
  "reqwest",
  "thiserror 2.0.24",
 ]
@@ -1939,7 +1939,7 @@ checksum = "d576f5dddc3299341bcd85a04be17b2564844c0c9563214f02d85f2524d1afae"
 dependencies = [
  "opentelemetry",
  "opentelemetry_sdk",
- "prost 0.14.6",
+ "prost",
 ]
 
 [[package]]
@@ -2012,9 +2012,9 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pollster"
-version = "0.4.0"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
+checksum = "7e9b9cf600136f5b976fbc5727d58c26e1ecab8ee23088d44ef1c7af793550ab"
 
 [[package]]
 name = "poly1305"
@@ -2129,35 +2129,12 @@ dependencies = [
 
 [[package]]
 name = "prost"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2796faa41db3ec313a31f7624d9286acf277b52de526150b7e69f3debf891ee5"
-dependencies = [
- "bytes",
- "prost-derive 0.13.5",
-]
-
-[[package]]
-name = "prost"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
 dependencies = [
  "bytes",
- "prost-derive 0.14.6",
-]
-
-[[package]]
-name = "prost-derive"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
-dependencies = [
- "anyhow",
- "itertools",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "prost-derive",
 ]
 
 [[package]]
@@ -2393,7 +2370,7 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tower",
- "tower-http",
+ "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
@@ -3034,20 +3011,36 @@ version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
- "async-compression",
  "bitflags",
  "bytes",
- "futures-core",
  "futures-util",
  "http",
  "http-body",
  "pin-project-lite",
- "tokio",
- "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",
  "url",
+]
+
+[[package]]
+name = "tower-http"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
+dependencies = [
+ "async-compression",
+ "bitflags",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "percent-encoding",
+ "pin-project-lite",
+ "tokio",
+ "tokio-util",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]
@@ -3268,7 +3261,7 @@ dependencies = [
  "cryptox-proto",
  "dashmap 6.2.1",
  "proptest",
- "prost 0.13.5",
+ "prost",
  "serde",
  "thiserror 2.0.24",
  "uuid",
@@ -3454,7 +3447,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "tokio",
- "tower-http",
+ "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
  "ureq",
