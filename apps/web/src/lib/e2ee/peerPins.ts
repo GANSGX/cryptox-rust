@@ -5,6 +5,7 @@ import { decodeMessage, encodeMessage } from "../proto/protoTable";
 import { ClientWireOp, type ClientWireRequest, type ClientWireResponse } from "../protoWire";
 import type { Account, Crypto } from "./crypto";
 import type { KeyLogGuard } from "./keyLog";
+import { PinnedChats } from "./pinnedChats";
 
 const SAVE_DELAY_MS = 1_500;
 const MAX_SAVE_ATTEMPTS = 4;
@@ -48,7 +49,10 @@ function combine(known: KeyPin, other: KeyPin): KeyPin {
  */
 export class PeerPins {
   private readonly pins = new Map<string, KeyPin>();
+  readonly pinnedChats = new PinnedChats(() => this.scheduleSave(0));
   private cloudVersion = 0;
+  /** Версия, которую это устройство сохраняет прямо сейчас. */
+  private sentVersion = 0;
   private timer: number | undefined;
 
   constructor(private readonly owner: PinsOwner) {}
@@ -68,9 +72,19 @@ export class PeerPins {
 
   async load(localData: Uint8Array): Promise<void> {
     await this.merge(localData);
+    await this.reload();
+  }
+
+  /** Забирает то, что сохранили другие устройства. */
+  async reload(): Promise<void> {
     const resp = await this.owner.callReliably({ op: ClientWireOp.FetchPrivateData });
     await this.mergeCloud(resp.private_data);
     this.recheck();
+  }
+
+  /** На сервере появилась версия `version`. Свою собственную загружать незачем. */
+  async noteSaved(version: number): Promise<void> {
+    if (version > Math.max(this.cloudVersion, this.sentVersion)) await this.reload();
   }
 
   /**
@@ -165,18 +179,19 @@ export class PeerPins {
     window.clearTimeout(this.timer);
   }
 
-  scheduleSave(): void {
+  scheduleSave(delayMs = SAVE_DELAY_MS): void {
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       // Не сохранилось сейчас: список останется в памяти и уйдет со следующим изменением
       this.save().catch(() => undefined);
-    }, SAVE_DELAY_MS);
+    }, delayMs);
   }
 
   private encode(): Uint8Array {
     return encodeMessage(PRIVATE_DATA_SCHEMA, {
       pins: [...this.pins.values()],
       key_log: this.owner.log.memory(),
+      ...this.pinnedChats.data(),
     });
   }
 
@@ -184,13 +199,16 @@ export class PeerPins {
     await this.owner.keepLocally(this.encode());
     for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt += 1) {
       const data = this.encode();
-      const blob = this.owner.account.seal_private_data(this.cloudVersion + 1, data);
-      const resp = await this.owner.call({
-        op: ClientWireOp.StorePrivateData,
-        private_data: blob,
-      });
+      const version = this.cloudVersion + 1;
+      this.sentVersion = version;
+      const blob = this.owner.account.seal_private_data(version, data);
+      const resp = await this.owner
+        .call({ op: ClientWireOp.StorePrivateData, private_data: blob })
+        .finally(() => {
+          this.sentVersion = 0;
+        });
       if (toHex(resp.private_data) === toHex(blob)) {
-        this.cloudVersion += 1;
+        this.cloudVersion = Math.max(this.cloudVersion, version);
         return;
       }
       // Другое устройство успело раньше: объединяем и сохраняем следующую версию
@@ -223,6 +241,7 @@ export class PeerPins {
       const known = this.pins.get(pin.username);
       this.pins.set(pin.username, known ? combine(known, pin) : pin);
     }
+    this.pinnedChats.merge(saved);
     await this.owner.log.absorb(saved.key_log);
   }
 }

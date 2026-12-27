@@ -1,12 +1,13 @@
 import { useCallback, useState } from "react";
-import { sendMessage } from "../../lib/chatApi";
-import { discardMedia, newMediaSecret } from "../../lib/e2ee/media";
+import { sendMessage, type MessageContent } from "../../lib/chatApi";
+import { discardMedia, newMediaSecret, type MediaSecret } from "../../lib/e2ee/media";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { createPendingMessage, replyFields } from "../shared/messageList";
 import type { MessageSending } from "../shared/messageSending";
 import {
   countAttachmentChunks,
+  noteSentFile,
   registerLocalAttachmentBlob,
   uploadAttachmentFile,
 } from "./attachmentTransfer";
@@ -23,7 +24,17 @@ export interface UseAttachmentSenderParams {
   sending: MessageSending;
 }
 
-function describeFile(file: File) {
+/** Сообщение с файлом, который ещё предстоит подготовить и загрузить. */
+export interface FileMessage {
+  peer: string;
+  pending: ClientDecryptedMessageItem;
+  media: MediaSecret;
+  /** Какая доля кольца загрузки отведена на подготовку. */
+  prepareShare: number;
+  prepare(onProgress: (ratio: number) => void): Promise<{ file: File; content: MessageContent }>;
+}
+
+export function describeFile(file: File) {
   return {
     attachment_file_name: file.name,
     attachment_mime_type: file.type || "application/octet-stream",
@@ -53,22 +64,54 @@ export function useAttachmentSender({
     });
   }, []);
 
+  /**
+   * Готовит файл, загружает его и отправляет сообщение. Ход виден на кольце загрузки.
+   * `false`: сообщение не ушло.
+   */
+  const uploadAndSend = useCallback(
+    async ({ peer, pending, media, prepareShare, prepare }: FileMessage): Promise<boolean> => {
+      const { mediaId } = media;
+      sending.beginSending(peer, pending);
+      setProgressFor(mediaId, 0);
+      try {
+        const { file, content } = await prepare((ratio) =>
+          setProgressFor(mediaId, ratio * prepareShare),
+        );
+        noteSentFile(mediaId, file);
+        await uploadAttachmentFile(file, media, (ratio) =>
+          setProgressFor(mediaId, prepareShare + ratio * (1 - prepareShare)),
+        );
+        if (sending.isCancelled(pending.message_id)) {
+          discardMedia(mediaId);
+          return false;
+        }
+        const sentId = await sendMessage(peer, content);
+        void sending.finishSending(peer, pending.message_id, sentId);
+        return true;
+      } catch (err) {
+        discardMedia(mediaId);
+        sending.failSending(peer, pending.message_id, errorText(err, "Не удалось отправить файл"));
+        return false;
+      } finally {
+        setProgressFor(mediaId, null);
+      }
+    },
+    [sending, setProgressFor],
+  );
+
   const sendAttachment = useCallback(
     async (att: PendingAttachment, caption: string) => {
       const peer = selectedPeer;
       if (!peer) return;
 
       const media = newMediaSecret();
-      const { mediaId } = media;
       const isMedia = att.kind !== "document";
-      const prepareShare = isMedia && att.kind !== "photo" ? VIDEO_PREPARE_SHARE : 0;
-      const text = caption.trim();
-
       const reply = replyingToMessage;
       onClearReplying();
 
-      const attachment = {
-        attachment_media_id: mediaId,
+      const content = {
+        decrypted_text: caption.trim(),
+        attachment_media_id: media.mediaId,
         attachment_media_key: media.mediaKey,
         attachment_kind: att.kind,
         ...describeFile(att.file),
@@ -77,54 +120,29 @@ export function useAttachmentSender({
         attachment_duration_ms: isMedia ? att.durationMs : 0,
         attachment_thumb_jpeg: isMedia ? att.thumbJpeg : undefined,
       };
-      registerLocalAttachmentBlob(mediaId, att.file);
-      const pending = createPendingMessage(activeUsername, reply, {
-        decrypted_text: text,
-        ...attachment,
+      registerLocalAttachmentBlob(media.mediaId, att.file);
+      await uploadAndSend({
+        peer,
+        media,
+        pending: createPendingMessage(activeUsername, reply, content),
+        prepareShare: isMedia && att.kind !== "photo" ? VIDEO_PREPARE_SHARE : 0,
+        prepare: async (onProgress) => {
+          const ready = await prepareAttachment(att, onProgress);
+          return {
+            file: ready.file,
+            content: {
+              ...content,
+              ...replyFields(reply),
+              ...describeFile(ready.file),
+              attachment_width: ready.width,
+              attachment_height: ready.height,
+            },
+          };
+        },
       });
-      sending.beginSending(peer, pending);
-      setProgressFor(mediaId, 0);
-
-      try {
-        const ready = await prepareAttachment(att, (ratio) =>
-          setProgressFor(mediaId, ratio * prepareShare),
-        );
-        await uploadAttachmentFile(ready.file, media, (ratio) =>
-          setProgressFor(mediaId, prepareShare + ratio * (1 - prepareShare)),
-        );
-        if (sending.isCancelled(pending.message_id)) {
-          discardMedia(mediaId);
-          return;
-        }
-        const sentId = await sendMessage(peer, {
-          decrypted_text: text,
-          ...replyFields(reply),
-          ...attachment,
-          ...describeFile(ready.file),
-          attachment_width: ready.width,
-          attachment_height: ready.height,
-        });
-        void sending.finishSending(peer, pending.message_id, sentId);
-      } catch (err) {
-        discardMedia(mediaId);
-        sending.failSending(
-          peer,
-          pending.message_id,
-          errorText(err, "Не удалось отправить файл"),
-        );
-      } finally {
-        setProgressFor(mediaId, null);
-      }
     },
-    [
-      activeUsername,
-      selectedPeer,
-      replyingToMessage,
-      onClearReplying,
-      sending,
-      setProgressFor,
-    ],
+    [activeUsername, selectedPeer, replyingToMessage, onClearReplying, uploadAndSend],
   );
 
-  return { uploadProgress, sendAttachment };
+  return { uploadProgress, sendAttachment, uploadAndSend };
 }

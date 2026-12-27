@@ -58,14 +58,15 @@ impl ChatKey {
     }
 }
 
-/// Организация и номер личного чата. Ключи обоих участников проверяются.
+/// Организация и номер личного чата. Ключи обоих участников проверяются. В чате с самим собой
+/// оба участника это один человек.
 fn direct_channel(
     first: &PublicKeyBundle,
     second: &PublicKeyBundle,
 ) -> Result<(TenantId, ChannelId), E2eeError> {
     let (tenant, first_id) = verify_public_keys(first)?;
     let (other_tenant, second_id) = verify_public_keys(second)?;
-    if tenant != other_tenant || first_id == second_id {
+    if tenant != other_tenant {
         return Err(E2eeError::UntrustedKeys);
     }
     let channel = ChannelId::deterministic_direct(tenant, first_id, second_id);

@@ -8,17 +8,14 @@ export interface PeerChatSummary {
   isReadByPeer: boolean;
 }
 
-export interface MessageContextMenuState {
-  x: number;
-  y: number;
-  message: ClientDecryptedMessageItem;
-}
-
 export interface AppliedDateRange {
   fromMs: number;
   toMs: number;
   label: string;
 }
+
+/** Чат с самим собой. */
+export const SAVED_MESSAGES_TITLE = "Избранное";
 
 const AVATAR_GRADIENTS = [
   "from-sky-500 to-blue-600",

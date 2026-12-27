@@ -35,6 +35,7 @@ export const PAYLOAD_SCHEMA: MessageSchema = {
   voice: { tag: 5, type: VOICE_SCHEMA },
   attachment: { tag: 6, type: ATTACHMENT_SCHEMA },
   key_log: { tag: 7, type: "bytes" },
+  forwarded_from: { tag: 8, type: "string" },
 };
 
 export interface VoicePayload {
@@ -70,6 +71,8 @@ export interface MessagePayload {
   attachment?: AttachmentPayload;
   /** Каким журнал ключей видит отправитель. */
   key_log: Uint8Array;
+  /** Имя автора, если сообщение переслано. */
+  forwarded_from: string;
 }
 
 const PIN_SCHEMA: MessageSchema = {
@@ -84,6 +87,8 @@ const PIN_SCHEMA: MessageSchema = {
 export const PRIVATE_DATA_SCHEMA: MessageSchema = {
   pins: { tag: 1, type: PIN_SCHEMA, repeated: true },
   key_log: { tag: 2, type: "bytes" },
+  pinned_chats: { tag: 3, type: "string", repeated: true },
+  pinned_at_ms: { tag: 4, type: "uint" },
 };
 
 export interface KeyPin {
@@ -100,4 +105,8 @@ export interface PrivateData {
   pins: KeyPin[];
   /** Что аккаунт помнит о журнале ключей. */
   key_log: Uint8Array;
+  /** Закреплённые чаты сверху вниз. */
+  pinned_chats: string[];
+  /** Когда закрепляли в последний раз: действует более поздний список. */
+  pinned_at_ms: number;
 }

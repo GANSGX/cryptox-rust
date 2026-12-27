@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchChats, searchPeople } from "../../lib/chatApi";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { fetchChats, pinnedChats, searchPeople } from "../../lib/chatApi";
 import type { ClientDecryptedMessageItem, ClientDirectoryPeer } from "../../lib/protoWire";
 import { formatMessageSummaryLabel, type PeerChatSummary } from "../shared/chatFormatters";
 import { isPendingId } from "../shared/messageList";
+import {
+  emptySavedChat,
+  lastActivityMs,
+  matchesChat,
+  orderChats,
+  withSavedTitle,
+  type PeersByName,
+} from "./chatOrder";
 
 const SEARCH_DELAY_MS = 180;
 /** Серия событий подряд обновляет список одним запросом. */
 const REFRESH_DELAY_MS = 250;
-
-type PeersByName = Record<string, ClientDirectoryPeer>;
-
-function lastActivityMs(peer: ClientDirectoryPeer): number {
-  return peer.last_message?.timestamp_ms ?? 0;
-}
 
 /** Результаты поиска не содержат сведений о переписке, поэтому известные сохраняются. */
 function mergeFound(known: PeersByName, found: ClientDirectoryPeer[]): PeersByName {
@@ -44,8 +46,12 @@ export function useChatList(
   searchQuery: string,
   onMissed: (err: unknown) => void,
 ) {
-  const [peers, setPeers] = useState<PeersByName>({});
-  const [chatNames, setChatNames] = useState<string[]>([]);
+  const [peers, setPeers] = useState<PeersByName>(() => ({
+    [activeUsername]: emptySavedChat(activeUsername),
+  }));
+  const [chatNames, setChatNames] = useState<string[]>([activeUsername]);
+  const [pins] = useState(pinnedChats);
+  const pinnedNames = useSyncExternalStore(pins.subscribe, pins.list);
   const [foundNames, setFoundNames] = useState<string[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const refreshTimerRef = useRef<number | undefined>(undefined);
@@ -57,7 +63,7 @@ export function useChatList(
     refreshSeqRef.current += 1;
     const seq = refreshSeqRef.current;
     try {
-      const chats = await fetchChats();
+      const chats = (await fetchChats()).map((chat) => withSavedTitle(chat, activeUsername));
       // Медленный старый ответ не должен затереть более новый
       if (seq !== refreshSeqRef.current) return;
       setPeers((prev) => mergeChats(prev, chats));
@@ -70,7 +76,7 @@ export function useChatList(
     } finally {
       setIsLoaded(true);
     }
-  }, [onMissed]);
+  }, [activeUsername, onMissed]);
 
   const scheduleRefresh = useCallback(() => {
     window.clearTimeout(refreshTimerRef.current);
@@ -127,15 +133,22 @@ export function useChatList(
     [updatePeer],
   );
 
+  /** Чаты с перепиской и «Избранное», как они идут в списке. */
+  const allChats = useMemo(
+    () => orderChats(chatNames.map((name) => peers[name]).filter(Boolean), pinnedNames),
+    [chatNames, peers, pinnedNames],
+  );
+
   const visibleChats = useMemo(() => {
-    if (query) return foundNames.map((name) => peers[name]).filter(Boolean);
-    const names =
-      selectedPeer && !chatNames.includes(selectedPeer) ? [selectedPeer, ...chatNames] : chatNames;
-    return names
-      .map((name) => peers[name])
-      .filter(Boolean)
-      .sort((a, b) => lastActivityMs(b) - lastActivityMs(a));
-  }, [chatNames, foundNames, peers, query, selectedPeer]);
+    if (query) {
+      const saved = [peers[activeUsername]].filter((chat) => matchesChat(chat, query));
+      return [...saved, ...foundNames.map((name) => peers[name]).filter(Boolean)];
+    }
+    if (!isLoaded) return [];
+    // Новый собеседник, которому еще ничего не написали
+    const isNew = selectedPeer !== "" && !chatNames.includes(selectedPeer) && peers[selectedPeer];
+    return isNew ? orderChats([...allChats, peers[selectedPeer]], pinnedNames) : allChats;
+  }, [activeUsername, allChats, chatNames, foundNames, isLoaded, peers, pinnedNames, query, selectedPeer]);
 
   const chatSummaries = useMemo(() => {
     const summaries: Record<string, PeerChatSummary> = {};
@@ -153,6 +166,10 @@ export function useChatList(
 
   return {
     peers,
+    allChats,
+    chatNames,
+    pinnedNames,
+    togglePin: (name: string) => pins.toggle(name),
     visibleChats,
     chatSummaries,
     isLoaded,

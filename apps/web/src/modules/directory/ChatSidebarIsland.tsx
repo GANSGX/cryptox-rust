@@ -1,59 +1,60 @@
-import React from "react";
+import React, { useCallback, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, CheckCheck, Search, X } from "lucide-react";
+import { Pin, PinOff, Search, X } from "lucide-react";
 import { type ClientDirectoryPeer } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
 import emptyChatsMascotUrl from "../../assets/empty-chats-mascot.webp";
-import {
-  avatarGradientFor,
-  formatShortTime,
-  getInitials,
-  type PeerChatSummary,
-} from "../shared/chatFormatters";
+import type { PeerChatSummary } from "../shared/chatFormatters";
+import { ContextMenu, type MenuPosition } from "../shared/ContextMenu";
+import { ChatListRow } from "./ChatListRow";
 
 export interface ChatSidebarIslandProps {
   isDark: boolean;
+  activeUsername: string;
   searchQuery: string;
   selectedPeer: string;
   visibleChats: ClientDirectoryPeer[];
+  /** Чаты, где уже есть переписка: закреплять можно только их. */
+  chatNames: string[];
+  pinnedNames: readonly string[];
   isInitialChatsLoaded: boolean;
   chatSummaries: Record<string, PeerChatSummary>;
   peerTyping: Record<string, number>;
   peerRecordingVoice: Record<string, number>;
   onChangeSearchQuery: (q: string) => void;
   onSelectChat: (peerUsername: string) => void;
-}
-
-function getChatRowToneClasses(isSelected: boolean, isDark: boolean): string {
-  if (isSelected) {
-    return "bg-[#2b5278] text-white";
-  }
-  if (isDark) {
-    return "text-zinc-200 hover:bg-zinc-800/45";
-  }
-  return "text-zinc-800 hover:bg-zinc-100";
-}
-
-function getOnlineDotBorderClass(isSelected: boolean, isDark: boolean): string {
-  if (isSelected) {
-    return "border-[#2b5278]";
-  }
-  return isDark ? "border-[#15151b]" : "border-white";
+  onTogglePin: (peerUsername: string) => void;
 }
 
 export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
   isDark,
+  activeUsername,
   searchQuery,
   selectedPeer,
   visibleChats,
+  chatNames,
+  pinnedNames,
   isInitialChatsLoaded,
   chatSummaries,
   peerTyping,
   peerRecordingVoice,
   onChangeSearchQuery,
   onSelectChat,
+  onTogglePin,
 }) => {
   const isSearching = searchQuery.trim().length > 0;
+  const [menu, setMenu] = useState<(MenuPosition & { username: string }) | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const isMenuChatPinned = menu !== null && pinnedNames.includes(menu.username);
+  // Пустое «Избранное» есть у всех: о начале переписки оно не говорит
+  const hasNothing = isSearching
+    ? visibleChats.length === 0
+    : visibleChats.every(({ username }) => username === activeUsername && !chatSummaries[username]);
+
+  const openMenu = (ev: React.MouseEvent, username: string) => {
+    ev.preventDefault();
+    if (chatNames.includes(username)) setMenu({ x: ev.clientX, y: ev.clientY, username });
+  };
 
   return (
     <aside
@@ -95,12 +96,32 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
 
       <div
         className={cn(
-          "flex-1 px-3 pb-3",
-          visibleChats.length === 0 ? "overflow-hidden" : "overflow-y-auto"
+          "flex flex-1 flex-col px-3 pb-3",
+          hasNothing ? "overflow-hidden" : "overflow-y-auto"
         )}
       >
-        {visibleChats.length === 0 && isInitialChatsLoaded && (
-          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+        {visibleChats.length > 0 && (
+          <div className="shrink-0 space-y-0.5 pt-0.5">
+            {visibleChats.map((chat) => (
+              <ChatListRow
+                key={chat.username}
+                isDark={isDark}
+                chat={chat}
+                summary={chatSummaries[chat.username]}
+                isSaved={chat.username === activeUsername}
+                isPinned={pinnedNames.includes(chat.username)}
+                isSelected={chat.username === selectedPeer}
+                isTyping={Boolean(peerTyping[chat.username])}
+                isRecordingVoice={Boolean(peerRecordingVoice[chat.username])}
+                onSelect={() => onSelectChat(chat.username)}
+                onContextMenu={(ev) => openMenu(ev, chat.username)}
+              />
+            ))}
+          </div>
+        )}
+
+        {hasNothing && isInitialChatsLoaded && (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
             <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -134,132 +155,20 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
             </motion.div>
           </div>
         )}
-
-        {visibleChats.length > 0 && (
-          <div className="space-y-0.5 pt-0.5">
-            {visibleChats.map((peer) => {
-              const isSelected = peer.username === selectedPeer;
-              const unread = isSelected ? 0 : peer.unread_count;
-              const isTyping = Boolean(peerTyping[peer.username]);
-              const isRecVoice = Boolean(peerRecordingVoice[peer.username]);
-              const summary = chatSummaries[peer.username];
-
-              return (
-                <button
-                  key={peer.username}
-                  type="button"
-                  onClick={() => onSelectChat(peer.username)}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors cursor-pointer",
-                    getChatRowToneClasses(isSelected, isDark)
-                  )}
-                >
-                  <div
-                    className={cn(
-                      "relative flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-[16px] font-bold text-white shadow-xs",
-                      avatarGradientFor(peer.username)
-                    )}
-                  >
-                    {getInitials(peer.display_name || peer.username)}
-                    {peer.is_online && (
-                      <span
-                        className={cn(
-                          "absolute right-0 bottom-0 h-3.5 w-3.5 rounded-full border-2 bg-emerald-500",
-                          getOnlineDotBorderClass(isSelected, isDark)
-                        )}
-                      />
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[15.5px] font-semibold">
-                        {peer.display_name}
-                      </span>
-
-                      <div className="flex shrink-0 items-center gap-1 text-[12px]">
-                        {summary?.isMine &&
-                          (summary.isReadByPeer ? (
-                            <CheckCheck
-                              className={cn(
-                                "h-4 w-4",
-                                isSelected ? "text-sky-200" : "text-sky-400"
-                              )}
-                            />
-                          ) : (
-                            <Check
-                              className={cn(
-                                "h-4 w-4",
-                                isSelected ? "text-sky-200" : "text-zinc-500"
-                              )}
-                            />
-                          ))}
-                        {summary?.timestampMs ? (
-                          <span
-                            className={
-                              isSelected ? "text-sky-100/80" : "text-zinc-500"
-                            }
-                          >
-                            {formatShortTime(summary.timestampMs)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      {isRecVoice && (
-                        <span
-                          className={cn(
-                            "truncate text-[14px] font-medium",
-                            isSelected ? "text-sky-200" : "text-sky-400"
-                          )}
-                        >
-                          записывает голосовое...
-                        </span>
-                      )}
-                      {!isRecVoice && isTyping && (
-                        <span
-                          className={cn(
-                            "truncate text-[14px] font-medium",
-                            isSelected ? "text-sky-200" : "text-sky-400"
-                          )}
-                        >
-                          печатает...
-                        </span>
-                      )}
-                      {!isRecVoice && !isTyping && (
-                        <span
-                          className={cn(
-                            "truncate text-[14px]",
-                            isSelected ? "text-sky-100/85" : "text-zinc-500"
-                          )}
-                        >
-                          {summary?.lastText
-                            ? summary.lastText
-                            : `@${peer.username}`}
-                        </span>
-                      )}
-
-                      {unread > 0 && (
-                        <span
-                          className={cn(
-                            "flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 text-[12px] font-bold",
-                            isSelected
-                              ? "bg-white text-[#2b5278]"
-                              : "bg-sky-500 text-white"
-                          )}
-                        >
-                          {unread > 99 ? "99+" : unread}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
+
+      <ContextMenu
+        isDark={isDark}
+        position={menu}
+        items={[
+          {
+            label: isMenuChatPinned ? "Открепить" : "Закрепить",
+            icon: isMenuChatPinned ? PinOff : Pin,
+            onSelect: () => menu && onTogglePin(menu.username),
+          },
+        ]}
+        onClose={closeMenu}
+      />
     </aside>
   );
 };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import {
-  downloadAttachmentBlobUrl,
+  downloadAttachment,
   getCachedAttachmentUrl,
   subscribeAttachmentProgress,
 } from "./attachmentTransfer";
@@ -39,21 +39,9 @@ export function useAttachmentBlob({
     setIsLoading(true);
     setHasError(false);
     try {
-      const source = {
-        peer: peerUsername,
-        messageId: message.message_id,
-        mediaId,
-        mediaKey: message.attachment_media_key ?? new Uint8Array(0),
-        totalChunks: message.attachment_total_chunks ?? 0,
-        totalBytes: message.attachment_total_bytes ?? 0,
-      };
-      const blobUrl = await downloadAttachmentBlobUrl(
-        source,
-        message.attachment_kind,
-        message.attachment_mime_type ?? "",
-      );
-      setUrl(blobUrl);
-      return blobUrl;
+      const file = await downloadAttachment(peerUsername, message);
+      setUrl(file.url);
+      return file.url;
     } catch {
       setHasError(true);
       return null;

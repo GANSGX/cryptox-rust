@@ -79,7 +79,7 @@ async function previewMedia(file: File): Promise<MediaPreview | "too_long"> {
 const tooLargeText = (file: File) => `Файл «${file.name}» больше 50 МБ`;
 
 /** Файл без скрытых данных. После очистки он бывает и чуть больше исходного. */
-async function prepareDocument(file: File): Promise<File> {
+export async function prepareDocument(file: File): Promise<File> {
   if (file.size > ATTACHMENT_MAX_BYTES) throw new ClientError(tooLargeText(file));
   const ready = await cleanFile(file);
   if (ready.size > ATTACHMENT_MAX_BYTES) throw new ClientError(tooLargeText(file));

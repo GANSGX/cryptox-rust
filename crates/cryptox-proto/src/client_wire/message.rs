@@ -19,6 +19,10 @@ pub struct MessagePayloadProto {
     /// Каким журнал ключей видит отправитель.
     #[prost(message, optional, tag = "7")]
     pub key_log: Option<crate::KeyLogViewProto>,
+    /// Имя автора, если сообщение переслано. Его вписал тот, кто переслал: доказательством
+    /// авторства оно не служит.
+    #[prost(string, tag = "8")]
+    pub forwarded_from: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]

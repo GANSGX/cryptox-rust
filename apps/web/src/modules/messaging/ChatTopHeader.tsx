@@ -9,15 +9,13 @@ import { cn } from "../../lib/utils";
 import { ChatSearchBar } from "../search/ChatSearchBar";
 import { ChatSearchDropdown } from "../search/ChatSearchDropdown";
 import { TopVoiceMediaPlayerBar } from "../voice/TopVoiceMediaPlayerBar";
-import {
-  avatarGradientFor,
-  getInitials,
-  type AppliedDateRange,
-} from "../shared/chatFormatters";
+import { ChatAvatar } from "../shared/ChatAvatar";
+import type { AppliedDateRange } from "../shared/chatFormatters";
 
 export interface ChatTopHeaderProps {
   isDark: boolean;
   activePeerObj: ClientDirectoryPeer;
+  isSaved: boolean;
   isPeerTyping: boolean;
   isPeerRecordingVoice: boolean;
   chatSearchOpen: boolean;
@@ -81,6 +79,7 @@ function renderPeerStatus(
 export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
   isDark,
   activePeerObj,
+  isSaved,
   isPeerTyping,
   isPeerRecordingVoice,
   chatSearchOpen,
@@ -185,14 +184,18 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
             chatSearchOpen ? "Закрыть поиск" : activePeerObj.display_name
           }
           className={cn(
-            "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-bold text-white shadow-xs",
-            avatarGradientFor(activePeerObj.username),
+            "relative flex shrink-0 rounded-full",
             chatSearchOpen ? "cursor-pointer" : "cursor-default"
           )}
         >
-          {getInitials(activePeerObj.display_name || activePeerObj.username)}
+          <ChatAvatar
+            username={activePeerObj.username}
+            displayName={activePeerObj.display_name}
+            isSaved={isSaved}
+            className="h-10 w-10 text-sm"
+          />
           <AnimatePresence initial={false}>
-            {!chatSearchOpen && activePeerObj.is_online && (
+            {!chatSearchOpen && activePeerObj.is_online && !isSaved && (
               <motion.span
                 key="peer-online-dot"
                 initial={{ opacity: 0, scale: 0.4 }}
@@ -245,9 +248,11 @@ export const ChatTopHeader: React.FC<ChatTopHeaderProps> = ({
                   <span className="truncate text-[16px] font-semibold leading-tight">
                     {activePeerObj.display_name}
                   </span>
-                  <span className="truncate text-[13px] text-zinc-400">
-                    {renderPeerStatus(activePeerObj, isPeerTyping, isPeerRecordingVoice)}
-                  </span>
+                  {!isSaved && (
+                    <span className="truncate text-[13px] text-zinc-400">
+                      {renderPeerStatus(activePeerObj, isPeerTyping, isPeerRecordingVoice)}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1 pr-1">

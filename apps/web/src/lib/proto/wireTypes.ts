@@ -123,6 +123,8 @@ export interface ClientDecryptedMessageItem {
   envelope?: Uint8Array;
   /** Сообщение не прошло проверку или зашифровано недоступным ключом. */
   is_undecryptable?: boolean;
+  /** Имя автора, если сообщение переслано. Его вписал тот, кто переслал. */
+  forwarded_from?: string;
   voice_media_id?: string;
   voice_media_key?: Uint8Array;
   voice_duration_ms?: number;

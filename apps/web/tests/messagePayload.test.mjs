@@ -48,6 +48,14 @@ test("вид вложения и тип файла должны подходит
   assert.deepEqual(pair("script", "text/html"), ["document", "application/octet-stream"]);
 });
 
+test("имя автора пересланного сообщения не может сломать ленту", () => {
+  const author = (raw) => received({ forwarded_from: raw }).forwarded_from;
+  assert.equal(author("Анна Петрова"), "Анна Петрова");
+  assert.equal(author("Анна\u202E\n\u200B"), "Анна");
+  assert.equal(author("я".repeat(400)).length, 64);
+  assert.equal(author(undefined), "");
+});
+
 test("слишком длинное сообщение не отправляется", () => {
   const encode = (length) => encodePayload({ decrypted_text: "a".repeat(length) }, new Uint8Array(0));
   assert.ok(encode(50_000).length > 50_000);
