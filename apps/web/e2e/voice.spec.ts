@@ -61,20 +61,23 @@ async function receiveTwo(ms: number): Promise<void> {
   await expect(play(boris)).toHaveCount(2);
 }
 
+/** Медленное устройство: браузер начинает играть не сразу. */
+const slowDownSound = (page: Page, delay: number) =>
+  page.evaluate((ms) => {
+    const start = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = async function () {
+      const started = start.call(this);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return started;
+    };
+  }, delay);
+
 test("пауза работает, даже если звук ещё запускается", async () => {
   await receiveTwo(3_000);
   await play(boris).first().click();
   const pause = boris.page.locator("[data-msg-short]").getByRole("button", { name: "Пауза" });
   await expect(pause).toBeVisible();
-  // Медленное устройство: браузер начинает играть не сразу
-  await boris.page.evaluate(() => {
-    const start = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = async function () {
-      const started = start.call(this);
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      return started;
-    };
-  });
+  await slowDownSound(boris.page, 700);
   await button(boris, "Следующее голосовое").click();
   await expect(button(boris, "Следующее голосовое")).toBeDisabled();
   await pause.click();
@@ -230,6 +233,18 @@ test("свою запись до отправки тоже можно перем
   await page.mouse.up();
   await page.waitForTimeout(300);
   expect(await sounding()).toEqual([]);
+});
+
+test("запись перематывается, даже если звук ещё запускается", async () => {
+  const { page } = anna;
+  const { expectSoundFrom, drag } = await listenTo(page);
+  await record(anna, 6_000);
+  await button(anna, "Приостановить запись").click();
+  await slowDownSound(page, 2_000);
+  await button(anna, "Прослушать").click();
+  await drag(page.getByRole("slider", { name: "Позиция записи" }), [0.4]);
+  await page.mouse.up();
+  await expectSoundFrom(1.5, 4.5);
 });
 
 test("после первого голосового само включается следующее", async () => {
