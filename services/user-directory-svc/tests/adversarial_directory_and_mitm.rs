@@ -67,6 +67,25 @@ fn onboard(
 }
 
 #[test]
+fn a_new_name_is_seen_by_name_and_by_id() {
+    let services = services();
+    let tenant = TenantId::new_v7();
+    let anna = onboard(&services, tenant, "anna");
+    let (_, directory) = &services;
+    directory
+        .rename_entry(tenant, anna.id, " Анна Петрова ")
+        .unwrap();
+    let by_id = directory.get_by_user_id(&anna.token, anna.id, NOW).unwrap();
+    let by_name = directory.get_by_username(&anna.token, "anna", NOW).unwrap();
+    assert_eq!(by_id.display_name, "Анна Петрова");
+    assert_eq!(by_id, by_name);
+    // Ключи прежние, а чужую организацию переименование не задевает
+    assert_eq!(by_id.public_key_bundle.as_ref(), Some(anna.keys.public()));
+    let elsewhere = directory.rename_entry(TenantId::new_v7(), anna.id, "x");
+    assert_eq!(elsewhere, Err(DirectoryError::UserNotFound));
+}
+
+#[test]
 fn people_are_found_by_prefix_and_can_start_an_encrypted_chat() {
     let services = services();
     let tenant = TenantId::new_v7();

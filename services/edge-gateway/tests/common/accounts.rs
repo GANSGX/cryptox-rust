@@ -151,6 +151,25 @@ impl TestServer {
         Ok(done.username)
     }
 
+    /// Принимает ли сервер начало входа с этой cookie устройства.
+    pub async fn may_start_login(&self, user: &str, device_cookie: &str) -> bool {
+        let (_, message) = Login::start(CredentialKind::Password, PASSWORD).unwrap();
+        let started = AuthRequestProto {
+            opaque_message: message,
+            ..AuthRequestProto::default()
+        };
+        let headers = format!("Cookie: {device_cookie}\r\n");
+        let reply = self
+            .proto_with(
+                &headers,
+                &with_auth(ClientWireOp::StartLogin, user, started),
+            )
+            .await;
+        ClientWireResponseProto::decode(reply.body.as_slice())
+            .unwrap()
+            .ok
+    }
+
     /// Последний шаг входа с произвольными заголовками.
     pub async fn login_reply(&self, user: &str, headers: &str) -> HttpReply {
         let kind = CredentialKind::Password;
@@ -183,6 +202,42 @@ impl TestServer {
         }
         self.unlock(keys);
         Ok(())
+    }
+
+    /// Смена пароля в настройках: последний запрос, в котором доказан старый пароль.
+    pub async fn prepare_password_change(
+        &self,
+        user: &str,
+        old: &str,
+        new: &str,
+    ) -> Result<ClientWireRequestProto, String> {
+        let (flow, message) = Login::start(CredentialKind::Password, old).unwrap();
+        let (password, first) = Enrollment::start(CredentialKind::Password, new).unwrap();
+        let started = AuthRequestProto {
+            opaque_message: message,
+            opaque_new_password: first,
+            ..AuthRequestProto::default()
+        };
+        let op = ClientWireOp::StartPasswordChange;
+        let reply = step(self.proto(with_auth(op, user, started)).await)?;
+        let (_, proof) = flow
+            .finish(&reply.opaque_message)
+            .map_err(|e| e.to_string())?;
+        let password = password
+            .finish(&self.keys_of(user), &reply.opaque_new_password)
+            .unwrap();
+        let finished = AuthRequestProto {
+            login_id: reply.login_id,
+            opaque_message: proof,
+            opaque_new_password: password.record,
+            password_vault: Some(password.vault),
+            ..AuthRequestProto::default()
+        };
+        Ok(with_auth(
+            ClientWireOp::FinishPasswordChange,
+            user,
+            finished,
+        ))
     }
 
     /// Все для последнего шага смены пароля.

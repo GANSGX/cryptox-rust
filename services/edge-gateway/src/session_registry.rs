@@ -3,6 +3,10 @@
 //! Токен знает только браузер, сервер хранит его `BLAKE3`-хэш: дамп реестра или базы
 //! не дает войти в чужой аккаунт. Записи лежат на диске и переживают перезапуск.
 
+mod devices;
+
+pub use devices::Devices;
+
 use crate::hex::to_hex;
 use cryptox_proto::TenantId;
 use cryptox_storage::{EncryptedStorageEngine, PersistedSession};
@@ -13,6 +17,9 @@ use std::{collections::HashSet, sync::Arc};
 const SESSION_IDLE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const SESSION_ABSOLUTE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS_PER_USER: usize = 32;
+/// Пока вход новый, он не может завершать более ранние и менять пароль: иначе вор, узнавший
+/// пароль, сразу выгнал бы хозяина.
+const NEW_SESSION_MS: u64 = 24 * 60 * 60 * 1000;
 /// Время последнего использования пишется на диск не чаще раза в час.
 const PERSIST_INTERVAL_MS: u64 = 60 * 60 * 1000;
 
@@ -26,6 +33,10 @@ struct SessionRecord {
 fn is_expired(session: &PersistedSession, now_ms: u64) -> bool {
     now_ms.saturating_sub(session.last_used_ms) >= SESSION_IDLE_TTL_MS
         || now_ms.saturating_sub(session.created_ms) >= SESSION_ABSOLUTE_TTL_MS
+}
+
+fn is_new(session: &PersistedSession, now_ms: u64) -> bool {
+    now_ms.saturating_sub(session.created_ms) < NEW_SESSION_MS
 }
 
 #[derive(Default)]
@@ -78,16 +89,22 @@ impl SessionRegistry {
     }
 
     /// Создает сессию и возвращает токен для cookie. Сам токен на сервере не сохраняется.
-    pub fn issue(&self, username: &str, now_ms: u64) -> String {
-        let mut own: Vec<(u64, SessionKey)> = self
+    /// Когда входов слишком много, место уступает самый давно не нужный. Сначала из новых: иначе
+    /// вор вытеснил бы хозяина, просто входя много раз подряд.
+    pub fn issue(&self, username: &str, device_name: &str, now_ms: u64) -> String {
+        let mut own: Vec<(bool, u64, SessionKey)> = self
             .keys_of(username)
             .into_iter()
-            .filter_map(|key| Some((self.sessions.get(&key)?.data.last_used_ms, key)))
+            .filter_map(|key| {
+                let session = &self.sessions.get(&key)?.data;
+                let is_settled = !is_new(session, now_ms);
+                Some((is_settled, session.last_used_ms, key))
+            })
             .collect();
         if own.len() >= MAX_SESSIONS_PER_USER {
             own.sort_unstable();
             let extra = own.len() + 1 - MAX_SESSIONS_PER_USER;
-            let oldest: Vec<SessionKey> = own.iter().take(extra).map(|(_, key)| *key).collect();
+            let oldest: Vec<SessionKey> = own.iter().take(extra).map(|(.., key)| *key).collect();
             self.remove(&oldest);
         }
 
@@ -99,6 +116,7 @@ impl SessionRegistry {
             username: username.to_string(),
             created_ms: now_ms,
             last_used_ms: now_ms,
+            device_name: device_name.to_string(),
         };
         self.persist(&[(key, data.clone())]);
         self.insert(
@@ -145,6 +163,13 @@ impl SessionRegistry {
     /// Завершает все сессии пользователя (например, после сброса пароля).
     pub fn revoke_user(&self, username: &str) {
         self.remove(&self.keys_of(username));
+    }
+
+    /// Завершает все сессии человека, кроме этой.
+    pub fn revoke_others(&self, username: &str, own: &SessionKey) {
+        let mut keys = self.keys_of(username);
+        keys.retain(|key| key != own);
+        self.remove(&keys);
     }
 
     pub fn purge_expired(&self, now_ms: u64) {
@@ -195,13 +220,13 @@ mod tests {
     #[test]
     fn session_expires_and_is_revoked() {
         let reg = SessionRegistry::default();
-        let token = reg.issue("anna", 1_000);
+        let token = reg.issue("anna", "", 1_000);
         let key = SessionRegistry::key_for(&token);
         assert_eq!(reg.resolve(&key, 2_000).as_deref(), Some("anna"));
         assert!(reg.resolve(&key, 2_000 + SESSION_IDLE_TTL_MS).is_none());
 
-        let first = SessionRegistry::key_for(&reg.issue("anna", 1_000));
-        let other = SessionRegistry::key_for(&reg.issue("boris", 1_000));
+        let first = SessionRegistry::key_for(&reg.issue("anna", "", 1_000));
+        let other = SessionRegistry::key_for(&reg.issue("boris", "", 1_000));
         reg.revoke_user("anna");
         assert!(reg.resolve(&first, 1_001).is_none());
         assert!(reg.resolve(&other, 1_001).is_some());
@@ -210,7 +235,7 @@ mod tests {
     #[test]
     fn active_session_still_hits_absolute_limit() {
         let reg = SessionRegistry::default();
-        let key = SessionRegistry::key_for(&reg.issue("anna", 0));
+        let key = SessionRegistry::key_for(&reg.issue("anna", "", 0));
         let step = SESSION_IDLE_TTL_MS / 2;
         let mut now = 0;
         while now + step < SESSION_ABSOLUTE_TTL_MS {
@@ -223,9 +248,11 @@ mod tests {
     #[test]
     fn sessions_per_user_are_bounded() {
         let reg = SessionRegistry::default();
+        let owner = SessionRegistry::key_for(&reg.issue("anna", "", 0));
         for i in 0..100 {
-            reg.issue("anna", i);
+            reg.issue("anna", "", NEW_SESSION_MS + i);
         }
+        assert!(reg.resolve(&owner, NEW_SESSION_MS + 100).is_some());
         assert_eq!(reg.sessions.len(), MAX_SESSIONS_PER_USER);
         assert_eq!(reg.keys_of("anna").len(), MAX_SESSIONS_PER_USER);
         reg.revoke_user("anna");

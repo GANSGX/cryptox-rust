@@ -185,6 +185,29 @@ impl UserDirectoryService {
         Ok(entry)
     }
 
+    /// Меняет имя, которое видят люди. Ключи и `@username` остаются прежними.
+    pub fn rename_entry(
+        &self,
+        tenant_id: TenantId,
+        user_id: UserId,
+        display_name: &str,
+    ) -> Result<(), DirectoryError> {
+        self.check_available()?;
+        let mut entry = self
+            .entries_by_id
+            .get_mut(&(tenant_id, user_id))
+            .ok_or(DirectoryError::UserNotFound)?;
+        let renamed = Arc::new(DirectoryEntryProto {
+            display_name: display_name.trim().to_string(),
+            ..(**entry).clone()
+        });
+        *entry = Arc::clone(&renamed);
+        drop(entry);
+        self.entries_by_username
+            .insert((tenant_id, renamed.username.clone()), renamed);
+        Ok(())
+    }
+
     /// Точный поиск сотрудника по `@username` за O(1) (для мгновенного входа в личный чат).
     /// Строго изолирован внутри `claims.tenant_id` вызывающего сотрудника.
     pub fn get_by_username(

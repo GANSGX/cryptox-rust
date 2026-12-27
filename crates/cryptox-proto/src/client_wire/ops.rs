@@ -28,6 +28,12 @@ pub enum ClientWireOp {
     StorePrivateData = 33,
     FetchKeyLog = 34,
     AuditKeyLog = 35,
+    ListDevices = 36,
+    EndDevice = 37,
+    EndOtherDevices = 38,
+    ChangeDisplayName = 39,
+    StartPasswordChange = 40,
+    FinishPasswordChange = 41,
 }
 
 impl ClientWireOp {
@@ -65,6 +71,12 @@ impl ClientWireOp {
             Self::StorePrivateData => "private_data_store",
             Self::FetchKeyLog => "key_log_fetch",
             Self::AuditKeyLog => "key_log_audit",
+            Self::ListDevices => "devices_list",
+            Self::EndDevice => "device_end",
+            Self::EndOtherDevices => "devices_end_others",
+            Self::ChangeDisplayName => "name_change",
+            Self::StartPasswordChange => "password_change_start",
+            Self::FinishPasswordChange => "password_change_finish",
         }
     }
 

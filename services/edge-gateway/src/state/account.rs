@@ -13,7 +13,8 @@ const SERVICE_TOKEN_REFRESH_MARGIN_MS: u64 = 60 * 60 * 1000;
 
 pub struct Account {
     pub username: String,
-    pub display_name: String,
+    /// Имя, которое видят люди. Читать через `display_name()`.
+    display_name: RwLock<String>,
     pub user_id: UserId,
     /// Открытые ключи всех версий. Читать через `keys()`.
     keys: RwLock<Arc<KeyChain>>,
@@ -23,7 +24,7 @@ pub struct Account {
     partners: RwLock<BTreeMap<String, bool>>,
     /// Новые собеседники, первое сообщение которым еще записывается.
     starting: Mutex<BTreeSet<String>>,
-    /// То же, что лежит на диске. Меняется через `GatewayState::replace_keys`.
+    /// То же, что лежит на диске. Меняется вместе с диском, методами `GatewayState`.
     record: Mutex<PersistedUserAccountProto>,
 }
 
@@ -34,7 +35,7 @@ impl Account {
     ) -> Result<Self, String> {
         Ok(Self {
             username: record.username.clone(),
-            display_name: record.display_name.clone(),
+            display_name: RwLock::new(record.display_name.clone()),
             user_id: UserId::from_slice(&record.user_id).map_err(|e| e.to_string())?,
             keys: RwLock::new(saved_chain(&record)?),
             service_token: RwLock::new(token),
@@ -42,6 +43,17 @@ impl Account {
             starting: Mutex::default(),
             record: Mutex::new(record),
         })
+    }
+
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        let name = self.display_name.read();
+        name.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(super) fn set_display_name(&self, name: String) {
+        let current = self.display_name.write();
+        *current.unwrap_or_else(PoisonError::into_inner) = name;
     }
 
     #[must_use]

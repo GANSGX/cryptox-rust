@@ -15,6 +15,9 @@ pub struct PersistedSession {
     pub created_ms: u64,
     #[prost(uint64, tag = "3")]
     pub last_used_ms: u64,
+    /// Например «Chrome, Windows». У входов, открытых до появления списка устройств, пусто.
+    #[prost(string, tag = "4")]
+    pub device_name: String,
 }
 
 impl EncryptedStorageEngine {

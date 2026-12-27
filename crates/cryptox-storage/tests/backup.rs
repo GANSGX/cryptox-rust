@@ -64,6 +64,7 @@ fn a_copy_of_a_busy_database_is_complete_and_belongs_to_one_moment() {
         username: "anna".to_string(),
         created_ms: NOW,
         last_used_ms: NOW,
+        device_name: "Chrome, Windows".to_string(),
     };
     engine.put_sessions(tenant, &[([3; 32], session)]).unwrap();
 

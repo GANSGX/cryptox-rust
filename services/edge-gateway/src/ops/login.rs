@@ -19,7 +19,7 @@ const BAD_RECOVERY_KEY: &str = "Неверный логин или ключ во
 const MAX_LOGIN_BYTES: usize = 254;
 const RESET_TICKET_TTL_MS: u64 = 10 * 60 * 1000;
 
-fn auth_fields(req: &ClientWireRequestProto) -> Result<&AuthRequestProto, String> {
+pub(super) fn auth_fields(req: &ClientWireRequestProto) -> Result<&AuthRequestProto, String> {
     req.auth
         .as_ref()
         .ok_or_else(|| "Некорректный запрос входа".to_string())
@@ -32,7 +32,7 @@ const fn bad_credentials(kind: CredentialKind) -> &'static str {
     }
 }
 
-fn login_error(kind: CredentialKind, e: AuthVaultError) -> String {
+pub(super) fn login_error(kind: CredentialKind, e: AuthVaultError) -> String {
     match e {
         AuthVaultError::InvalidCredentials | AuthVaultError::UserNotFound => {
             bad_credentials(kind).to_string()

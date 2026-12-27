@@ -118,8 +118,29 @@ impl AuthVaultService {
         password_record: &[u8],
         recovery_record: &[u8],
     ) -> Result<(), AuthVaultError> {
-        let password_record = stored_record(password_record)?;
         let recovery_record = stored_record(recovery_record)?;
+        self.set_password(tenant_id, username, password_record, Some(recovery_record))
+    }
+
+    /// Меняет только пароль, ключ восстановления остается прежним. Входы, начатые со старым
+    /// паролем, уже не завершатся.
+    pub fn replace_password(
+        &self,
+        tenant_id: TenantId,
+        username: &str,
+        password_record: &[u8],
+    ) -> Result<(), AuthVaultError> {
+        self.set_password(tenant_id, username, password_record, None)
+    }
+
+    fn set_password(
+        &self,
+        tenant_id: TenantId,
+        username: &str,
+        password_record: &[u8],
+        recovery_record: Option<Vec<u8>>,
+    ) -> Result<(), AuthVaultError> {
+        let password_record = stored_record(password_record)?;
         let key = (tenant_id, username.to_string());
         {
             let mut account = self
@@ -128,7 +149,9 @@ impl AuthVaultService {
                 .ok_or(AuthVaultError::UserNotFound)?;
             account.version.0 += 1;
             account.password_record = password_record;
-            account.recovery_record = recovery_record;
+            if let Some(record) = recovery_record {
+                account.recovery_record = record;
+            }
         }
         self.attempts.forget(&AttemptKey {
             tenant_id,

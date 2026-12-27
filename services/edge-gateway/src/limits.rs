@@ -37,6 +37,9 @@ const UPLOAD: Quota = quota(800, 2_400);
 /// Доказательства журнала ключей, их расчет дороже чтения.
 const PROOF: Quota = quota(600, 300);
 
+/// Имя, пароль и завершение устройств: руками чаще не нажать, а об имени узнают все собеседники.
+const ACCOUNT: Quota = quota(30, 30);
+
 /// «Печатает» и «записывает голосовое» со всех соединений человека вместе.
 const SIGNAL: Quota = quota(40, 300);
 
@@ -59,6 +62,7 @@ pub struct Limits {
     search: ByUser,
     upload: ByUser,
     proof: ByUser,
+    account: ByUser,
     signal: ByUser,
     unanswered: ByUser,
     new_chats: ByUser,
@@ -79,6 +83,7 @@ impl Limits {
             search: RateLimiter::new(SEARCH),
             upload: RateLimiter::new(UPLOAD),
             proof: RateLimiter::new(PROOF),
+            account: RateLimiter::new(ACCOUNT),
             signal: RateLimiter::new(SIGNAL),
             unanswered: RateLimiter::new(UNANSWERED),
             new_chats: RateLimiter::hourly(NEW_CHATS_PER_HOUR),
@@ -100,6 +105,13 @@ impl Limits {
             Some(Op::SearchDirectory) if !req.search_query.trim().is_empty() => &self.search,
             Some(Op::UploadMediaChunk) => &self.upload,
             Some(Op::FetchKeyLog | Op::AuditKeyLog) => &self.proof,
+            Some(
+                Op::EndDevice
+                | Op::EndOtherDevices
+                | Op::ChangeDisplayName
+                | Op::StartPasswordChange
+                | Op::FinishPasswordChange,
+            ) => &self.account,
             Some(
                 Op::SendChatMessage
                 | Op::EditChatMessage
@@ -145,6 +157,7 @@ impl Limits {
             &self.search,
             &self.upload,
             &self.proof,
+            &self.account,
             &self.signal,
             &self.unanswered,
             &self.new_chats,

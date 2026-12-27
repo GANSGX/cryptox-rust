@@ -8,7 +8,6 @@ use common::{
     device::{PASSWORD, to_peer},
     request, start, start_at, start_with,
 };
-use cryptox_e2ee::password::Login;
 use cryptox_proto::{
     AuthRequestProto, ClientWireOp, ClientWireRequestProto, ClientWireResponseProto,
     CredentialKind, EncryptedVaultBlob,
@@ -224,23 +223,12 @@ async fn a_stranger_cannot_lock_the_owner_out() {
     for _ in 0..8 {
         assert!(srv.login("anna", "WrongPass#907").await.is_err());
     }
-    let start = |cookie: &str| {
-        let (_, message) = Login::start(CredentialKind::Password, PASSWORD).unwrap();
-        let headers = format!("Cookie: {cookie}\r\n");
-        let body = ClientWireRequestProto {
-            auth: Some(AuthRequestProto {
-                opaque_message: message,
-                ..AuthRequestProto::default()
-            }),
-            ..request(ClientWireOp::StartLogin, "anna")
-        };
-        (headers, body)
-    };
     for (cookie, is_open) in [("", false), (&*foreign, false), (&*known, true)] {
-        let (headers, body) = start(cookie);
-        let reply = srv.proto_with(&headers, &body).await;
-        let resp = ClientWireResponseProto::decode(reply.body.as_slice()).unwrap();
-        assert_eq!(resp.ok, is_open, "{cookie}");
+        assert_eq!(
+            srv.may_start_login("anna", cookie).await,
+            is_open,
+            "{cookie}"
+        );
     }
 }
 

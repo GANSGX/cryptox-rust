@@ -6,8 +6,9 @@
 use crate::{
     cookies::Cookies,
     device_cookie::{DEVICE_COOKIE, DEVICE_COOKIE_TTL_MS},
+    device_name::device_name,
     limits::ClientAddr,
-    ops::{SignedIn, error_response, execute, execute_public, run_blocking},
+    ops::{SignedIn, announce_devices, error_response, execute, execute_public, run_blocking},
     session_auth::{AuthSession, SESSION_REQUIRED_MESSAGE, is_same_origin, set_session_cookie},
     session_registry::SessionRegistry,
     state::GatewayState,
@@ -35,9 +36,17 @@ struct NewCookies {
     device: String,
 }
 
+/// Что браузер сообщил о себе, начиная вход.
+struct Browser {
+    /// Cookie устройства, с которого в аккаунт уже входили.
+    mark: Option<String>,
+    name: String,
+}
+
 /// Открывает сессию. `None`: пароль сменили, пока человек входил.
-fn open_session(state: &GatewayState, who: &SignedIn) -> Option<NewCookies> {
-    let session = state.sessions.issue(&who.username, GatewayState::now_ms());
+fn open_session(state: &GatewayState, who: &SignedIn, device_name: &str) -> Option<NewCookies> {
+    let now_ms = GatewayState::now_ms();
+    let session = state.sessions.issue(&who.username, device_name, now_ms);
     // Проверка идет после выдачи: сброс пароля либо виден здесь, либо закроет сессию сам
     let is_current = who.password.is_none_or(|version| {
         let auth = state.gateway.auth_service();
@@ -47,6 +56,7 @@ fn open_session(state: &GatewayState, who: &SignedIn) -> Option<NewCookies> {
         state.sessions.revoke(&SessionRegistry::key_for(&session));
         return None;
     }
+    announce_devices(state, &who.username);
     Some(NewCookies {
         session,
         device: state.device_marks.issue(&who.username),
@@ -83,23 +93,23 @@ async fn run_op(
     }
 }
 
-/// Выполняет операцию входа. `device`: cookie устройства из запроса.
+/// Выполняет операцию входа.
 async fn run_public_op(
     state: &Arc<GatewayState>,
     addr: ClientAddr,
     op: ClientWireOp,
     req: ClientWireRequestProto,
-    device: Option<String>,
+    browser: Browser,
 ) -> (Reply, Outcome) {
     if !addr.may_call(state, op) {
         return ((error_response(TOO_MANY_ATTEMPTS), None), Outcome::Limited);
     }
     run_op(state, move |state| {
-        let outcome = execute_public(state, req, device.as_deref());
+        let outcome = execute_public(state, req, browser.mark.as_deref());
         let Some(who) = outcome.signed_in else {
             return (outcome.response, None);
         };
-        match open_session(state, &who) {
+        match open_session(state, &who, &browser.name) {
             Some(cookies) => (outcome.response, Some(cookies)),
             None => (error_response(PASSWORD_REPLACED), None),
         }
@@ -155,8 +165,11 @@ pub async fn api_client_wire_protobuf(
     let op = ClientWireOp::try_from_proto(req.op);
     if let Some(op) = op.filter(|op| op.is_public()) {
         let cookies = Cookies::for_request(&state, &headers);
-        let device = cookies.read(&headers, DEVICE_COOKIE);
-        let work = run_public_op(&state, addr, op, req, device);
+        let browser = Browser {
+            mark: cookies.read(&headers, DEVICE_COOKIE),
+            name: device_name(&headers),
+        };
+        let work = run_public_op(&state, addr, op, req, browser);
         let (body, signed_in) = measured(&state, Some(op), work).await;
         let mut resp = proto_response(StatusCode::OK, &body);
         if let Some(NewCookies { session, device }) = signed_in {

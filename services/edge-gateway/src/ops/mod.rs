@@ -5,6 +5,7 @@
 
 mod chat;
 mod chat_keys;
+mod devices;
 mod directory;
 mod display_name;
 mod history;
@@ -12,11 +13,14 @@ mod key_log;
 mod login;
 mod media;
 mod message_changes;
+mod password_change;
 mod private_data;
+mod profile;
 mod receipts;
 mod register;
 mod send;
 
+pub use devices::announce as announce_devices;
 pub use media::purge_stale_uploads;
 
 use crate::{
@@ -90,7 +94,7 @@ fn keys_outdated() -> ClientWireResponseProto {
 fn account_response(account: &Account) -> ClientWireResponseProto {
     ClientWireResponseProto {
         username: account.username.clone(),
-        display_name: account.display_name.clone(),
+        display_name: account.display_name(),
         public_keys: Some(account.keys().to_proto()),
         ..ok_response()
     }
@@ -163,6 +167,12 @@ pub fn execute(
         Some(ClientWireOp::StorePrivateData) => private_data::store(state, session, req),
         Some(ClientWireOp::FetchKeyLog) => key_log::fetch(state, req),
         Some(ClientWireOp::AuditKeyLog) => key_log::audit(state, req),
+        Some(ClientWireOp::ListDevices) => devices::list(state, session),
+        Some(ClientWireOp::EndDevice) => devices::end(state, session, req),
+        Some(ClientWireOp::EndOtherDevices) => devices::end_others(state, session, req),
+        Some(ClientWireOp::ChangeDisplayName) => profile::rename(state, req),
+        Some(ClientWireOp::StartPasswordChange) => password_change::start(state, session, req),
+        Some(ClientWireOp::FinishPasswordChange) => password_change::finish(state, session, req),
         _ => Err("Неизвестный код операции".to_string()),
     };
     result.unwrap_or_else(error_response)

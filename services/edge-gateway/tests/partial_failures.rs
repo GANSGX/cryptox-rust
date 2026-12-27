@@ -13,6 +13,7 @@ use common::{
 use cryptox_proto::{
     ClientWireOp, ClientWireRequestProto, ClientWireResponseProto, CredentialKind,
 };
+use edge_gateway::state::GatewayState;
 use prost::Message;
 
 async fn listed(srv: &TestServer, user: &str) -> Vec<String> {
@@ -87,6 +88,28 @@ async fn people_stay_searchable_and_reachable_after_the_directory_returns() {
     assert!(srv.proto(find()).await.peers.is_empty());
     srv.login("anna", PASSWORD).await.unwrap();
     assert_eq!(srv.proto(find()).await.peers[0].username, "anna");
+}
+
+#[tokio::test]
+async fn a_name_changed_during_an_outage_reaches_the_directory_after_the_next_login() {
+    let srv = start().await;
+    srv.register("anna").await;
+    let anna = srv.state.account("anna").unwrap();
+    let directory = srv.state.gateway.directory_service();
+    let copy = || {
+        let entry = directory.get_by_username(&anna.active_token(), "anna", GatewayState::now_ms());
+        entry.unwrap().display_name.clone()
+    };
+    directory.set_simulated_outage(true);
+    let renamed = srv.proto(ClientWireRequestProto {
+        display_name: "Анна Петрова".to_string(),
+        ..request(ClientWireOp::ChangeDisplayName, "anna")
+    });
+    assert!(renamed.await.ok);
+    directory.set_simulated_outage(false);
+    assert_ne!(copy(), "Анна Петрова");
+    srv.login("anna", PASSWORD).await.unwrap();
+    assert_eq!(copy(), "Анна Петрова");
 }
 
 #[tokio::test]
