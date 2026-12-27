@@ -28,9 +28,6 @@ impl Chat {
         caller: Arc<Account>,
         peer: Arc<Account>,
     ) -> Result<Self, String> {
-        if caller.user_id == peer.user_id {
-            return Err("Нельзя открыть чат с самим собой".to_string());
-        }
         let channel_id =
             ChannelId::deterministic_direct(state.tenant_id, caller.user_id, peer.user_id);
         Ok(Self {
@@ -38,6 +35,11 @@ impl Chat {
             peer,
             channel_id,
         })
+    }
+
+    /// «Избранное»: человек пишет самому себе.
+    pub fn is_saved_messages(&self) -> bool {
+        self.caller.user_id == self.peer.user_id
     }
 
     /// Выдан ли ключ чата на действующие ключи обоих участников.
@@ -127,11 +129,9 @@ impl ChatView<'_> {
     }
 
     pub fn item(&self, envelope: EncryptedEnvelope) -> StoredMessageProto {
-        let is_read_by_peer = self.chat.is_mine(&envelope)
-            && self
-                .peer_read_up_to
-                .as_ref()
-                .is_some_and(|read| *read >= envelope.message_id);
+        let is_read = |read: &Vec<u8>| *read >= envelope.message_id;
+        let is_read_by_peer = self.chat.is_saved_messages()
+            || self.chat.is_mine(&envelope) && self.peer_read_up_to.as_ref().is_some_and(is_read);
         StoredMessageProto {
             envelope: Some(envelope),
             is_read_by_peer,

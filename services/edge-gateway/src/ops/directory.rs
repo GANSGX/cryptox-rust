@@ -127,6 +127,8 @@ fn find_people(
     let mut found: Vec<_> = me
         .chat_partners()
         .iter()
+        // «Избранное» приложение находит само: сервер не знает, как оно называется
+        .filter(|partner| **partner != me.username)
         .filter_map(|partner| state.account(partner))
         .filter(|a| a.username.contains(query) || a.display_name.to_lowercase().contains(query))
         .map(|account| peer_card(state, &account))

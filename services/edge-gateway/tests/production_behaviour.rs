@@ -119,8 +119,6 @@ async fn strangers_are_found_only_by_username() {
     assert_eq!(found, ["boris", "borislav"]);
     assert!(chats(&srv, "anna", "anna").await.is_empty(), "сам себя");
     assert!(chats(&srv, "anna", "Борис").await.is_empty());
-    let own = to_peer(ClientWireOp::FetchChatKeys, "anna", "anna");
-    assert!(!srv.proto(own).await.ok, "чат с собой");
 }
 
 #[tokio::test]
