@@ -24,29 +24,48 @@
 
 ```mermaid
 flowchart LR
-    Web["apps/web<br/>React 19 SPA<br/>cryptox-e2ee (WASM)"] -- "Protobuf over HTTP<br/>/rpc/v1/client-wire" --> GW
-    Web <-- "Binary WebSocket<br/>/ws" --> GW
-
-    subgraph Server["cryptox_server: один процесс"]
-        GW["edge-gateway (Axum 0.8)<br/>сессии · лимиты · предохранители"]
-        GW --> AUTH["auth-vault-svc"]
-        GW --> DIR["user-directory-svc"]
-        GW --> LOG["key-log-svc"]
-        GW --> PRES["presence-receipts-svc"]
-        GW --> MSG["messaging-svc"]
+    subgraph Device["Устройство: только здесь видны тексты и ключи"]
+        direction TB
+        UI["Интерфейс<br/>React 19"]
+        MEDIA["Подготовка фото и видео<br/>без скрытых данных"]
+        E2EE["cryptox-e2ee, cryptox-keylog<br/>Rust в WebAssembly"]
+        IDB[("IndexedDB<br/>запертые ключи")]
+        UI --> MEDIA --> E2EE
+        UI --> E2EE
+        UI <--> IDB
     end
 
-    AUTH --> STORE[("cryptox-storage<br/>redb, каждая запись зашифрована")]
-    LOG --> STORE
-    MSG --> STORE
-    GW --> STORE
-    STORE -- "раз в сутки" --> COPY[("резервные копии")]
-    WATCH["cryptox_watch<br/>отдельный процесс"] -- "проверка каждые 15 секунд" --> GW
-    WATCH --> PUB["Статус для всех"]
-    WATCH --> DASH["Дашборд для своих"]
-    WATCH --> TG["Telegram"]
-    AUD["key-log-auditor<br/>на чужой машине"] -- "/key-log/audit" --> GW
+    subgraph Server["cryptox_server: один процесс"]
+        GW["edge-gateway<br/>сессии · лимиты<br/>операции · события"]
+        AUTH["auth-vault-svc<br/>вход OPAQUE"]
+        DIR["user-directory-svc<br/>поиск людей"]
+        MSG["messaging-svc<br/>автор и повторы"]
+        PRES["presence-receipts-svc<br/>в сети, прочитано"]
+        LOG["key-log-svc<br/>журнал ключей"]
+        GW --> AUTH & DIR & MSG & PRES & LOG
+    end
+
+    subgraph Disk["Диск"]
+        KEYS[["Ключи сервера<br/>отдельная папка"]]
+        STORE[("cryptox-storage<br/>каждая запись<br/>зашифрована")]
+        COPY[("Резервные<br/>копии")]
+        KEYS --> STORE
+        STORE -.-> COPY
+    end
+
+    AUDIT["key-log-auditor<br/>на чужой машине"]
+    WATCH["cryptox_watch<br/>статус и дашборд"]
+    TSDB[("Prometheus · Loki · Tempo")]
+
+    Device == "конверты, Protobuf" ==> GW
+    GW == "события, WebSocket" ==> Device
+    AUDIT -- "проверяет журнал" --> GW
+    WATCH -- "каждые 15 секунд" --> GW
+    GW -.-> TSDB -.-> WATCH
+    GW & LOG --> STORE
 ```
+
+Пунктиром показано то, что включается настройками. Подробные схемы, как запрос проходит через сервер, как идёт сообщение, что лежит на диске и как устроено наблюдение, собраны в [описании системы](docs/architecture/SYSTEM_BLUEPRINT.md).
 
 ## 🗂️ Структура
 
