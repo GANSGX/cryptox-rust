@@ -1,6 +1,7 @@
 // Собирает THIRD-PARTY-NOTICES.txt: чужие библиотеки внутри CryptoX и тексты их лицензий.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,7 +37,9 @@ function textsIn(dir) {
   return names.map(({ name }) => readFileSync(path.join(dir, name), "utf8").replaceAll("\r\n", "\n").trim());
 }
 
-const cargo = (...args) => execFileSync("cargo", args, { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28 });
+/** Полный путь, чтобы вместо Cargo не запустилась чужая программа с тем же именем. */
+const CARGO = path.join(process.env.CARGO_HOME ?? path.join(homedir(), ".cargo"), "bin", "cargo");
+const cargo = (...args) => execFileSync(CARGO, args, { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28 });
 
 function crates() {
   const tree = cargo("tree", "--workspace", "--locked", "-e", "normal", "--target", "all", "--prefix", "none", "--format", "{p}");
