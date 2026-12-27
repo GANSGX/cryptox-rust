@@ -7,7 +7,7 @@ import { problems } from "../../../tools/ci/verdict.mjs";
 import { stepsFor } from "../../../tools/dev/steps.mjs";
 
 test("документы ничего не запускают", () => {
-  assert.deepEqual(areasFor(["README.md", "docs/architecture/SYSTEM_BLUEPRINT.md", "LICENSE.ru.md", ".agents/rules/01.md"]), []);
+  assert.deepEqual(areasFor(["README.md", "docs/architecture/SYSTEM_BLUEPRINT.md", "LICENSE.ru.md", ".agents/rules/01.md", ".github/CODEOWNERS"]), []);
 });
 
 test("одного файла с кодом среди документов достаточно, чтобы его проверить", () => {

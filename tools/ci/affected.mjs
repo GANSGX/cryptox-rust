@@ -18,7 +18,7 @@ export const EVERYTHING = ["server", "windows", "app", "unit", "libraries"];
 /** Подходит первое правило. Файл без правила запускает всё: лишняя проверка лучше пропущенной. */
 const RULES = [
   [/^(docs|\.agents|ops)\/|\.md$|^THIRD-PARTY-NOTICES\.txt$/, []],
-  [/^\.github\/(dependabot\.yml|workflows\/(deep-checks|cache-cleanup)\.yml)$/, []],
+  [/^\.github\/(CODEOWNERS|dependabot\.yml|workflows\/(deep-checks|cache-cleanup)\.yml)$/, []],
   [/^\.cargo\/mutants\.toml$/, []],
   [/^\.cargo\/audit\.toml$/, ["libraries"]],
   // Сами тесты в программы не попадают, поэтому на сценарии в браузере не влияют
