@@ -14,6 +14,7 @@
 
 ![unsafe](https://img.shields.io/badge/unsafe__code-forbid-success?style=flat-square)
 ![clippy](https://img.shields.io/badge/clippy-0_warnings-success?style=flat-square)
+[![license](https://img.shields.io/badge/license-noncommercial-blue?style=flat-square)](LICENSE.md)
 
 </div>
 
@@ -330,6 +331,14 @@ just mutate cryptox-e2ee   # портит код и смотрит, заметя
 Workspace-линты: `unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`.
 
 </details>
+
+## ⚖️ Лицензия
+
+Код открыт для чтения, учёбы, проверки и любого некоммерческого использования по [PolyForm Noncommercial 1.0.0](LICENSE.md). Правообладатель: [@GANSGX](https://github.com/GANSGX).
+
+Для бизнеса нужно отдельное письменное разрешение: чтобы использовать CryptoX в коммерческой организации, продавать его или строить на нём платный сервис, напишите [@GANSGX](https://github.com/GANSGX).
+
+Чужие библиотеки перечислены в [THIRD_PARTY.md](THIRD_PARTY.md), условия для своих изменений в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
