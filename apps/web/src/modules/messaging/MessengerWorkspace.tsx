@@ -241,11 +241,12 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
                   );
                 }
               }}
-              onSeekPlayingVoice={(ratio) => {
+              onSeekPlayingVoice={(ratio, isDragging) => {
                 if (voicePlayback.activePlayingVoiceMessage) {
                   voicePlayback.handleSeekVoiceMessage(
                     voicePlayback.activePlayingVoiceMessage,
                     ratio,
+                    isDragging,
                   );
                 }
               }}

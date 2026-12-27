@@ -46,7 +46,11 @@ export interface ChatMessageFeedProps {
   onDoubleClickReply: (msg: ClientDecryptedMessageItem) => void;
   onClickQuotedMessage: (targetShortId: string) => void;
   onToggleVoicePlay: (msg: ClientDecryptedMessageItem) => void;
-  onSeekVoiceRatio: (msg: ClientDecryptedMessageItem, ratio: number) => void;
+  onSeekVoiceRatio: (
+    msg: ClientDecryptedMessageItem,
+    ratio: number,
+    isDragging: boolean,
+  ) => void;
   onOpenLightbox: (state: LightboxState) => void;
 }
 
@@ -249,7 +253,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                         }
                         isUnlistened={!isMine && !listenedVoiceIds[m.voice_media_id]}
                         onTogglePlay={() => onToggleVoicePlay(m)}
-                        onSeekRatio={(ratio) => onSeekVoiceRatio(m, ratio)}
+                        onSeekRatio={(ratio, isDragging) => onSeekVoiceRatio(m, ratio, isDragging)}
                       />
 
                       <span

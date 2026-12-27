@@ -1,16 +1,16 @@
-import React, { useState } from "react";
+import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   FastForward,
   Pause,
   Play,
   Rewind,
-  Volume1,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
+import type { SeekHandler } from "./useSeekDrag";
+import { VoiceSeekLine } from "./VoiceSeekLine";
+import { VoiceVolumeControl } from "./VoiceVolumeControl";
 import {
   formatTopPlayerElapsed,
   formatVoiceSentTimestampLabel,
@@ -37,7 +37,7 @@ export interface TopVoiceMediaPlayerBarProps {
   onToggleMute: () => void;
   onChangeVolume: (vol: number) => void;
   onJumpToMessage: () => void;
-  onSeekRatio: (ratio: number) => void;
+  onSeekRatio: SeekHandler;
   onClosePlayer: () => void;
 }
 
@@ -76,25 +76,12 @@ export const TopVoiceMediaPlayerBar: React.FC<TopVoiceMediaPlayerBarProps> = ({
   onSeekRatio,
   onClosePlayer,
 }) => {
-  const [volumeHover, setVolumeHover] = useState<boolean>(false);
-
-  const effectiveVol = isMuted ? 0 : volume;
   let speedBtnToneClass = "text-zinc-700 hover:bg-zinc-100";
   if (playbackRate !== 1) {
     speedBtnToneClass = "bg-sky-500/20 text-sky-400";
   } else if (isDark) {
     speedBtnToneClass = "text-zinc-200 hover:bg-white/[0.08]";
   }
-
-  const renderVolumeIcon = () => {
-    if (effectiveVol === 0) {
-      return <VolumeX className="h-[18px] w-[18px]" />;
-    }
-    if (effectiveVol < 0.5) {
-      return <Volume1 className="h-[18px] w-[18px]" />;
-    }
-    return <Volume2 className="h-[18px] w-[18px]" />;
-  };
 
   return (
     <motion.div
@@ -115,7 +102,7 @@ export const TopVoiceMediaPlayerBar: React.FC<TopVoiceMediaPlayerBarProps> = ({
         exit={{ y: -14, scale: 0.965, filter: "blur(5px)" }}
         transition={SLOT_HEIGHT_SPRING}
         className={cn(
-          "pointer-events-auto relative flex h-[50px] w-full shrink-0 items-center justify-between gap-3 overflow-hidden rounded-full border px-3.5 shadow-xl backdrop-blur-2xl",
+          "pointer-events-auto relative flex h-[50px] w-full shrink-0 items-center justify-between gap-3 rounded-full border px-3.5 pb-1.5 shadow-xl backdrop-blur-2xl",
           isDark
             ? "border-zinc-800/90 bg-[#181820]/96 text-zinc-100"
             : "border-zinc-200/90 bg-white/96 text-zinc-900"
@@ -254,53 +241,12 @@ export const TopVoiceMediaPlayerBar: React.FC<TopVoiceMediaPlayerBarProps> = ({
 
         {/* Правая группа управления: [🔊 + ползунок] [1X / 1.5X / 2X] [✕] */}
         <div className="flex shrink-0 items-center gap-1">
-          <div
-            onMouseEnter={() => setVolumeHover(true)}
-            onMouseLeave={() => setVolumeHover(false)}
-            className="flex items-center"
-          >
-            <AnimatePresence initial={false}>
-              {volumeHover && (
-                <motion.div
-                  key="vol-slider-wrap"
-                  initial={{ opacity: 0, width: 0, marginRight: 0 }}
-                  animate={{ opacity: 1, width: 68, marginRight: 4 }}
-                  exit={{ opacity: 0, width: 0, marginRight: 0 }}
-                  transition={{ type: "spring", stiffness: 460, damping: 32 }}
-                  className="flex items-center overflow-hidden"
-                >
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={effectiveVol}
-                    onChange={(e) => onChangeVolume(Number(e.target.value))}
-                    aria-label="Громкость"
-                    className="h-1 w-full accent-sky-400 cursor-pointer"
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.88 }}
-              onClick={onToggleMute}
-              aria-label={
-                effectiveVol === 0 ? "Включить звук" : "Выключить звук"
-              }
-              className={cn(
-                "flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer",
-                isDark
-                  ? "text-zinc-200 hover:bg-white/[0.08]"
-                  : "text-zinc-700 hover:bg-zinc-100"
-              )}
-            >
-              {renderVolumeIcon()}
-            </motion.button>
-          </div>
+          <VoiceVolumeControl
+            isDark={isDark}
+            volume={isMuted ? 0 : volume}
+            onToggleMute={onToggleMute}
+            onChangeVolume={onChangeVolume}
+          />
 
           <motion.button
             type="button"
@@ -333,27 +279,12 @@ export const TopVoiceMediaPlayerBar: React.FC<TopVoiceMediaPlayerBarProps> = ({
           </motion.button>
         </div>
 
-        <button
-          type="button"
-          aria-label="Перемотать голосовое сообщение"
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            if (rect.width > 0) {
-              onSeekRatio(
-                Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-              );
-            }
-          }}
-          className="absolute inset-x-0 bottom-0 block h-[3px] w-full bg-white/[0.05] p-0 cursor-pointer"
-        >
-          <span
-            style={{
-              transform: `scaleX(${Math.max(0, Math.min(1, playbackProgress))})`,
-              transformOrigin: "left",
-            }}
-            className="block h-full w-full bg-sky-400 will-change-transform"
-          />
-        </button>
+        <VoiceSeekLine
+          key={trackKey}
+          isDark={isDark}
+          progress={playbackProgress}
+          onSeek={onSeekRatio}
+        />
       </motion.div>
     </motion.div>
   );

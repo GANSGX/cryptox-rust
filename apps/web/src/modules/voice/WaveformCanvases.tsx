@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { cn } from "../../lib/utils";
+import { useSeekDrag, type SeekHandler } from "./useSeekDrag";
 import {
   LIVE_SAMPLE_INTERVAL_MS,
   quantizeWaveformTo64Bars,
@@ -18,15 +19,16 @@ export const LiveRecordingWaveformCanvas: React.FC<{
   samplesRef: React.RefObject<LiveWaveformSample[]>;
   previewProgress: number;
   hasActivePreview: boolean;
-  onScrubPreview: (ratio: number) => void;
+  onSeekPreview: SeekHandler;
 }> = ({
   isDark,
   recorderState,
   samplesRef,
   previewProgress,
   hasActivePreview,
-  onScrubPreview,
+  onSeekPreview,
 }) => {
+  const { sliderProps } = useSeekDrag(previewProgress, onSeekPreview);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -134,32 +136,13 @@ export const LiveRecordingWaveformCanvas: React.FC<{
     };
   }, [hasActivePreview, isDark, previewProgress, recorderState, samplesRef]);
 
-  const scrubAt = (clientX: number) => {
-    if (recorderState !== "paused" || !containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    onScrubPreview(ratio);
-  };
-
   return (
     <div
       ref={containerRef}
-      onPointerDown={(e) => {
-        if (recorderState !== "paused") return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        scrubAt(e.clientX);
-      }}
-      onPointerMove={(e) => {
-        if (
-          recorderState === "paused" &&
-          e.currentTarget.hasPointerCapture(e.pointerId)
-        ) {
-          scrubAt(e.clientX);
-        }
-      }}
+      {...(recorderState === "paused" ? sliderProps : {})}
+      aria-label="Позиция записи"
       className={cn(
-        "relative flex h-[26px] min-w-0 flex-1 items-center overflow-hidden touch-none",
+        "relative flex h-[26px] min-w-0 flex-1 items-center overflow-hidden outline-none touch-none",
         recorderState === "paused" ? "cursor-pointer" : "cursor-default"
       )}
     >
@@ -178,8 +161,8 @@ export const BubbleWaveformCanvas: React.FC<{
   isActive: boolean;
   isMine: boolean;
   isDark: boolean;
-  onSeekRatio: (ratio: number) => void;
-}> = ({ waveform, progressRatio, isActive, isMine, isDark, onSeekRatio }) => {
+  sliderProps: ReturnType<typeof useSeekDrag>["sliderProps"];
+}> = ({ waveform, progressRatio, isActive, isMine, isDark, sliderProps }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -240,43 +223,11 @@ export const BubbleWaveformCanvas: React.FC<{
     }
   }, [isActive, isDark, isMine, progressRatio, waveform]);
 
-  const seekFromClientX = (clientX: number) => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    onSeekRatio(ratio);
-  };
-
   return (
     <div
       ref={wrapRef}
-      role="slider"
-      tabIndex={0}
+      {...sliderProps}
       aria-label="Позиция голосового сообщения"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(progressRatio * 100)}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowRight") {
-          e.preventDefault();
-          onSeekRatio(Math.min(1, progressRatio + 0.05));
-        } else if (e.key === "ArrowLeft") {
-          e.preventDefault();
-          onSeekRatio(Math.max(0, progressRatio - 0.05));
-        }
-      }}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        seekFromClientX(e.clientX);
-      }}
-      onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          seekFromClientX(e.clientX);
-        }
-      }}
       className="relative h-[24px] w-[188px] sm:w-[212px] outline-none cursor-pointer touch-none"
     >
       <canvas ref={canvasRef} className="block h-[24px] w-full" />

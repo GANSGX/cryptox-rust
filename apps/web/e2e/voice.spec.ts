@@ -1,3 +1,4 @@
+import type { Locator, Page } from "@playwright/test";
 import { ClientWireOp } from "../src/lib/proto/wireTypes";
 import { breakRequests } from "./support/network";
 import { Person } from "./support/person";
@@ -122,7 +123,7 @@ test("плеер переключает голосовые, скорость и 
   await volume.fill("0.3");
   await expect(volume).toHaveValue("0.3");
 
-  await button(boris, "Перемотать голосовое сообщение").click();
+  await boris.page.getByRole("slider", { name: "Перемотать голосовое сообщение" }).click();
   const position = boris.page.getByLabel("Позиция голосового сообщения").first();
   await position.focus();
   await position.press("ArrowRight");
@@ -130,6 +131,105 @@ test("плеер переключает голосовые, скорость и 
   await position.click();
   await button(boris, "Закрыть плеер").click();
   await expect(speed).toHaveCount(0);
+});
+
+/** Следит, что и с какого места звучит на странице, и умеет вести мышью по полоске. */
+async function listenTo(page: Page) {
+  await page.evaluate(() => {
+    const shared = window as unknown as { voices: Set<HTMLMediaElement> };
+    shared.voices = new Set();
+    const start = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      shared.voices.add(this);
+      return start.call(this);
+    };
+  });
+  /** Где сейчас звучит, в секундах. Пусто, если тихо. */
+  const sounding = () =>
+    page.evaluate(() =>
+      [...(window as unknown as { voices: Set<HTMLMediaElement> }).voices]
+        .filter((voice) => !voice.paused)
+        .map((voice) => voice.currentTime),
+    );
+  const expectSoundFrom = async (from: number, to: number) => {
+    await expect.poll(async () => (await sounding()).length).toBe(1);
+    const [second] = await sounding();
+    expect(second).toBeGreaterThan(from);
+    expect(second).toBeLessThan(to);
+  };
+  /** Ведёт мышью по полоске и проверяет, что ни на одном месте ничего не звучит. */
+  const drag = async (slider: Locator, places: number[]) => {
+    const box = await slider.boundingBox();
+    if (!box) throw new Error("полоски нет на экране");
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * places[0], y);
+    await page.mouse.down();
+    for (const place of places) {
+      await page.mouse.move(box.x + box.width * place, y);
+      await page.waitForTimeout(80);
+      expect(await sounding()).toEqual([]);
+      await expect(slider).toHaveAttribute("aria-valuenow", new RegExp(`^${Math.round(place * 100)}$`));
+    }
+  };
+  return { sounding, expectSoundFrom, drag };
+}
+
+test("при перемотке тихо, а звук идёт с места, где отпустили", async () => {
+  await receiveTwo(6_000);
+  const { page } = boris;
+  const { sounding, expectSoundFrom, drag } = await listenTo(page);
+  const top = page.getByRole("slider", { name: "Перемотать голосовое сообщение" });
+  const inMessage = page.getByRole("slider", { name: "Позиция голосового сообщения" });
+
+  await play(boris).first().click();
+  await expect.poll(async () => (await sounding()).length).toBe(1);
+  await drag(top, [0.8, 0.3, 0.5]);
+  await page.mouse.up();
+  await expectSoundFrom(2, 5);
+
+  await drag(inMessage.first(), [0.7, 0.1]);
+  await page.mouse.up();
+  await expectSoundFrom(0.3, 2.5);
+
+  // Другое голосовое: первое замолкает сразу, второе звучит, когда отпустили
+  await drag(inMessage.last(), [0.2, 0.5]);
+  await page.mouse.up();
+  await expectSoundFrom(2, 5);
+
+  // На паузе перемотка только меняет место
+  await button(boris, "Пауза").first().click();
+  await drag(top, [0.2]);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await sounding()).toEqual([]);
+
+  // Отпустили в самом конце: голосовое закончилось, а не пошло сначала
+  await button(boris, "Воспроизвести").click();
+  await expect.poll(async () => (await sounding()).length).toBe(1);
+  await drag(top, [0.9, 1]);
+  await page.mouse.up();
+  await expect(button(boris, "Закрыть плеер")).toHaveCount(0);
+});
+
+test("свою запись до отправки тоже можно перемотать молча", async () => {
+  const { page } = anna;
+  const { sounding, expectSoundFrom, drag } = await listenTo(page);
+  await record(anna, 6_000);
+  await button(anna, "Приостановить запись").click();
+  const slider = page.getByRole("slider", { name: "Позиция записи" });
+  // Место выбрали раньше, чем нажали «Прослушать»
+  await drag(slider, [0.5]);
+  await page.mouse.up();
+  await button(anna, "Прослушать").click();
+  await expectSoundFrom(2, 5);
+  await drag(slider, [0.8, 0.1]);
+  await page.mouse.up();
+  await expectSoundFrom(0.3, 2.5);
+  await button(anna, "Пауза превью").click();
+  await drag(slider, [0.4]);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await sounding()).toEqual([]);
 });
 
 test("после первого голосового само включается следующее", async () => {
