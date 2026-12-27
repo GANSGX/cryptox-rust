@@ -1,7 +1,8 @@
-// Все проверки проекта одной командой: just check, быстрые: just quick.
+// Проверяет то, на что повлияли правки: just check. Всё целиком: just check-all, быстрые: just quick.
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { EVERYTHING, localAreas } from "../ci/affected.mjs";
 import { bar, color, show } from "./screen.mjs";
 import { plain, stepsFor } from "./steps.mjs";
 
@@ -69,7 +70,12 @@ function explain(step) {
 }
 
 mkdirSync(LOGS, { recursive: true });
-const steps = stepsFor(process.argv.includes("--quick"));
+const isQuick = process.argv.includes("--quick");
+const steps = stepsFor(isQuick || process.argv.includes("--all") ? EVERYTHING : localAreas(), isQuick);
+if (steps.length === 0) {
+  console.log("Код не менялся, проверять нечего. Проверить всё: just check-all");
+  process.exit(0);
+}
 console.log("");
 const screen = show(steps);
 for (const step of steps) {

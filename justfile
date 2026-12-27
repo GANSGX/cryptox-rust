@@ -6,9 +6,13 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 default:
     @just --list --unsorted
 
-# Все проверки перед коммитом, вместе с покрытием
+# Проверки перед коммитом: только то, на что повлияли правки, вместе с покрытием
 check:
     @node tools/dev/check.mjs
+
+# Все проверки, даже если ничего не менялось
+check-all:
+    @node tools/dev/check.mjs --all
 
 # Только быстрые проверки: стиль, типы, тесты приложения
 quick:
