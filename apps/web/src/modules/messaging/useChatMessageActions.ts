@@ -1,9 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { deleteMessage, editMessage, sendMessage } from "../../lib/chatApi";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
-import { type MessageContextMenuState } from "../shared/chatFormatters";
 import { createPendingMessage, isPendingId, replyFields } from "../shared/messageList";
+import { isEditable, type MessageMenuState } from "./MessageMenu";
 import type { ChatSync } from "./useRealtimeChatSync";
 
 export interface UseChatMessageActionsParams {
@@ -12,6 +12,7 @@ export interface UseChatMessageActionsParams {
   playingVoiceMediaId: string;
   onCloseVoicePlayer: () => void;
   sync: ChatSync;
+  onToast: (message: string) => void;
   onError: (message: string) => void;
 }
 
@@ -21,11 +22,12 @@ export function useChatMessageActions({
   playingVoiceMediaId,
   onCloseVoicePlayer,
   sync,
+  onToast,
   onError,
 }: UseChatMessageActionsParams) {
   const [messageInput, setMessageInput] = useState<string>("");
   const [openedMenu, setContextMenu] =
-    useState<MessageContextMenuState | null>(null);
+    useState<MessageMenuState | null>(null);
   const [deleteModalMessage, setDeleteModalMessage] =
     useState<ClientDecryptedMessageItem | null>(null);
   const [deleteForEveryone, setDeleteForEveryone] = useState<boolean>(true);
@@ -33,7 +35,7 @@ export function useChatMessageActions({
     useState<ClientDecryptedMessageItem | null>(null);
   const [editingMessage, setEditingMessage] =
     useState<ClientDecryptedMessageItem | null>(null);
-  const [copiedToastVisible, setCopiedToastVisible] = useState<boolean>(false);
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
 
   // Меню и ответ могли открыть, пока сообщение ещё отправлялось
   const { latest } = sync.history;
@@ -56,23 +58,12 @@ export function useChatMessageActions({
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuWidth = 208;
-    const isMineText =
-      msg.sender_username === activeUsername && !msg.voice_media_id;
-    let menuHeight = 140;
-    if (msg.voice_media_id) {
-      menuHeight = 96;
-    } else if (isMineText) {
-      menuHeight = 176;
-    }
-    setContextMenu({
-      x: Math.max(16, Math.min(e.clientX, window.innerWidth - menuWidth - 16)),
-      y: Math.max(
-        16,
-        Math.min(e.clientY, window.innerHeight - menuHeight - 16),
-      ),
-      message: msg,
-    });
+    setContextMenu({ x: e.clientX, y: e.clientY, message: msg });
+  };
+
+  const openDeleteModal = (msg: ClientDecryptedMessageItem) => {
+    setDeleteForEveryone(true);
+    setDeleteModalMessage(msg);
   };
 
   const handleStartReply = (msg: ClientDecryptedMessageItem) => {
@@ -87,18 +78,14 @@ export function useChatMessageActions({
     if (navigator.clipboard) {
       navigator.clipboard
         .writeText(msg.decrypted_text)
-        .then(() => {
-          setCopiedToastVisible(true);
-          window.setTimeout(() => setCopiedToastVisible(false), 1800);
-        })
+        .then(() => onToast("Текст скопирован в буфер обмена"))
         .catch(() => {});
     }
   };
 
   const handleStartEdit = (msg: ClientDecryptedMessageItem) => {
     setContextMenu(null);
-    if (msg.sender_username !== activeUsername || msg.voice_media_id) return;
-    if (isPendingId(msg.message_id) || msg.is_undecryptable) return;
+    if (!isEditable(msg, activeUsername)) return;
     setReplyingToMessage(null);
     setEditingMessage(msg);
     setMessageInput(msg.decrypted_text);
@@ -209,7 +196,8 @@ export function useChatMessageActions({
     setMessageInput,
     messageInputRef,
     contextMenu,
-    setContextMenu,
+    closeContextMenu,
+    openDeleteModal,
     deleteModalMessage,
     setDeleteModalMessage,
     deleteForEveryone,
@@ -218,7 +206,6 @@ export function useChatMessageActions({
     setReplyingToMessage,
     editingMessage,
     setEditingMessage,
-    copiedToastVisible,
     handleMessageContextMenu,
     handleStartReply,
     handleCopyMessageText,

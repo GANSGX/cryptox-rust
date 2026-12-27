@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { markChatRead } from "../../lib/chatApi";
+import { markChatRead, syncPrivateData } from "../../lib/chatApi";
 import { forgetScanned } from "../../lib/chatSearch";
 import type { ClientWireWsEvent } from "../../lib/protoWire";
 import { useChatHistory } from "./useChatHistory";
@@ -49,6 +49,7 @@ export function useRealtimeChatSync(
   const catchUp = (isRepeat = false) => {
     forgetScanned(selectedPeerRef.current);
     scheduleRefresh();
+    void syncPrivateData();
     void syncOpenChat(selectedPeerRef.current, { wholeFeed: true, isRepeat });
   };
   catchUpRef.current = catchUp;
@@ -84,6 +85,9 @@ export function useRealtimeChatSync(
       case "recording_voice":
         activity.noteActivity(event.event_type, event.sender);
         break;
+      case "private_data_changed":
+        void syncPrivateData(event.wire_bytes_len);
+        break;
       case "resync":
         catchUp();
         break;
@@ -111,16 +115,20 @@ export function useRealtimeChatSync(
 
   const sendTypingSignal = useCallback(
     (peer: string) => {
+      // В «Избранном» надпись «печатает» человек показал бы самому себе
+      if (peer === activeUsername) return;
       const now = Date.now();
       if (now - lastTypingSentRef.current < TYPING_SIGNAL_INTERVAL_MS) return;
       lastTypingSentRef.current = now;
       sendSignal("typing", peer);
     },
-    [sendSignal],
+    [activeUsername, sendSignal],
   );
   const sendRecordingSignal = useCallback(
-    (peer: string) => sendSignal("recording_voice", peer),
-    [sendSignal],
+    (peer: string) => {
+      if (peer !== activeUsername) sendSignal("recording_voice", peer);
+    },
+    [activeUsername, sendSignal],
   );
 
   return {

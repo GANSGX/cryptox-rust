@@ -16,12 +16,14 @@ import { useVoiceRecorder } from "../voice/useVoiceRecorder";
 import { ChatBlockedNotice } from "./ChatBlockedNotice";
 import { ChatComposerFooter } from "./ChatComposerFooter";
 import { ChatMessageFeed } from "./ChatMessageFeed";
-import { ChatTopHeader } from "./ChatTopHeader";
+import { ChatHeader } from "./ChatHeader";
+import { composeAction } from "./composeAction";
 import { MessageOverlays } from "./MessageOverlays";
 import { useChatMessageActions } from "./useChatMessageActions";
 import { useIsChatBlocked } from "./useIsChatBlocked";
 import { useChatScrollController } from "./useChatScrollController";
 import { useEscapeKey } from "./useEscapeKey";
+import { useForwarding } from "./useForwarding";
 import { useRealtimeChatSync } from "./useRealtimeChatSync";
 
 export interface MessengerWorkspaceProps {
@@ -39,6 +41,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   const [lightboxState, setLightboxState] = useState<LightboxState | null>(null);
 
   const { notice, showNotice } = useNotice();
+  const { notice: toast, showNotice: showToast } = useNotice();
 
   const sync = useRealtimeChatSync(activeUsername, selectedPeer, searchQuery, showNotice);
   const { messages, hasOlder, loadOlder } = sync.history;
@@ -52,9 +55,38 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
     playingVoiceMediaId: voicePlayback.playingVoiceMediaId,
     onCloseVoicePlayer: voicePlayback.handleCloseVoicePlayer,
     sync,
+    onToast: showToast,
     onError: showNotice,
   });
-  const hasComposeBanner = Boolean(actions.replyingToMessage || actions.editingMessage);
+
+  const attachmentSender = useAttachmentSender({
+    activeUsername,
+    selectedPeer,
+    replyingToMessage: actions.replyingToMessage,
+    onClearReplying: () => actions.setReplyingToMessage(null),
+    sending: sync.sending,
+  });
+
+  const forwarding = useForwarding({
+    activeUsername,
+    selectedPeer,
+    sending: sync.sending,
+    uploadAndSend: attachmentSender.uploadAndSend,
+    displayNameOf: (uname) => peers[uname]?.display_name || uname,
+    onOpenChat: setSelectedPeer,
+    onSaved: () => showToast("Переслано в «Избранное»"),
+  });
+
+  const resolveSenderDisplayName = useCallback(
+    (uname: string): string => {
+      if (!uname) return "";
+      if (uname === activeUsername) return "Вы";
+      return peers[uname]?.display_name || uname;
+    },
+    [activeUsername, peers],
+  );
+  const action = composeAction(actions, forwarding, resolveSenderDisplayName);
+  const hasComposeBanner = action !== null;
 
   const handleLoadOlder = useCallback(() => void loadOlder(), [loadOlder]);
   const scroll = useChatScrollController({
@@ -86,14 +118,6 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
     onError: showNotice,
   });
 
-  const attachmentSender = useAttachmentSender({
-    activeUsername,
-    selectedPeer,
-    replyingToMessage: actions.replyingToMessage,
-    onClearReplying: () => actions.setReplyingToMessage(null),
-    sending: sync.sending,
-  });
-
   const attachmentComposer = useAttachmentComposer(
     attachmentSender.sendAttachment,
     Boolean(selectedPeer) && voiceRecorder.voiceRecorderState === "idle",
@@ -112,19 +136,11 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
     actions.resetCompose();
   }, [selectedPeer]);
 
-  useEscapeKey(actions, search);
-
-  const resolveSenderDisplayName = useCallback(
-    (uname: string): string => {
-      if (!uname) return "";
-      if (uname === activeUsername) return "Вы";
-      return peers[uname]?.display_name || uname;
-    },
-    [activeUsername, peers],
-  );
+  useEscapeKey(actions, search, forwarding);
 
   const { calendar } = search;
   const activePeerObj = peers[selectedPeer];
+  const isSavedChat = selectedPeer === activeUsername;
 
   return (
     <div
@@ -147,9 +163,12 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
 
       <ChatSidebarIsland
         isDark={isDark}
+        activeUsername={activeUsername}
         searchQuery={searchQuery}
         selectedPeer={selectedPeer}
         visibleChats={sync.chatList.visibleChats}
+        chatNames={sync.chatList.chatNames}
+        pinnedNames={sync.chatList.pinnedNames}
         isInitialChatsLoaded={sync.chatList.isLoaded}
         chatSummaries={sync.chatList.chatSummaries}
         peerTyping={sync.activity.typing}
@@ -159,6 +178,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
           setSelectedPeer(uname);
           if (searchQuery.trim()) setSearchQuery("");
         }}
+        onTogglePin={sync.chatList.togglePin}
       />
 
       <main className="relative z-10 flex h-full flex-1 flex-col overflow-clip">
@@ -181,76 +201,14 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
         )}
         {activePeerObj && !isChatBlocked && (
           <>
-            <ChatTopHeader
+            <ChatHeader
               isDark={isDark}
-              activePeerObj={activePeerObj}
-              isPeerTyping={Boolean(sync.activity.typing[activePeerObj.username])}
-              isPeerRecordingVoice={Boolean(sync.activity.recordingVoice[activePeerObj.username])}
-              chatSearchOpen={search.chatSearchOpen}
-              searchDropdownOpen={search.searchDropdownOpen}
-              chatSearchQuery={search.chatSearchQuery}
-              appliedDateRange={calendar.appliedDateRange}
-              chatSearchResults={search.chatSearchResults}
-              chatSearchLoading={search.chatSearchLoading}
-              chatSearchLoadingMore={search.chatSearchLoadingMore}
-              activeSearchMatchIdx={search.activeSearchMatchIdx}
-              calendarOpen={calendar.isOpen}
-              chatSearchInputRef={search.chatSearchInputRef}
-              activePlayingVoiceMessage={voicePlayback.activePlayingVoiceMessage}
-              voicePlaybackTimeMs={voicePlayback.voicePlaybackTimeMs}
-              voicePlaybackProgress={voicePlayback.voicePlaybackProgress}
-              isVoiceAudioPlaying={voicePlayback.isVoiceAudioPlaying}
-              voicePlaybackRate={voicePlayback.voicePlaybackRate}
-              voiceVolume={voicePlayback.voiceVolume}
-              isVoiceMuted={voicePlayback.isVoiceMuted}
-              hasPrevVoiceTrack={voicePlayback.hasPrevVoiceTrack}
-              hasNextVoiceTrack={voicePlayback.hasNextVoiceTrack}
+              chat={activePeerObj}
+              isSaved={isSavedChat}
+              activity={sync.activity}
+              search={search}
+              voicePlayback={voicePlayback}
               resolveSenderDisplayName={resolveSenderDisplayName}
-              onOpenChatSearch={search.handleOpenChatSearch}
-              onCloseChatSearch={search.handleCloseChatSearch}
-              onChangeSearchQuery={(val) => {
-                search.setChatSearchQuery(val);
-                search.setSearchDropdownOpen(true);
-              }}
-              onFocusSearchInput={() => search.setSearchDropdownOpen(true)}
-              onClearAppliedDateRange={() => {
-                calendar.setAppliedDateRange(null);
-                search.setSearchDropdownOpen(true);
-              }}
-              onClearSearchInputs={search.clearSearch}
-              onStepSearchMatch={search.stepSearchMatch}
-              onToggleCalendar={() => calendar.setIsOpen((v) => !v)}
-              onSearchDropdownScroll={search.handleSearchDropdownScroll}
-              onSelectSearchResult={(item, idx) =>
-                void search.jumpToSearchResult(item, idx)
-              }
-              onToggleVoicePlay={() => {
-                if (voicePlayback.activePlayingVoiceMessage) {
-                  void voicePlayback.playVoiceMessage(voicePlayback.activePlayingVoiceMessage);
-                }
-              }}
-              onPrevVoice={() => voicePlayback.handleStepVoiceTrack("prev")}
-              onNextVoice={() => voicePlayback.handleStepVoiceTrack("next")}
-              onCycleVoiceRate={voicePlayback.handleCycleVoicePlaybackRate}
-              onToggleVoiceMute={voicePlayback.handleToggleVoiceMute}
-              onChangeVoiceVolume={voicePlayback.handleChangeVoiceVolume}
-              onJumpToPlayingVoice={() => {
-                if (voicePlayback.activePlayingVoiceMessage) {
-                  void search.jumpToMessage(
-                    voicePlayback.activePlayingVoiceMessage.message_id,
-                  );
-                }
-              }}
-              onSeekPlayingVoice={(ratio, isDragging) => {
-                if (voicePlayback.activePlayingVoiceMessage) {
-                  voicePlayback.handleSeekVoiceMessage(
-                    voicePlayback.activePlayingVoiceMessage,
-                    ratio,
-                    isDragging,
-                  );
-                }
-              }}
-              onCloseVoicePlayer={voicePlayback.handleCloseVoicePlayer}
             />
 
             <ChatMessageFeed
@@ -292,21 +250,11 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
             <MessageOverlays
               isDark={isDark}
               activeUsername={activeUsername}
-              copiedToastVisible={actions.copiedToastVisible}
-              contextMenu={actions.contextMenu}
-              deleteModalMessage={actions.deleteModalMessage}
-              deleteForEveryone={actions.deleteForEveryone}
-              onStartReply={actions.handleStartReply}
-              onStartEdit={actions.handleStartEdit}
-              onCopyText={actions.handleCopyMessageText}
-              onOpenDeleteModal={(msg) => {
-                actions.setContextMenu(null);
-                actions.setDeleteForEveryone(true);
-                actions.setDeleteModalMessage(msg);
-              }}
-              onCloseDeleteModal={() => actions.setDeleteModalMessage(null)}
-              onChangeDeleteForEveryone={actions.setDeleteForEveryone}
-              onConfirmDelete={() => void actions.handleConfirmDeleteMessage()}
+              selectedPeer={selectedPeer}
+              chats={sync.chatList.allChats}
+              toast={toast}
+              actions={actions}
+              forwarding={forwarding}
             />
 
             <ChatCalendarModal
@@ -327,18 +275,21 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
             <ChatComposerFooter
               isDark={isDark}
               messageInput={actions.messageInput}
-              replyingToMessage={actions.replyingToMessage}
-              editingMessage={actions.editingMessage}
+              action={action}
               voiceRecorderState={voiceRecorder.voiceRecorderState}
               voiceElapsedMs={voiceRecorder.voiceElapsedMs}
               voicePreviewUrl={voiceRecorder.voicePreviewUrl}
               voiceLiveSamplesRef={voiceRecorder.voiceLiveSamplesRef}
               messageInputRef={actions.messageInputRef}
-              resolveSenderDisplayName={resolveSenderDisplayName}
               onChangeInput={actions.handleInputTyping}
-              onSubmitTextMessage={(ev) => void actions.handleSendMessage(ev)}
+              onSubmitTextMessage={(ev) => {
+                // Свой текст начинает отправляться раньше, поэтому и стоит выше
+                void actions.handleSendMessage(ev);
+                if (action?.kind === "forward") void forwarding.sendDraft();
+              }}
               onCancelBannerAction={() => {
                 if (actions.editingMessage) actions.cancelEditing();
+                else if (forwarding.message) forwarding.cancel();
                 else actions.setReplyingToMessage(null);
               }}
               onStartVoiceRecording={() => void voiceRecorder.handleStartVoiceRecording()}

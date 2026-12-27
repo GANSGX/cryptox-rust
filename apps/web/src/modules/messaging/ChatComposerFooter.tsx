@@ -1,25 +1,23 @@
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Mic, Pencil, Reply, X } from "lucide-react";
-import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
+import { Mic } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { AttachMenuButton } from "../attachments/AttachMenuButton";
 import { VoiceRecorderControls } from "../voice/VoiceRecorderControls";
 import { type LiveWaveformSample } from "../voice/voiceFormatters";
-import { formatMessageSummaryLabel } from "../shared/chatFormatters";
+import { ComposeBanner, type ComposeAction } from "./ComposeBanner";
 import { OrigamiPaperPlaneIcon } from "./OrigamiPaperPlaneIcon";
 
 export interface ChatComposerFooterProps {
   isDark: boolean;
   messageInput: string;
-  replyingToMessage: ClientDecryptedMessageItem | null;
-  editingMessage: ClientDecryptedMessageItem | null;
+  /** Ответ, правка или пересылка, которую отправит кнопка. */
+  action: ComposeAction | null;
   voiceRecorderState: "idle" | "recording" | "paused";
   voiceElapsedMs: number;
   voicePreviewUrl: string | null;
   voiceLiveSamplesRef: React.RefObject<LiveWaveformSample[]>;
   messageInputRef: React.RefObject<HTMLInputElement | null>;
-  resolveSenderDisplayName: (uname: string) => string;
   onChangeInput: (val: string) => void;
   onSubmitTextMessage: (e: React.FormEvent) => void;
   onCancelBannerAction: () => void;
@@ -31,24 +29,15 @@ export interface ChatComposerFooterProps {
   onFilesSelected: (files: File[], asDocument: boolean) => void;
 }
 
-const BANNER_HEIGHT_SPRING = {
-  type: "spring" as const,
-  stiffness: 390,
-  damping: 34,
-  mass: 0.68,
-};
-
 export const ChatComposerFooter: React.FC<ChatComposerFooterProps> = ({
   isDark,
   messageInput,
-  replyingToMessage,
-  editingMessage,
+  action,
   voiceRecorderState,
   voiceElapsedMs,
   voicePreviewUrl,
   voiceLiveSamplesRef,
   messageInputRef,
-  resolveSenderDisplayName,
   onChangeInput,
   onSubmitTextMessage,
   onCancelBannerAction,
@@ -60,83 +49,12 @@ export const ChatComposerFooter: React.FC<ChatComposerFooterProps> = ({
   onFilesSelected,
 }) => {
   const showSendButton =
-    voiceRecorderState !== "idle" || messageInput.trim().length > 0;
-  const bannerTarget = editingMessage ?? replyingToMessage;
-  const bannerPreviewText = bannerTarget
-    ? formatMessageSummaryLabel(bannerTarget)
-    : "";
+    voiceRecorderState !== "idle" || messageInput.trim().length > 0 || action?.kind === "forward";
 
   return (
     <footer className="pointer-events-none absolute inset-x-0 bottom-3 z-20 px-4">
       <div className="mx-auto flex w-full max-w-[740px] flex-col items-center">
-        {/* Плашка Reply / Edit плавно раскрывает height и marginBottom без резкого прыжка */}
-        <AnimatePresence initial={false}>
-          {(replyingToMessage || editingMessage) && (
-            <motion.div
-              key="compose-action-banner-slot"
-              initial={{ height: 0, marginBottom: 0, opacity: 0 }}
-              animate={{ height: 50, marginBottom: 8, opacity: 1 }}
-              exit={{ height: 0, marginBottom: 0, opacity: 0 }}
-              transition={{
-                height: BANNER_HEIGHT_SPRING,
-                marginBottom: BANNER_HEIGHT_SPRING,
-                opacity: { duration: 0.16, ease: "easeOut" },
-              }}
-              className="pointer-events-none flex w-full items-end overflow-visible"
-            >
-              <motion.div
-                initial={{ y: 8, scale: 0.97 }}
-                animate={{ y: 0, scale: 1 }}
-                exit={{ y: 8, scale: 0.97 }}
-                transition={BANNER_HEIGHT_SPRING}
-                className={cn(
-                  "pointer-events-auto flex h-[50px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-2 shadow-lg backdrop-blur-xl",
-                  isDark
-                    ? "border-zinc-800/90 bg-[#17171f]/95 text-zinc-100"
-                    : "border-zinc-200/90 bg-white/95 text-zinc-900"
-                )}
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  {editingMessage ? (
-                    <Pencil className="h-4 w-4 shrink-0 text-amber-400" />
-                  ) : (
-                    <Reply className="h-4 w-4 shrink-0 text-sky-400" />
-                  )}
-                  <div
-                    className={cn(
-                      "h-7 w-0.5 shrink-0 rounded-full",
-                      editingMessage ? "bg-amber-400" : "bg-sky-400"
-                    )}
-                  />
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span
-                      className={cn(
-                        "truncate text-[11.5px] font-semibold leading-tight",
-                        editingMessage ? "text-amber-400" : "text-sky-400"
-                      )}
-                    >
-                      {editingMessage
-                        ? "Редактирование сообщения"
-                        : `В ответ ${resolveSenderDisplayName(replyingToMessage?.sender_username ?? "")}`}
-                    </span>
-                    <span className="truncate text-xs text-zinc-400">
-                      {bannerPreviewText}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  aria-label="Отменить действие"
-                  onClick={onCancelBannerAction}
-                  className="rounded-full p-1 text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <ComposeBanner isDark={isDark} action={action} onCancel={onCancelBannerAction} />
 
         {/* Единая постоянная нижняя 52px капсула (не размонтируется при старте/отмене ГС) */}
         <form
@@ -162,7 +80,7 @@ export const ChatComposerFooter: React.FC<ChatComposerFooterProps> = ({
             {voiceRecorderState === "idle" && (
               <AttachMenuButton
                 isDark={isDark}
-                disabled={Boolean(editingMessage)}
+                disabled={action?.kind === "edit"}
                 onFilesSelected={onFilesSelected}
               />
             )}

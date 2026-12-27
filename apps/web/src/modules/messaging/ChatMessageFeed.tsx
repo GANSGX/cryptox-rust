@@ -1,6 +1,6 @@
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CheckCheck, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { type ClientDecryptedMessageItem } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
 import { AttachmentBubbleContent } from "../attachments/AttachmentBubbleContent";
@@ -8,13 +8,13 @@ import { type LightboxState } from "../attachments/MediaLightbox";
 import { VoiceMessageBubblePlayer } from "../voice/VoiceMessageBubblePlayer";
 import {
   formatDateSeparatorLabel,
-  formatShortTime,
   getBubbleShapeClasses,
   isGroupedWithAdjacent,
   isSameCalendarDay,
   isVisualMedia,
 } from "../shared/chatFormatters";
 import { isPendingId } from "../shared/messageList";
+import { MessageMeta } from "./MessageMeta";
 import { ReplyQuote } from "./ReplyQuote";
 
 export interface ChatMessageFeedProps {
@@ -174,6 +174,18 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                     isHighlighted && "ring-2 ring-sky-400 shadow-lg shadow-sky-500/35",
                   )}
                 >
+                  {m.forwarded_from && (
+                    <div
+                      className={cn(
+                        "truncate text-[13px] leading-[1.35]",
+                        isMediaBubble ? "px-2 pt-1 pb-1" : "mb-0.5",
+                        isMine ? "text-sky-200" : "text-sky-400",
+                      )}
+                    >
+                      Переслано от <span className="font-semibold">{m.forwarded_from}</span>
+                    </div>
+                  )}
+
                   {m.reply_to_text && (
                     <div className={cn(isMediaBubble && "px-2 pt-1.5")}>
                       <ReplyQuote
@@ -256,24 +268,7 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                         onSeekRatio={(ratio, isDragging) => onSeekVoiceRatio(m, ratio, isDragging)}
                       />
 
-                      <span
-                        className={cn(
-                          "mb-0.5 inline-flex shrink-0 select-none items-center gap-1 text-[11.5px] leading-none",
-                          isMine ? "text-sky-100/75" : "text-zinc-400",
-                        )}
-                      >
-                        <span>{formatShortTime(m.timestamp_ms)}</span>
-                        {isMine &&
-                          (m.is_read_by_peer ? (
-                            <span title="Прочитано" className="inline-flex">
-                              <CheckCheck className="h-4 w-4 text-sky-300" />
-                            </span>
-                          ) : (
-                            <span title="Отправлено" className="inline-flex">
-                              <Check className="h-4 w-4 opacity-75" />
-                            </span>
-                          ))}
-                      </span>
+                      <MessageMeta message={m} isMine={isMine} className="mb-0.5 shrink-0" />
                     </div>
                   )}
 
@@ -282,25 +277,11 @@ export const ChatMessageFeed: React.FC<ChatMessageFeedProps> = ({
                       <span className={cn(m.is_undecryptable && "italic opacity-70")}>
                         {m.decrypted_text}
                       </span>
-                      <span
-                        className={cn(
-                          "float-right mt-2 ml-2.5 inline-flex translate-y-[2px] select-none items-center gap-1 text-[11.5px] leading-none",
-                          isMine ? "text-sky-100/75" : "text-zinc-400",
-                        )}
-                      >
-                        {m.is_edited && <span className="italic opacity-80">изм.</span>}
-                        <span>{formatShortTime(m.timestamp_ms)}</span>
-                        {isMine &&
-                          (m.is_read_by_peer ? (
-                            <span title="Прочитано" className="inline-flex">
-                              <CheckCheck className="h-4 w-4 text-sky-300" />
-                            </span>
-                          ) : (
-                            <span title="Отправлено" className="inline-flex">
-                              <Check className="h-4 w-4 opacity-75" />
-                            </span>
-                          ))}
-                      </span>
+                      <MessageMeta
+                        message={m}
+                        isMine={isMine}
+                        className="float-right mt-2 ml-2.5 translate-y-[2px]"
+                      />
                     </div>
                   )}
                 </div>
