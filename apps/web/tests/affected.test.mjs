@@ -88,7 +88,7 @@ test("без ответа, что проверять, вливать нельз�
 });
 
 test("обязательная проверка ждёт все остальные", () => {
-  const workflow = readFileSync(new URL("../../../.github/workflows/checks.yml", import.meta.url), "utf8");
+  const workflow = readFileSync(new URL("../../../.github/workflows/checks.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   const jobs = [...workflow.slice(workflow.indexOf("\njobs:")).matchAll(/^ {2}([\w-]+):$/gm)].map(([, name]) => name);
   const waited = /^ {2}ready:\n(?:.*\n)*? {4}needs: \[(.+)\]$/m.exec(workflow)?.[1].split(", ");
   assert.deepEqual(waited, jobs.filter((name) => name !== "ready"));

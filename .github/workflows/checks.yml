@@ -159,6 +159,7 @@ jobs:
 
   # Сценарии в браузере, поделённые на несколько машин
   scenarios:
+    name: scenarios (${{ matrix.part }})
     needs: [changes, app]
     if: needs.changes.outputs.app == 'true'
     strategy:
