@@ -64,6 +64,14 @@ pub fn store(state: &GatewayState, session: &SessionKey, req: &ClientWireRequest
             .store_private_data(blob)
             .map_err(|e| save_failed(&e))
     })?;
+    if saved == *blob {
+        // Другие устройства сразу увидят, что изменилось. Свою версию приложение узнает и пропустит
+        let version = u32::try_from(saved.vault_version).unwrap_or(u32::MAX);
+        let name = me.username.as_str();
+        state
+            .events
+            .publish_to(&[name], "private_data_changed", name, name, version);
+    }
     Ok(ClientWireResponseProto {
         private_data: Some(saved),
         ..ok_response()
