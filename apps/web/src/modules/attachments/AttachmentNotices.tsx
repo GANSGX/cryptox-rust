@@ -44,11 +44,19 @@ export const AttachmentNotices: React.FC<AttachmentNoticesProps> = ({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -12, scale: 0.95 }}
           transition={{ type: "spring", stiffness: 460, damping: 30 }}
-          className="pointer-events-none absolute top-[92px] left-1/2 z-50 -translate-x-1/2"
+          className="pointer-events-none absolute inset-x-4 top-[92px] z-50 flex justify-center"
         >
-          <div className="flex items-center gap-2 rounded-full border border-rose-500/30 bg-[#2a1418]/95 px-4 py-2 text-[13.5px] font-medium text-rose-200 shadow-xl backdrop-blur-xl">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{notice}</span>
+          <div
+            role="alert"
+            className={cn(
+              "flex max-w-[360px] items-center gap-3 rounded-[18px] border px-4 py-3 text-[14px] leading-snug font-medium shadow-2xl backdrop-blur-xl",
+              isDark
+                ? "border-zinc-800/90 bg-[#17171f]/95 text-zinc-100"
+                : "border-zinc-200 bg-white/95 text-zinc-800",
+            )}
+          >
+            <AlertCircle className="h-5 w-5 shrink-0 text-rose-500" />
+            <span className="min-w-0 text-balance [overflow-wrap:anywhere]">{notice}</span>
           </div>
         </motion.div>
       )}

@@ -30,9 +30,9 @@ test("Escape закрывает слои по одному и отменяет �
   await expect(menuItem).toHaveCount(0);
 
   await anna.openMessageMenu("Исходный текст", "Удалить");
-  await expect(page.getByText("Вы точно хотите удалить")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Удалить сообщение?" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByText("Вы точно хотите удалить")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Удалить сообщение?" })).toHaveCount(0);
 
   await anna.openMessageMenu("Исходный текст", "Изменить");
   await expect(anna.messageInput).toHaveValue("Исходный текст");
@@ -58,7 +58,7 @@ test("удалённое только у себя остаётся у собес
   await anna.send("Черновая мысль");
   await boris.openChat(anna);
   await anna.openMessageMenu("Черновая мысль", "Удалить");
-  await anna.page.getByRole("checkbox", { name: /Также удалить для/ }).uncheck();
+  await anna.page.getByRole("checkbox", { name: /у собеседника/ }).uncheck();
   await anna.confirmDelete();
   await expect(anna.message("Черновая мысль")).toHaveCount(0);
   await anna.send("Чистовая мысль");

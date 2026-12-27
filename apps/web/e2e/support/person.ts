@@ -148,7 +148,7 @@ export class Person {
 
   /** Меню с такой же кнопкой ещё исчезает, поэтому кнопка ищется внутри окна. */
   async confirmDelete(): Promise<void> {
-    const window = this.page.getByText("Вы точно хотите удалить это сообщение?").locator("..");
+    const window = this.page.getByRole("dialog", { name: "Удалить сообщение?" });
     await window.getByRole("button", { name: "Удалить" }).click();
   }
 }
