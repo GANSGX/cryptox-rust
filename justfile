@@ -60,6 +60,10 @@ watch:
 top:
     @node tools/dev/top.mjs
 
+# Собрать список чужих библиотек и проверить их лицензии: после обновления зависимостей
+licenses:
+    node tools/dev/notices.mjs
+
 # Портит код пакета и смотрит, заметят ли тесты: just mutate cryptox-e2ee
 mutate package:
     cargo mutants -p {{ package }} --test-workspace=true --test-tool nextest --timeout 60 -o target

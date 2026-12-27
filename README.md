@@ -14,6 +14,7 @@
 
 ![unsafe](https://img.shields.io/badge/unsafe__code-forbid-success?style=flat-square)
 ![clippy](https://img.shields.io/badge/clippy-0_warnings-success?style=flat-square)
+[![license](https://img.shields.io/badge/license-noncommercial-blue?style=flat-square)](LICENSE.md)
 
 </div>
 
@@ -330,6 +331,16 @@ just mutate cryptox-e2ee   # портит код и смотрит, заметя
 Workspace-линты: `unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`.
 
 </details>
+
+## ⚖️ License · Лицензия
+
+Copyright 2026 [GANSGX](https://github.com/GANSGX)
+
+**English.** CryptoX is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may read, study, test, modify, and share it for noncommercial purposes. Any commercial use requires a separate written license from the copyright holder: see [Commercial Licensing](docs/legal/COMMERCIAL-LICENSE.md). Contributions are accepted under the [Contributor License Agreement](docs/legal/CLA.md).
+
+**Русский.** CryptoX распространяется по лицензии [PolyForm Noncommercial 1.0.0](LICENSE.ru.md). Программу можно читать, изучать, проверять, изменять и распространять в некоммерческих целях. Для любого коммерческого использования нужна отдельная письменная лицензия правообладателя: см. [«Коммерческое лицензирование»](docs/legal/COMMERCIAL-LICENSE.ru.md). Изменения принимаются на условиях [лицензионного соглашения с участником](docs/legal/CLA.ru.md).
+
+Third-party components · Чужие компоненты: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ---
 
