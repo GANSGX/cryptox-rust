@@ -94,7 +94,7 @@ cryptox-rust/
 │   └── dev/                    Экраны терминала: `just check` и `just top`
 └── apps/
     └── web/                    React 19 · TypeScript · Tailwind v4 · Framer Motion · pbf
-        ├── src/modules/        Доменные модули UI: auth, directory, search, voice, attachments, messaging
+        ├── src/modules/        Доменные модули UI: auth, directory, search, voice, attachments, messaging и общее в shared
         └── src/watch/          Страницы наблюдения: status и dashboard
 ```
 
