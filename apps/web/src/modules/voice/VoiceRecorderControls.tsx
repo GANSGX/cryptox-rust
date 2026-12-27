@@ -73,6 +73,24 @@ export const VoiceRecorderControls: React.FC<VoiceRecorderControlsProps> = ({
     previewRafRef.current = window.requestAnimationFrame(loop);
   };
 
+  const playPreview = (audio: HTMLAudioElement) => {
+    void audio
+      .play()
+      .then(() => {
+        setIsPreviewPlaying(true);
+        startPreviewProgressRaf(audio);
+      })
+      .catch(() => {});
+  };
+
+  const movePreviewTo = (audio: HTMLAudioElement, ratio: number) => {
+    const durSec =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : elapsedMs / 1000;
+    audio.currentTime = ratio * durSec;
+  };
+
   const togglePreviewPlay = () => {
     if (!previewBlobUrl) return;
     if (
@@ -90,6 +108,8 @@ export const VoiceRecorderControls: React.FC<VoiceRecorderControlsProps> = ({
         setIsPreviewPlaying(false);
         setPreviewProgress(0);
       };
+      // Место могли выбрать ещё до первого прослушивания
+      movePreviewTo(audio, previewProgress);
       previewAudioRef.current = audio;
     }
 
@@ -101,26 +121,20 @@ export const VoiceRecorderControls: React.FC<VoiceRecorderControlsProps> = ({
       }
       setIsPreviewPlaying(false);
     } else {
-      void audio
-        .play()
-        .then(() => {
-          setIsPreviewPlaying(true);
-          startPreviewProgressRaf(audio);
-        })
-        .catch(() => {});
+      playPreview(audio);
     }
   };
 
-  const handleScrubPreview = (ratio: number) => {
+  const handleSeekPreview = (ratio: number, isDragging: boolean) => {
     setPreviewProgress(ratio);
     const audio = previewAudioRef.current;
-    if (audio) {
-      const targetSec =
-        Number.isFinite(audio.duration) && audio.duration > 0
-          ? ratio * audio.duration
-          : (ratio * elapsedMs) / 1000;
-      audio.currentTime = Math.max(0, targetSec);
+    if (!audio) return;
+    if (isDragging) {
+      audio.pause();
+      return;
     }
+    if (isPreviewPlaying) playPreview(audio);
+    movePreviewTo(audio, ratio);
   };
 
   return (
@@ -244,7 +258,7 @@ export const VoiceRecorderControls: React.FC<VoiceRecorderControlsProps> = ({
           samplesRef={samplesRef}
           previewProgress={previewProgress}
           hasActivePreview={isPreviewPlaying || previewProgress > 0}
-          onScrubPreview={handleScrubPreview}
+          onSeekPreview={handleSeekPreview}
         />
 
         <span

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, Pause, Play } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { formatVoiceDurationShort } from "../shared/chatFormatters";
+import { useSeekDrag, type SeekHandler } from "./useSeekDrag";
 import { ICON_MORPH_SPRING } from "./voiceFormatters";
 import { BubbleWaveformCanvas } from "./WaveformCanvases";
 
@@ -18,7 +19,7 @@ export interface VoiceMessageBubblePlayerProps {
   currentTimeMs: number;
   isUnlistened: boolean;
   onTogglePlay: () => void;
-  onSeekRatio: (ratio: number) => void;
+  onSeekRatio: SeekHandler;
 }
 
 export const VoiceMessageBubblePlayer: React.FC<
@@ -37,8 +38,10 @@ export const VoiceMessageBubblePlayer: React.FC<
   onTogglePlay,
   onSeekRatio,
 }) => {
-  const isActiveTrack = isPlaying || playbackProgress > 0;
-  const effectiveRatio = isLoadingChunks ? downloadProgress : playbackProgress;
+  const seek = useSeekDrag(playbackProgress, onSeekRatio);
+  const isActiveTrack = isPlaying || playbackProgress > 0 || seek.isDragging;
+  const effectiveRatio = isLoadingChunks ? downloadProgress : seek.ratio;
+  const shownTimeMs = seek.isDragging ? seek.ratio * durationMs : currentTimeMs;
 
   return (
     <div className="flex items-center gap-3 py-0.5 select-none">
@@ -136,7 +139,7 @@ export const VoiceMessageBubblePlayer: React.FC<
           isActive={isActiveTrack || isLoadingChunks}
           isMine={isMine}
           isDark={isDark}
-          onSeekRatio={onSeekRatio}
+          sliderProps={seek.sliderProps}
         />
 
         <div
@@ -147,7 +150,7 @@ export const VoiceMessageBubblePlayer: React.FC<
         >
           <span>
             {isActiveTrack
-              ? `${formatVoiceDurationShort(currentTimeMs)} / ${formatVoiceDurationShort(durationMs)}`
+              ? `${formatVoiceDurationShort(shownTimeMs)} / ${formatVoiceDurationShort(durationMs)}`
               : formatVoiceDurationShort(durationMs)}
           </span>
           {isUnlistened && !isActiveTrack && (

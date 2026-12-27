@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
-import { downloadVoice } from "./voiceDownload";
+import { useVoiceFiles } from "./useVoiceFiles";
 
 export function useVoicePlayback(
   selectedPeer: string,
@@ -16,15 +15,18 @@ export function useVoicePlayback(
   const [voicePlaybackRate, setVoicePlaybackRate] = useState<1 | 1.5 | 2>(1);
   const [voiceVolume, setVoiceVolume] = useState<number>(1);
   const [isVoiceMuted, setIsVoiceMuted] = useState<boolean>(false);
-  const [loadingVoiceMediaId, setLoadingVoiceMediaId] = useState<string>("");
-  const [loadingVoiceProgress, setLoadingVoiceProgress] = useState<number>(0);
+  const {
+    loadingVoiceMediaId,
+    loadingVoiceProgress,
+    rememberVoiceUrl,
+    loadVoiceUrl,
+  } = useVoiceFiles(onError);
   const [listenedVoiceIds, setListenedVoiceIds] = useState<
     Record<string, boolean>
   >({});
 
   const selectedPeerRef = useRef<string>(selectedPeer);
   const messagesRef = useRef<ClientDecryptedMessageItem[]>(messages);
-  const voiceBlobUrlCacheRef = useRef<Map<string, string>>(new Map());
   const voicePlayerAudioRef = useRef<HTMLAudioElement | null>(null);
   const voicePlaybackRafRef = useRef<number>(0);
   const voicePlaybackRateRef = useRef<1 | 1.5 | 2>(1);
@@ -32,6 +34,8 @@ export function useVoicePlayback(
   const isVoiceMutedRef = useRef<boolean>(false);
   /** Растет при каждом запуске и закрытии: опоздавшая загрузка не должна заиграть. */
   const playRequestRef = useRef<number>(0);
+  /** Звук замолчал только на время перемотки и продолжится, когда место выберут. */
+  const isHeldForSeekRef = useRef<boolean>(false);
 
   selectedPeerRef.current = selectedPeer;
   messagesRef.current = messages;
@@ -41,6 +45,7 @@ export function useVoicePlayback(
 
   const stopPlaybackOnly = useCallback(() => {
     playRequestRef.current += 1;
+    isHeldForSeekRef.current = false;
     if (voicePlaybackRafRef.current) {
       window.cancelAnimationFrame(voicePlaybackRafRef.current);
       voicePlaybackRafRef.current = 0;
@@ -53,6 +58,7 @@ export function useVoicePlayback(
 
   const handleCloseVoicePlayer = useCallback(() => {
     playRequestRef.current += 1;
+    isHeldForSeekRef.current = false;
     if (voicePlaybackRafRef.current) {
       window.cancelAnimationFrame(voicePlaybackRafRef.current);
       voicePlaybackRafRef.current = 0;
@@ -72,7 +78,6 @@ export function useVoicePlayback(
   }, [selectedPeer, handleCloseVoicePlayer]);
 
   useEffect(() => {
-    const cache = voiceBlobUrlCacheRef.current;
     return () => {
       playRequestRef.current += 1;
       if (voicePlaybackRafRef.current) {
@@ -82,49 +87,15 @@ export function useVoicePlayback(
         voicePlayerAudioRef.current.pause();
         voicePlayerAudioRef.current = null;
       }
-      cache.forEach((u) => URL.revokeObjectURL(u));
-      cache.clear();
     };
   }, []);
 
   const registerLocalVoiceBlobUrl = useCallback(
     (mediaId: string, blobUrl: string) => {
-      voiceBlobUrlCacheRef.current.set(mediaId, blobUrl);
+      rememberVoiceUrl(mediaId, blobUrl);
       setListenedVoiceIds((prev) => ({ ...prev, [mediaId]: true }));
     },
-    []
-  );
-
-  const ensureVoiceBlobUrlLoaded = useCallback(
-    async (msg: ClientDecryptedMessageItem): Promise<string | null> => {
-      const mediaId = msg.voice_media_id;
-      const peer = selectedPeerRef.current;
-      if (!mediaId || !peer) return null;
-
-      const cached = voiceBlobUrlCacheRef.current.get(mediaId);
-      if (cached) return cached;
-
-      setLoadingVoiceMediaId(mediaId);
-      setLoadingVoiceProgress(0.05);
-
-      try {
-        const blob = await downloadVoice(
-          peer,
-          msg,
-          setLoadingVoiceProgress
-        );
-        const objUrl = URL.createObjectURL(blob);
-        voiceBlobUrlCacheRef.current.set(mediaId, objUrl);
-        return objUrl;
-      } catch (err) {
-        onError(errorText(err, "Не удалось загрузить голосовое сообщение"));
-        return null;
-      } finally {
-        setLoadingVoiceMediaId((curr) => (curr === mediaId ? "" : curr));
-        setLoadingVoiceProgress(0);
-      }
-    },
-    [onError]
+    [rememberVoiceUrl]
   );
 
   const startPlaybackProgressLoop = useCallback(
@@ -167,6 +138,7 @@ export function useVoicePlayback(
     async (msg: ClientDecryptedMessageItem, initialRatio?: number) => {
       const mediaId = msg.voice_media_id;
       if (!mediaId) return;
+      isHeldForSeekRef.current = false;
 
       const fallbackDurMs = Math.max(400, msg.voice_duration_ms ?? 1000);
 
@@ -202,7 +174,7 @@ export function useVoicePlayback(
 
       playRequestRef.current += 1;
       const request = playRequestRef.current;
-      const blobUrl = await ensureVoiceBlobUrlLoaded(msg);
+      const blobUrl = await loadVoiceUrl(selectedPeerRef.current, msg);
       if (!blobUrl || playRequestRef.current !== request) return;
 
       const audio = new Audio(blobUrl);
@@ -246,28 +218,41 @@ export function useVoicePlayback(
       setListenedVoiceIds((prev) => ({ ...prev, [mediaId]: true }));
       await startAudio(audio, fallbackDurMs);
     },
-    [ensureVoiceBlobUrlLoaded, playingVoiceMediaId, startAudio]
+    [loadVoiceUrl, playingVoiceMediaId, startAudio]
   );
 
   const handleSeekVoiceMessage = useCallback(
-    (msg: ClientDecryptedMessageItem, ratio: number) => {
+    (msg: ClientDecryptedMessageItem, ratio: number, isDragging: boolean) => {
       const mediaId = msg.voice_media_id;
       if (!mediaId) return;
-      const clamped = Math.max(0, Math.min(1, ratio));
-      if (playingVoiceMediaId === mediaId && voicePlayerAudioRef.current) {
-        const audio = voicePlayerAudioRef.current;
-        const durSec =
-          Number.isFinite(audio.duration) && audio.duration > 0
-            ? audio.duration
-            : Math.max(0.4, (msg.voice_duration_ms ?? 1000) / 1000);
-        audio.currentTime = clamped * durSec;
-        setVoicePlaybackProgress(clamped);
-        setVoicePlaybackTimeMs(clamped * durSec * 1000);
-      } else {
-        void playVoiceMessage(msg, clamped);
+      const audio = voicePlayerAudioRef.current;
+      if (playingVoiceMediaId !== mediaId || !audio) {
+        if (isDragging) audio?.pause();
+        else void playVoiceMessage(msg, ratio);
+        return;
       }
+
+      const durSec =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : Math.max(0.4, (msg.voice_duration_ms ?? 1000) / 1000);
+      setVoicePlaybackProgress(ratio);
+      setVoicePlaybackTimeMs(ratio * durSec * 1000);
+      if (isDragging) {
+        if (!audio.paused) {
+          isHeldForSeekRef.current = true;
+          audio.pause();
+        }
+        return;
+      }
+
+      const shouldPlay = isHeldForSeekRef.current || !audio.paused;
+      isHeldForSeekRef.current = false;
+      // Запуск раньше перемотки: с самого конца браузер начал бы запись заново
+      if (shouldPlay) void startAudio(audio, durSec * 1000);
+      audio.currentTime = ratio * durSec;
     },
-    [playVoiceMessage, playingVoiceMediaId]
+    [playVoiceMessage, playingVoiceMediaId, startAudio]
   );
 
   const handleCycleVoicePlaybackRate = useCallback(() => {

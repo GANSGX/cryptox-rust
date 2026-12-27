@@ -6,6 +6,9 @@ const HIDE_CONTROLS_AFTER_MS = 2_500;
 let sharedVolume = 1;
 let isSharedMuted = false;
 
+/** Чем человек отпускает ползунок или стрелку. `change` приходит и без мыши с клавиатурой. */
+const RELEASE_EVENTS = ["pointerup", "pointercancel", "keyup", "change", "blur"];
+
 /** iPhone разворачивает на весь экран только сам ролик, а не наш плеер целиком. */
 interface AppleVideo extends HTMLVideoElement {
   webkitEnterFullscreen?: () => void;
@@ -18,6 +21,8 @@ export function useVideoPlayback(autoPlay: boolean) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hideTimerRef = useRef(0);
+  /** Ролик молчит только на время перемотки. Вызов продолжает его. */
+  const resumeRef = useRef<(() => void) | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isWaiting, setIsWaiting] = useState(false);
   const [hasError, setHasError] = useState(false);
@@ -40,12 +45,31 @@ export function useVideoPlayback(autoPlay: boolean) {
     else video.pause();
   }, [play]);
 
+  /** Останавливает ролик, пока человек выбирает место: иначе звук шёл бы обрывками. */
+  const holdWhileSeeking = useCallback(
+    (video: HTMLVideoElement) => {
+      if (video.paused || resumeRef.current) return;
+      const resume = () => {
+        RELEASE_EVENTS.forEach((name) => window.removeEventListener(name, resume));
+        resumeRef.current = null;
+        // С самого конца браузер начал бы ролик заново
+        if (video.currentTime < video.duration) play();
+        else setIsPlaying(false);
+      };
+      resumeRef.current = resume;
+      RELEASE_EVENTS.forEach((name) => window.addEventListener(name, resume));
+      video.pause();
+    },
+    [play],
+  );
+
   const seekTo = useCallback((seconds: number) => {
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration)) return;
+    holdWhileSeeking(video);
     video.currentTime = Math.min(video.duration, Math.max(0, seconds));
     setCurrentTime(video.currentTime);
-  }, []);
+  }, [holdWhileSeeking]);
 
   const seekBy = useCallback(
     (seconds: number) => seekTo((videoRef.current?.currentTime ?? 0) + seconds),
@@ -101,13 +125,15 @@ export function useVideoPlayback(autoPlay: boolean) {
     document.addEventListener("fullscreenchange", onFullscreen);
     return () => {
       window.clearTimeout(hideTimerRef.current);
+      const resume = resumeRef.current;
+      if (resume) RELEASE_EVENTS.forEach((name) => window.removeEventListener(name, resume));
       document.removeEventListener("fullscreenchange", onFullscreen);
     };
   }, [autoPlay, play, showControls]);
 
   const videoEvents = {
     onPlay: () => setIsPlaying(true),
-    onPause: () => setIsPlaying(false),
+    onPause: () => setIsPlaying(resumeRef.current !== null),
     onWaiting: () => setIsWaiting(true),
     onPlaying: () => setIsWaiting(false),
     onError: () => setHasError(true),

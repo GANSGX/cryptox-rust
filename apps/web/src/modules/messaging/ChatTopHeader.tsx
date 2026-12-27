@@ -57,7 +57,7 @@ export interface ChatTopHeaderProps {
   onToggleVoiceMute: () => void;
   onChangeVoiceVolume: (vol: number) => void;
   onJumpToPlayingVoice: () => void;
-  onSeekPlayingVoice: (ratio: number) => void;
+  onSeekPlayingVoice: (ratio: number, isDragging: boolean) => void;
   onCloseVoicePlayer: () => void;
 }
 

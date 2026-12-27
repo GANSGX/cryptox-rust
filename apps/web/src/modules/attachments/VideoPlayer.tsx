@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { Loader2, Maximize, Minimize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "./attachmentUtils";
-import { PlayerSlider } from "./PlayerSlider";
+import { PlayerSlider } from "../shared/PlayerSlider";
 import { useVideoPlayback, type VideoPlayback } from "./useVideoPlayback";
 
 const SEEK_STEP_SEC = 5;
@@ -81,6 +81,7 @@ const PlayerControls: React.FC<{ player: VideoPlayback }> = ({ player }) => (
       max={player.duration}
       step={0.1}
       loaded={player.buffered}
+      className="text-white"
       valueText={formatDuration(player.currentTime * 1000)}
       onChange={player.seekTo}
     />
@@ -103,7 +104,7 @@ const PlayerControls: React.FC<{ player: VideoPlayback }> = ({ player }) => (
         value={player.volume}
         max={1}
         step={0.05}
-        className="w-16"
+        className="w-16 text-white"
         onChange={player.setVolume}
       />
       <span className="ml-2 select-none text-[12.5px] tabular-nums text-white/90">
