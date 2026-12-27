@@ -14,30 +14,24 @@ export type FileKind =
 
 const HEIC_BRANDS = /^(?:hei[cfmsx]|hev[cmsx]|mif[12]|msf1|avi[fs])$/;
 /** Старые документы Office, RTF, Photoshop, PostScript, TIFF и RAW, чертежи, старое видео. */
+const UNREADABLE_STARTS = [
+  "\xd0\xcf\x11\xe0", "{\\rt", "8BPS", "%!PS", "\xc5\xd0\xd3\xc6",
+  "II*\0", "IIRO", "IIRS", "IIU\0", "II\xbc", "MM\0*", "MM\0+", "MMOR", "FUJIFILM",
+  "AT&TFORM", "\x30\x26\xb2\x75\x8e\x66\xcf\x11", "FLV", "\0\0\0\x0cjP  ", "\0\0\0\x0cJXL ", "\xff\x0a",
+  // Ярлык Windows хранит имя компьютера и путь
+  "L\0\0\0\x01\x14\x02\0",
+];
 const UNREADABLE = [
-  /^\xd0\xcf\x11\xe0/,
-  /^\{\\rt/,
-  /^8BPS/,
-  /^%!PS/,
-  /^\xc5\xd0\xd3\xc6/,
-  /^II(?:\*\0|R[OS]|U\0|\xbc)/,
-  /^MM(?:\0\*|\0\+|OR)/,
-  /^FUJIFILM/,
   /^AC10\d\d/,
-  /^AT&TFORM/,
-  /^\x30\x26\xb2\x75\x8e\x66\xcf\x11/,
-  /^FLV/,
   // Видеокамеры: метка в начале каждого куска по 188 или 192 байта
   /^G[\s\S]{187}G/,
   /^[\s\S]{4}G[\s\S]{191}G/,
   /^RIFF[\s\S]{4}(?:AVI |CDR)/,
   /^FORM[\s\S]{4}AIF[FC]/,
-  /^\0\0\0\x0c(?:jP {2}|JXL )/,
-  /^\xff\x0a/,
-  // Ярлык Windows хранит имя компьютера и путь
-  /^L\0\0\0\x01\x14\x02\0/,
 ];
-const MEDIA = [/^\x1a\x45\xdf\xa3/, /^OggS/, /^fLaC/, /^RIFF[\s\S]{4}WAVE/, /^ID3/];
+const MEDIA_STARTS = ["\x1a\x45\xdf\xa3", "OggS", "fLaC", "ID3"];
+const WAVE = /^RIFF[\s\S]{4}WAVE/;
+const ZIP_STARTS = ["PK\x03\x04", "PK\x05\x06"];
 const IMAGE = [/^\x89PNG\r\n/, /^GIF8[79]a/, /^RIFF[\s\S]{4}WEBP/];
 /** По расширению понятно, что скрытые данные должны быть, хотя содержимое незнакомо. */
 const MUST_BE_KNOWN =
@@ -55,6 +49,7 @@ const latin = (bytes: Uint8Array) => {
 export function fileKind(bytes: Uint8Array, name: string): FileKind {
   const head = latin(bytes.subarray(0, 1024));
   const matches = (pattern: RegExp) => pattern.test(head);
+  const startsWith = (start: string) => head.startsWith(start);
   if (head.startsWith("\xff\xd8\xff")) return "jpeg";
   if (IMAGE.some(matches)) return "image";
   if (head.slice(4, 8) === "ftyp") {
@@ -64,11 +59,11 @@ export function fileKind(bytes: Uint8Array, name: string): FileKind {
   }
   // Проект Illustrator снаружи выглядит как PDF, но после очистки перестал бы открываться в нём
   if (head.includes("%PDF-")) return /\.ai$/i.test(name) ? "unreadable" : "pdf";
-  if (/^PK(?:\x03\x04|\x05\x06)/.test(head)) return "zip";
+  if (ZIP_STARTS.some(startsWith)) return "zip";
   // Установщики Windows устроены как старые документы, но о человеке ничего не хранят
   if (/\.ms[ip]$/i.test(name)) return "plain";
-  if (UNREADABLE.some(matches)) return "unreadable";
-  if (MEDIA.some(matches) || isSoundFrame(head, name)) return "media";
+  if (UNREADABLE_STARTS.some(startsWith) || UNREADABLE.some(matches)) return "unreadable";
+  if (MEDIA_STARTS.some(startsWith) || WAVE.test(head) || isSoundFrame(head, name)) return "media";
   if (/\.svg$/i.test(name) || /^(?:\xef\xbb\xbf)?\s*(?:<[?!][^>]*>\s*)*<(?:\w+:)?svg[\s>]/.test(head)) return "svg";
   return MUST_BE_KNOWN.test(name) ? "unreadable" : "plain";
 }

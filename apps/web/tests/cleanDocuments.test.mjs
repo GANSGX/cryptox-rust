@@ -85,6 +85,22 @@ test("OpenDocument: содержание остаётся, описание ис
   assert.match(partText(ready, "settings.xml"), /ZoomFactor/);
 });
 
+test("документ-ловушка не подвешивает страницу", async () => {
+  const many = (text) => text.repeat(200_000);
+  for (const [name, bytes] of [
+    ["a.docx", wordFile({ "word/_rels/footer1.xml.rels": many("<Relationship a") })],
+    ["a.docx", wordFile({ "[Content_Types].xml": many("<Override a") })],
+    ["a.docx", wordFile({ "word/footer1.xml": many("<w:docVars>") })],
+    ["a.odt", openDocument({ "META-INF/manifest.xml": many("<manifest:file-entry a") })],
+    ["a.odt", openDocument({ "settings.xml": many('<config:config-item config:name="PrinterName">') })],
+    ["a.odt", openDocument({ "content.xml": many("<dc:creator>") })],
+  ]) {
+    const started = performance.now();
+    await clean(name, bytes);
+    assert.ok(performance.now() - started < 2_000, name);
+  }
+});
+
 test("документ, который не очистить до конца, не проходит", async () => {
   const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
   const utf16 = Buffer.from("\ufeff<a/>", "utf16le");

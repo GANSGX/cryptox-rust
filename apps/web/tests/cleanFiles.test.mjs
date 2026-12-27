@@ -59,6 +59,16 @@ test("SVG теряет следы редактора, но не рисунок",
   assert.equal(await clean("a.svg", Buffer.from([0xff, 0xfe])), null);
 });
 
+test("документ-ловушка не подвешивает страницу", async () => {
+  const spaces = " ".repeat(300_000);
+  for (const trap of [spaces, "<", "<metadata>", "<!--", '<a b="1"', "<metadata a='1' "]) {
+    const text = trap === spaces ? `<a b${spaces}c="1"${spaces}!` : trap.repeat(300_000);
+    const started = performance.now();
+    await clean("a.svg", Buffer.from(`<svg>${text}`));
+    assert.ok(performance.now() - started < 2_000, trap.trim() || "пробелы");
+  }
+});
+
 test("в архиве очищается каждый файл, а следы системы выбрасываются", async () => {
   const source = pack({ "фото/1.jpg": phoneJpeg(), "a.docx": wordFile(), "__MACOSX/._1.jpg": SECRET, "x/.DS_Store": SECRET, "a.txt": "текст" });
   const ready = await clean("архив.zip", source);
@@ -132,6 +142,11 @@ test("вид файла определяется по содержимому, а
     ["RIFF\0\0\0\0AVI ", "a", "unreadable"],
     ["RIFF\0\0\0\0WAVEfmt ", "a", "media"],
     ["ID3\x04", "a", "media"],
+    ["OggS", "a", "media"],
+    ["\x1a\x45\xdf\xa3", "a", "media"],
+    ["PK\x05\x06", "a", "zip"],
+    ["\0\0\0\x0cJXL ", "a", "unreadable"],
+    ["AC1032", "a", "unreadable"],
     ["\xff\xfb\x90\0", "a.mp3", "media"],
     ["\xff\xfb\x90\0", "a.bin", "plain"],
     ["%PDF-1.7", "a.ai", "unreadable"],

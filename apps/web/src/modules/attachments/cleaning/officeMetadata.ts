@@ -10,6 +10,7 @@ import {
   encodeXml,
   localName,
   People,
+  removeComments,
   removeElements,
   withoutFolders,
 } from "./xmlEdit";
@@ -74,7 +75,7 @@ function cleanPart(xml: string, people: People): string {
   let next = removeElements(xml, DROPPED_ELEMENTS);
   next = editAttributes(next, (name, value, tag) => cleanAttribute(people, name, value, tag));
   next = editElements(next, ["instrText"], withoutFolders);
-  return next.replace(/<!--[\s\S]*?-->/g, "");
+  return removeComments(next);
 }
 
 /** Примечания Excel: имя стоит в списке авторов и ещё раз в начале самого текста. */
@@ -114,7 +115,7 @@ function droppedParts(entries: ZipEntry[]): Set<string> {
   }
   for (const { name, bytes } of entries) {
     if (!name.endsWith(".rels")) continue;
-    for (const link of (decodeXml(bytes) ?? "").match(/<(?:\w+:)?Relationship\s[^>]*>/g) ?? []) {
+    for (const link of (decodeXml(bytes) ?? "").match(/<(?:\w+:)?Relationship\s[^<>]*>/g) ?? []) {
       const isInside = attributeOf(link, "TargetMode") !== "External";
       if (isInside && DROPPED_LINKS.test(attributeOf(link, "Type"))) {
         dropped.add(resolveTarget(name, attributeOf(link, "Target")));
@@ -126,7 +127,7 @@ function droppedParts(entries: ZipEntry[]): Set<string> {
 
 function cleanLinks(name: string, xml: string, dropped: Set<string>): string {
   return xml.replace(
-    /<((?:\w+:)?Relationship)\s[^>]*?(?:\/>|>\s*<\/\1>)/g,
+    /<((?:\w+:)?Relationship)\s[^<>]*(?:\/>|>\s*<\/\1>)/g,
     (link) => {
       const isDropped =
         DROPPED_LINKS.test(attributeOf(link, "Type")) ||
@@ -157,7 +158,7 @@ export async function cleanOffice(
     let xml = decodeXml(entry.bytes);
     if (xml === null) return null;
     if (name === CONTENT_TYPES) {
-      xml = xml.replace(/<(?:\w+:)?Override\s[^>]*>/g, (part) =>
+      xml = xml.replace(/<(?:\w+:)?Override\s[^<>]*>/g, (part) =>
         dropped.has(attributeOf(part, "PartName").slice(1)) ? "" : part,
       );
     } else {

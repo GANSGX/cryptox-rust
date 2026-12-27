@@ -7,6 +7,7 @@ import {
   encodeXml,
   localName,
   People,
+  removeComments,
   removeElements,
   withoutFolders,
 } from "./xmlEdit";
@@ -22,18 +23,17 @@ const DROPPED_PARTS = [
   /(^|\/)layout-cache$/,
 ];
 /** Свойства с принтером, отпечатком правок и адресами баз данных. */
-const PRIVATE_SETTING =
-  /<config:config-item\s[^>]*config:name="(?:Printer[^"]*|Rsid[^"]*|CurrentDatabase[^"]*|PrivateData|SaveVersion[^"]*)"[^>]*?(?:\/>|>[\s\S]*?<\/config:config-item>)/g;
+const PRIVATE_SETTING = /config:name="(?:Printer|Rsid|CurrentDatabase|PrivateData"|SaveVersion)/;
 const PRIVATE_ELEMENTS = ["creation-date", "creator-initials", "sender-initials", "printed-by"];
 
 function cleanPart(xml: string, people: People): string {
-  let next = xml.replace(PRIVATE_SETTING, "").replace(/<!--[\s\S]*?-->/g, "");
+  let next = removeElements(removeComments(xml), ["config-item"], (open) => PRIVATE_SETTING.test(open));
   next = next.replace(
     /(<dc:creator>)([^<]*)(<\/dc:creator>)/g,
     (_, start: string, name: string, end: string) => start + people.alias(name) + end,
   );
   // `dc:date` обязательна у правок, `text:date` это дата в самом тексте
-  next = next.replace(/(<dc:date>)[^<]*(<\/dc:date>)/g, "$12000-01-01T00:00:00$2");
+  next = next.replace(/<dc:date>[^<]*<\/dc:date>/g, "<dc:date>2000-01-01T00:00:00</dc:date>");
   next = removeElements(next, PRIVATE_ELEMENTS);
   return editAttributes(next, (name, value) =>
     /rsid$/i.test(localName(name)) ? null : withoutFolders(value),
@@ -60,7 +60,7 @@ export async function cleanOpenDocument(
     let xml = decodeXml(entry.bytes);
     if (xml === null || xml.includes("<manifest:encryption-data")) return null;
     if (name === MANIFEST) {
-      xml = xml.replace(/<manifest:file-entry\s[^>]*>/g, (part) =>
+      xml = xml.replace(/<manifest:file-entry\s[^<>]*>/g, (part) =>
         isDropped(/full-path="([^"]*)"/.exec(part)?.[1] ?? "") ? "" : part,
       );
     } else {

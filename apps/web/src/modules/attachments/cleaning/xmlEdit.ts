@@ -1,9 +1,9 @@
 /** Правки XML без разбора в дерево: всё, что не трогаем, остаётся в файле буква в букву. */
 
-const TAG = /<([^\s!?/>=]+)((?:\s+[^\s=>/]+\s*=\s*(?:"[^"]*"|'[^']*'))+)(\s*\/?>)/g;
+const TAG = /<([^\s<!?/>=]+)((?:\s+[^\s<=>/]+\s*=\s*(?:"[^"]*"|'[^']*'))+)/g;
 /** Адрес, стиль и вид ячейки. В большой таблице их миллионы, а имён там не бывает. */
 const CELL = /^(?:\s[rst]="\w*")+$/;
-const ATTRIBUTE = /(\s+)([^\s=>/]+)(\s*=\s*)("[^"]*"|'[^']*')/g;
+const ATTRIBUTE = /(\s)([^\s=>/]+)(\s*=\s*)("[^"]*"|'[^']*')/g;
 
 /** Имя без сокращения пространства имён: `w:author` это `author`. */
 export const localName = (name: string) => name.slice(name.indexOf(":") + 1);
@@ -12,7 +12,7 @@ export const localName = (name: string) => name.slice(name.indexOf(":") + 1);
 export type AttributeRule = (name: string, value: string, tag: string) => string | null;
 
 export function editAttributes(xml: string, rule: AttributeRule): string {
-  return xml.replace(TAG, (whole: string, tag: string, attributes: string, end: string) => {
+  return xml.replace(TAG, (whole: string, tag: string, attributes: string) => {
     if (CELL.test(attributes)) return whole;
     const edited = attributes.replace(
       ATTRIBUTE,
@@ -23,21 +23,66 @@ export function editAttributes(xml: string, rule: AttributeRule): string {
         return next === null ? "" : `${space}${name}${equals}${quoted[0]}${next}${quoted[0]}`;
       },
     );
-    return `<${tag}${edited}${end}`;
+    return `<${tag}${edited}`;
   });
 }
 
-function elementPattern(names: readonly string[]): RegExp {
-  const attributes = `(?:\\s+[^\\s=>/]+\\s*=\\s*(?:"[^"]*"|'[^']*'))*\\s*`;
-  return new RegExp(
-    `<((?:[^\\s<>/:]+:)?(?:${names.join("|")}))(${attributes})(?:/>|>([\\s\\S]*?)</\\1\\s*>)`,
+/** Где кончается часть, открытая перед `from`: начало и конец закрывающей метки. */
+function closingTag(xml: string, tag: string, from: number): [start: number, end: number] | null {
+  for (let start = xml.indexOf(`</${tag}`, from); start >= 0; start = xml.indexOf(`</${tag}`, start + 1)) {
+    const end = xml.indexOf(">", start);
+    if (end < 0) return null;
+    if (xml.slice(start + tag.length + 2, end).trim() === "") return [start, end + 1];
+  }
+  return null;
+}
+
+/**
+ * Проходит по частям с этими именами один раз, поэтому и нарочно испорченный файл не подвесит
+ * страницу. `edit` получает метку и содержимое, у части без содержимого его нет.
+ */
+function replaceElements(
+  xml: string,
+  names: readonly string[],
+  edit: (whole: string, open: string, content?: string) => string,
+): string {
+  const opening = new RegExp(
+    `<((?:[^\\s<>/:]+:)?(?:${names.join("|")}))(?:\\s+[^\\s<=>/]+\\s*=\\s*(?:"[^"]*"|'[^']*'))*\\s*(/?)>`,
     "g",
   );
+  const unclosed = new Set<string>();
+  let result = "";
+  let done = 0;
+  for (let found = opening.exec(xml); found; found = opening.exec(xml)) {
+    const [open, tag = "", slash] = found;
+    const contentStart = opening.lastIndex;
+    if (slash) {
+      result += xml.slice(done, found.index) + edit(open, open);
+      done = contentStart;
+      continue;
+    }
+    if (unclosed.has(tag)) continue;
+    const closing = closingTag(xml, tag, contentStart);
+    if (!closing) {
+      unclosed.add(tag);
+      continue;
+    }
+    const [contentEnd, end] = closing;
+    const whole = xml.slice(found.index, end);
+    result += xml.slice(done, found.index) + edit(whole, open, xml.slice(contentStart, contentEnd));
+    done = end;
+    opening.lastIndex = end;
+  }
+  return result + xml.slice(done);
 }
 
 /** Убирает части целиком. Внутри них не должно быть частей с тем же именем. */
-export function removeElements(xml: string, names: readonly string[]): string {
-  return xml.replace(elementPattern(names), "");
+export function removeElements(
+  xml: string,
+  names: readonly string[],
+  isUnwanted: (open: string) => boolean = () => true,
+): string {
+  return replaceElements(xml, names, (whole, open) => (isUnwanted(open) ? "" : whole));
 }
 
 /** Меняет содержимое частей, у которых есть и начало, и конец. */
@@ -46,9 +91,17 @@ export function editElements(
   names: readonly string[],
   edit: (content: string) => string,
 ): string {
-  return xml.replace(elementPattern(names), (whole: string, tag: string, attributes: string, content?: string) =>
-    content === undefined ? whole : `<${tag}${attributes}>${edit(content)}</${tag}>`,
+  return replaceElements(xml, names, (whole, open, content) =>
+    content === undefined
+      ? whole
+      : open + edit(content) + whole.slice(open.length + content.length),
   );
+}
+
+export function removeComments(xml: string): string {
+  // За последним концом искать нечего: иначе каждое начало проверялось бы до конца файла
+  const end = xml.lastIndexOf("-->") + 3;
+  return end < 3 ? xml : xml.slice(0, end).replace(/<!--[\s\S]*?-->/g, "") + xml.slice(end);
 }
 
 /** Папка на чьём-то компьютере выдаёт имя человека: `C:\Users\Ivan\`, `/home/ivan/`. */
