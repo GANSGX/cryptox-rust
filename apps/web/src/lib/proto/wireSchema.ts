@@ -14,6 +14,7 @@ const AUTH_REQUEST_SCHEMA: MessageSchema = {
   password_vault: { tag: 8, type: "bytes" },
   recovery_vault: { tag: 9, type: "bytes" },
   previous_master: { tag: 10, type: "bytes" },
+  opaque_new_password: { tag: 11, type: "bytes" },
 };
 
 const AUTH_RESPONSE_SCHEMA: MessageSchema = {
@@ -23,6 +24,15 @@ const AUTH_RESPONSE_SCHEMA: MessageSchema = {
   tenant_id: { tag: 4, type: "bytes" },
   vault: { tag: 5, type: "bytes" },
   previous_masters: { tag: 6, type: "bytes" },
+  opaque_new_password: { tag: 7, type: "bytes" },
+};
+
+const DEVICE_SCHEMA: MessageSchema = {
+  id: { tag: 1, type: "bytes" },
+  name: { tag: 2, type: "string" },
+  last_used_ms: { tag: 3, type: "uint" },
+  is_current: { tag: 4, type: "bool" },
+  can_end: { tag: 5, type: "bool" },
 };
 
 const STORED_MESSAGE_SCHEMA: MessageSchema = {
@@ -64,6 +74,8 @@ export const REQUEST_SCHEMA: MessageSchema = {
   known_log: { tag: 20, type: "bytes" },
   peer_log_size: { tag: 21, type: "uint" },
   log_epoch: { tag: 22, type: "uint" },
+  device_id: { tag: 23, type: "bytes" },
+  display_name: { tag: 24, type: "string" },
 };
 
 export const RESPONSE_SCHEMA: MessageSchema = {
@@ -84,6 +96,8 @@ export const RESPONSE_SCHEMA: MessageSchema = {
   key_log: { tag: 15, type: "bytes" },
   key_log_audit: { tag: 16, type: "bytes" },
   keys_outdated: { tag: 17, type: "bool" },
+  devices: { tag: 18, type: DEVICE_SCHEMA, repeated: true },
+  limited_until_ms: { tag: 19, type: "uint" },
 };
 
 export const WS_EVENT_SCHEMA: MessageSchema = {

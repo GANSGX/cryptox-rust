@@ -4,7 +4,7 @@
 
 use crate::{
     cookies::Cookies,
-    ops::run_blocking,
+    ops::{announce_devices, run_blocking},
     session_registry::{SESSION_ABSOLUTE_TTL_MS, SessionKey, SessionRegistry},
     state::GatewayState,
 };
@@ -100,7 +100,14 @@ pub async fn api_auth_logout(
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Some(key) = session_key(&state, &headers) {
-        let revoked = run_blocking(&state, move |state| state.sessions.revoke(&key)).await;
+        let revoked = run_blocking(&state, move |state| {
+            let owner = state.sessions.resolve(&key, GatewayState::now_ms());
+            state.sessions.revoke(&key);
+            if let Some(username) = owner {
+                announce_devices(state, &username);
+            }
+        });
+        let revoked = revoked.await;
         if revoked.is_err() {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }

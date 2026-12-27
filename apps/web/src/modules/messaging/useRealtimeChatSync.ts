@@ -11,13 +11,23 @@ import { useRealtimeSocket } from "./useRealtimeSocket";
 
 const TYPING_SIGNAL_INTERVAL_MS = 1_200;
 
+export interface RealtimeChatSyncParams {
+  activeUsername: string;
+  selectedPeer: string;
+  searchQuery: string;
+  onError: (message: string) => void;
+  /** Имя или устройства владельца изменились, возможно, с другого устройства. */
+  onAccountChanged: () => void;
+}
+
 /** Связывает события сервера с открытым чатом и списком чатов. */
-export function useRealtimeChatSync(
-  activeUsername: string,
-  selectedPeer: string,
-  searchQuery: string,
-  onError: (message: string) => void,
-) {
+export function useRealtimeChatSync({
+  activeUsername,
+  selectedPeer,
+  searchQuery,
+  onError,
+  onAccountChanged,
+}: RealtimeChatSyncParams) {
   const catchUpRef = useRef<(isRepeat: boolean) => void>(() => undefined);
   const noteMissed = useMissedUpdates(() => catchUpRef.current(true));
   const chatList = useChatList(activeUsername, selectedPeer, searchQuery, noteMissed);
@@ -49,6 +59,7 @@ export function useRealtimeChatSync(
   const catchUp = (isRepeat = false) => {
     forgetScanned(selectedPeerRef.current);
     scheduleRefresh();
+    onAccountChanged();
     void syncPrivateData();
     void syncOpenChat(selectedPeerRef.current, { wholeFeed: true, isRepeat });
   };
@@ -84,6 +95,13 @@ export function useRealtimeChatSync(
       case "typing":
       case "recording_voice":
         activity.noteActivity(event.event_type, event.sender);
+        break;
+      case "profile_changed":
+        if (event.sender === activeUsername) onAccountChanged();
+        else scheduleRefresh();
+        break;
+      case "devices_changed":
+        onAccountChanged();
         break;
       case "private_data_changed":
         void syncPrivateData(event.wire_bytes_len);

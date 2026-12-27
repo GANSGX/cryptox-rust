@@ -1,18 +1,5 @@
 import { isEasyToGuess } from "./commonPasswords";
 
-export type AuthView =
-  | "login"
-  | "register"
-  | "recovery-issued"
-  | "recover-password";
-
-export type UsernameStatus =
-  | "idle"
-  | "checking"
-  | "available"
-  | "taken"
-  | "invalid";
-
 export interface PasswordEvaluation {
   ruleNoBadDigits: boolean;
   missingRequirements: string[];

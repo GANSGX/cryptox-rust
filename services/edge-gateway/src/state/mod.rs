@@ -1,6 +1,7 @@
 //! Состояние шлюза: аккаунты, сессии, присутствие и доступ к хранилищу.
 
 mod account;
+mod account_changes;
 mod account_keys;
 mod account_store;
 mod history_store;

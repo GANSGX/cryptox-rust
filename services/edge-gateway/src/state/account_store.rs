@@ -64,23 +64,28 @@ impl GatewayState {
         Ok(account)
     }
 
-    /// Добавляет человека в поиск. Повторный вызов ничего не меняет.
+    /// Добавляет человека в поиск или исправляет отставшую запись о нём.
     pub fn publish_to_directory(&self, account: &Account) -> Result<(), String> {
         let directory = self.gateway.directory_service();
         let token = account.active_token();
         let now_ms = Self::now_ms();
         let keys = account.keys();
-        let is_published = directory
-            .get_by_user_id(&token, account.user_id, now_ms)
-            .is_ok_and(|entry| entry.public_key_bundle.as_ref() == Some(keys.current()));
-        if is_published {
-            return Ok(());
+        let name = account.display_name();
+        let known = directory.get_by_user_id(&token, account.user_id, now_ms);
+        if let Ok(entry) = known
+            && entry.public_key_bundle.as_ref() == Some(keys.current())
+        {
+            if entry.display_name == name {
+                return Ok(());
+            }
+            let renamed = directory.rename_entry(self.tenant_id, account.user_id, &name);
+            return renamed.map_err(|e| e.to_string());
         }
         directory
             .publish_or_rotate_entry(
                 &token,
                 &account.username,
-                &account.display_name,
+                &name,
                 keys.current().clone(),
                 now_ms,
             )

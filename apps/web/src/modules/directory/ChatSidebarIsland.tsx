@@ -10,6 +10,11 @@ import { ChatListRow } from "./ChatListRow";
 
 export interface ChatSidebarIslandProps {
   isDark: boolean;
+  /** Кнопка меню слева от поиска. */
+  menu: React.ReactNode;
+  /** Открытый поверх списка экран. */
+  overlay: React.ReactNode;
+  isCovered: boolean;
   activeUsername: string;
   searchQuery: string;
   selectedPeer: string;
@@ -28,6 +33,9 @@ export interface ChatSidebarIslandProps {
 
 export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
   isDark,
+  menu,
+  overlay,
+  isCovered,
   activeUsername,
   searchQuery,
   selectedPeer,
@@ -43,9 +51,9 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
   onTogglePin,
 }) => {
   const isSearching = searchQuery.trim().length > 0;
-  const [menu, setMenu] = useState<(MenuPosition & { username: string }) | null>(null);
-  const closeMenu = useCallback(() => setMenu(null), []);
-  const isMenuChatPinned = menu !== null && pinnedNames.includes(menu.username);
+  const [chatMenu, setChatMenu] = useState<(MenuPosition & { username: string }) | null>(null);
+  const closeMenu = useCallback(() => setChatMenu(null), []);
+  const isMenuChatPinned = chatMenu !== null && pinnedNames.includes(chatMenu.username);
   // Пустое «Избранное» есть у всех: о начале переписки оно не говорит
   const hasNothing = isSearching
     ? visibleChats.length === 0
@@ -53,7 +61,7 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
 
   const openMenu = (ev: React.MouseEvent, username: string) => {
     ev.preventDefault();
-    if (chatNames.includes(username)) setMenu({ x: ev.clientX, y: ev.clientY, username });
+    if (chatNames.includes(username)) setChatMenu({ x: ev.clientX, y: ev.clientY, username });
   };
 
   return (
@@ -65,8 +73,12 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
           : "border-zinc-200/90 bg-white/95"
       )}
     >
-      <div className="shrink-0 px-3 pt-3 pb-2.5">
-        <div className="relative">
+      <div
+        inert={isCovered}
+        className="relative z-[5] flex shrink-0 items-center gap-1.5 px-3 pt-3 pb-2.5"
+      >
+        {menu}
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-4 h-[18px] w-[18px] -translate-y-1/2 text-zinc-400" />
           <input
             type="text"
@@ -95,6 +107,7 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
       </div>
 
       <div
+        inert={isCovered}
         className={cn(
           "flex flex-1 flex-col px-3 pb-3",
           hasNothing ? "overflow-hidden" : "overflow-y-auto"
@@ -157,14 +170,16 @@ export const ChatSidebarIsland: React.FC<ChatSidebarIslandProps> = ({
         )}
       </div>
 
+      {overlay}
+
       <ContextMenu
         isDark={isDark}
-        position={menu}
+        position={chatMenu}
         items={[
           {
             label: isMenuChatPinned ? "Открепить" : "Закрепить",
             icon: isMenuChatPinned ? PinOff : Pin,
-            onSelect: () => menu && onTogglePin(menu.username),
+            onSelect: () => chatMenu && onTogglePin(chatMenu.username),
           },
         ]}
         onClose={closeMenu}

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { fetchOwnName, sendMessage } from "../../lib/chatApi";
+import { fetchOwnName } from "../../lib/accountApi";
+import { sendMessage } from "../../lib/chatApi";
 import { errorText } from "../../lib/errors";
 import type { ClientDecryptedMessageItem } from "../../lib/protoWire";
 import type { FileMessage } from "../attachments/useAttachmentSender";

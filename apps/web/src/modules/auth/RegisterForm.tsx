@@ -13,8 +13,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
-import { PasswordStrengthHint } from "./PasswordStrengthHint";
-import type { PasswordEvaluation, UsernameStatus } from "./passwordPolicy";
+import type { PasswordEvaluation } from "../shared/passwordPolicy";
+import { PasswordStrengthHint } from "../shared/PasswordStrengthHint";
+import type { UsernameStatus } from "./useAuthForms";
 
 function getUsernameInputBorderClasses(
   status: UsernameStatus,

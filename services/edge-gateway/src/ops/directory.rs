@@ -16,7 +16,7 @@ fn peer_card(state: &GatewayState, account: &Account) -> ClientDirectoryPeerProt
     let (is_online, last_seen_ms) = state.get_peer_presence(account);
     ClientDirectoryPeerProto {
         username: account.username.clone(),
-        display_name: account.display_name.clone(),
+        display_name: account.display_name(),
         is_online,
         last_seen_ms,
         ..ClientDirectoryPeerProto::default()
@@ -130,7 +130,7 @@ fn find_people(
         // «Избранное» приложение находит само: сервер не знает, как оно называется
         .filter(|partner| **partner != me.username)
         .filter_map(|partner| state.account(partner))
-        .filter(|a| a.username.contains(query) || a.display_name.to_lowercase().contains(query))
+        .filter(|a| a.username.contains(query) || a.display_name().to_lowercase().contains(query))
         .map(|account| peer_card(state, &account))
         .collect();
 

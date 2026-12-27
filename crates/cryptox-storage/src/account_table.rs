@@ -34,6 +34,14 @@ impl EncryptedStorageEngine {
         })
     }
 
+    /// Меняет запись аккаунта, личные данные остаются прежними.
+    pub fn update_user_account(
+        &self,
+        account: &PersistedUserAccountProto,
+    ) -> Result<(), StorageError> {
+        self.write_account(account, |_| Ok(()))
+    }
+
     fn write_account(
         &self,
         account: &PersistedUserAccountProto,

@@ -16,6 +16,7 @@ pub mod cluster_mesh;
 pub mod config;
 mod cookies;
 mod device_cookie;
+mod device_name;
 mod diagnostics;
 mod disk_space;
 mod event_hub;

@@ -45,6 +45,31 @@ pub struct ClientWireResponseProto {
     /// Запрос отклонен, потому что у кого-то из участников чата сменились ключи.
     #[prost(bool, tag = "17")]
     pub keys_outdated: bool,
+    /// Устройства, с которых открыт аккаунт. Первым идет то, которое спрашивает.
+    #[prost(message, repeated, tag = "18")]
+    pub devices: Vec<DeviceProto>,
+    /// До какого времени этому устройству нельзя менять пароль и завершать более ранние входы.
+    /// Ноль: можно уже сейчас.
+    #[prost(uint64, tag = "19")]
+    pub limited_until_ms: u64,
+}
+
+/// Вход в аккаунт с одного устройства.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct DeviceProto {
+    #[prost(bytes = "vec", tag = "1")]
+    pub id: Vec<u8>,
+    /// Например «Chrome, Windows». Пусто, если узнать не удалось.
+    #[prost(string, tag = "2")]
+    pub name: String,
+    #[prost(uint64, tag = "3")]
+    pub last_used_ms: u64,
+    /// Устройство, которое спрашивает.
+    #[prost(bool, tag = "4")]
+    pub is_current: bool,
+    /// Может ли спрашивающее устройство его завершить.
+    #[prost(bool, tag = "5")]
+    pub can_end: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -64,6 +89,9 @@ pub struct AuthResponseProto {
     /// Прежние главные секреты, от старых к новым. Каждый заперт следующим.
     #[prost(message, optional, tag = "6")]
     pub previous_masters: Option<PreviousMastersProto>,
+    /// Ответ на `opaque_new_password`.
+    #[prost(bytes = "vec", tag = "7")]
+    pub opaque_new_password: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]

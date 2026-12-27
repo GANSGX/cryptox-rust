@@ -14,7 +14,7 @@ const MIN_ROTATION_INTERVAL_MS: u64 = 60 * 60 * 1000;
 fn chat_response(chat: &Chat, chat_keys: Vec<ChatKeyProto>) -> ClientWireResponseProto {
     ClientWireResponseProto {
         username: chat.peer.username.clone(),
-        display_name: chat.peer.display_name.clone(),
+        display_name: chat.peer.display_name(),
         public_keys: Some(chat.peer.keys().to_proto()),
         chat_keys,
         ..ok_response()

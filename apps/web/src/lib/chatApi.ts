@@ -121,18 +121,6 @@ async function openCard(card: WireDirectoryPeer): Promise<ClientDirectoryPeer> {
   }
 }
 
-let ownName: Promise<string> | undefined;
-
-/** Имя, под которым человека знают другие. */
-export function fetchOwnName(): Promise<string> {
-  const session = currentSession();
-  ownName ??= session.call({ op: ClientWireOp.GetState }).then((resp) => resp.display_name);
-  return ownName.catch(() => {
-    ownName = undefined;
-    return session.username;
-  });
-}
-
 export function pinnedChats(): PinnedChats {
   return currentSession().pins.pinnedChats;
 }

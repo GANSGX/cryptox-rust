@@ -91,6 +91,24 @@ export class Person {
     await this.page.goto("/auth");
   }
 
+  /** Второе устройство того же человека. Первое остаётся открытым. */
+  async enterElsewhere(): Promise<Person> {
+    const other = await Person.open(this.browser, "");
+    const { username, displayName, password } = this;
+    Object.assign(other, { username, displayName, password });
+    await other.page.goto("/auth");
+    await other.submitLogin();
+    await other.expectSignedIn();
+    return other;
+  }
+
+  /** Открывает раздел настроек через меню. */
+  async openSettings(section?: string): Promise<void> {
+    await this.page.getByRole("button", { name: "Меню" }).click();
+    await this.page.getByRole("button", { name: "Настройки" }).click();
+    if (section) await this.page.getByRole("button", { name: section }).click();
+  }
+
   async submitLogin(password = this.password): Promise<void> {
     await this.page.getByLabel("Логин или почта").fill(this.username);
     await this.page.getByLabel("Пароль", { exact: true }).fill(password);

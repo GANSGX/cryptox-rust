@@ -58,6 +58,12 @@ pub struct ClientWireRequestProto {
     /// С какого состояния журнала проверять.
     #[prost(uint64, tag = "22")]
     pub log_epoch: u64,
+    /// Какое устройство завершить: номер из списка устройств.
+    #[prost(bytes = "vec", tag = "23")]
+    pub device_id: Vec<u8>,
+    /// Новое имя, которое увидят другие люди.
+    #[prost(string, tag = "24")]
+    pub display_name: String,
 }
 
 /// Поля входа, регистрации и сброса пароля. Сообщения `OPAQUE` не раскрывают пароль.
@@ -87,4 +93,7 @@ pub struct AuthRequestProto {
     /// Прежний главный секрет, запертый новым. Нужен при смене ключей аккаунта.
     #[prost(message, optional, tag = "10")]
     pub previous_master: Option<EncryptedVaultBlob>,
+    /// Сообщение `OPAQUE` для нового пароля. В `opaque_message` при этом подтверждается старый.
+    #[prost(bytes = "vec", tag = "11")]
+    pub opaque_new_password: Vec<u8>,
 }
