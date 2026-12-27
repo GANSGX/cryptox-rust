@@ -1,6 +1,6 @@
 // Решает по изменённым файлам, что проверять. Этим пользуются и GitHub, и `just check`.
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,7 +37,16 @@ export function areasFor(files) {
   return EVERYTHING.filter((area) => found.has(area));
 }
 
-const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+/** Полный путь: по одному имени Windows запустила бы и git.exe, подложенный в папку проекта. */
+function findGit() {
+  const name = process.platform === "win32" ? "git.exe" : "git";
+  const folders = (process.env.PATH ?? "").split(path.delimiter).filter((folder) => path.isAbsolute(folder));
+  const found = folders.map((folder) => path.join(folder, name)).find((file) => existsSync(file));
+  if (!found) throw new Error("Не найден git");
+  return found;
+}
+
+const git = (...args) => execFileSync(findGit(), args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 /** Переименованный файл виден под обоими именами: он мог уйти из проверяемой папки. */
 const changed = (...range) => git("diff", "--name-only", "--no-renames", "-z", ...range).split("\0").filter(Boolean);
 
