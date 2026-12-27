@@ -9,6 +9,9 @@ import { useAttachmentComposer } from "../attachments/useAttachmentComposer";
 import { useAttachmentDropPaste } from "../attachments/useAttachmentDropPaste";
 import { useAttachmentSender } from "../attachments/useAttachmentSender";
 import { ChatSidebarIsland } from "../directory/ChatSidebarIsland";
+import { MainMenu } from "../settings/MainMenu";
+import { SettingsPanel } from "../settings/SettingsPanel";
+import { useSettings } from "../settings/useSettings";
 import { ChatCalendarModal } from "../search/ChatCalendarModal";
 import { useChatMessageSearch } from "../search/useChatMessageSearch";
 import { useVoicePlayback } from "../voice/useVoicePlayback";
@@ -29,11 +32,15 @@ import { useRealtimeChatSync } from "./useRealtimeChatSync";
 export interface MessengerWorkspaceProps {
   activeUsername: string;
   theme: "dark" | "light";
+  onToggleTheme: (ev: React.MouseEvent<HTMLButtonElement>) => void;
+  onSignedOut: () => void;
 }
 
 export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   activeUsername,
   theme,
+  onToggleTheme,
+  onSignedOut,
 }) => {
   const isDark = theme === "dark";
   const [selectedPeer, setSelectedPeer] = useState<string>("");
@@ -43,7 +50,14 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   const { notice, showNotice } = useNotice();
   const { notice: toast, showNotice: showToast } = useNotice();
 
-  const sync = useRealtimeChatSync(activeUsername, selectedPeer, searchQuery, showNotice);
+  const settings = useSettings(activeUsername);
+  const sync = useRealtimeChatSync({
+    activeUsername,
+    selectedPeer,
+    searchQuery,
+    onError: showNotice,
+    onAccountChanged: settings.account.refresh,
+  });
   const { messages, hasOlder, loadOlder } = sync.history;
   const { peers } = sync.chatList;
   const isChatBlocked = useIsChatBlocked(selectedPeer);
@@ -136,7 +150,7 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
     actions.resetCompose();
   }, [selectedPeer]);
 
-  useEscapeKey(actions, search, forwarding);
+  useEscapeKey(actions, search, forwarding, settings);
 
   const { calendar } = search;
   const activePeerObj = peers[selectedPeer];
@@ -163,6 +177,9 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
 
       <ChatSidebarIsland
         isDark={isDark}
+        menu={<MainMenu isDark={isDark} settings={settings} onToggleTheme={onToggleTheme} />}
+        overlay={<SettingsPanel isDark={isDark} settings={settings} onSignedOut={onSignedOut} />}
+        isCovered={settings.screen !== null}
         activeUsername={activeUsername}
         searchQuery={searchQuery}
         selectedPeer={selectedPeer}

@@ -32,20 +32,20 @@ const NO_DATA = new Uint8Array(0);
 type SignedReply = ClientWireResponse & { auth: AuthResponse };
 
 /** Один и тот же пароль на разных клавиатурах может состоять из разных символов Юникода. */
-const samePassword = (password: string) => password.normalize("NFKC");
+export const samePassword = (password: string) => password.normalize("NFKC");
 
 export function normalizeUsername(raw: string): string {
   return raw.trim().replace(/^@/, "").toLowerCase();
 }
 
 /** Обработка пароля занимает поток на доли секунды: сначала браузер рисует индикатор. */
-function afterPaint(): Promise<void> {
+export function afterPaint(): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, 50);
   });
 }
 
-async function authStep(
+export async function authStep(
   op: ClientWireOpCode,
   login: string,
   auth: AuthRequest,
@@ -238,6 +238,17 @@ export async function restoreSession(): Promise<RestoreResult> {
 async function endServerSession(): Promise<void> {
   const res = await fetch("/api/auth/logout", { method: "POST" });
   if (!res.ok) throw new Error(`logout failed: ${res.status}`);
+}
+
+/** Выход: сервер закрывает сеанс, ключи и переписка стираются с устройства. */
+export async function signOut(): Promise<void> {
+  try {
+    await endServerSession();
+  } catch {
+    // Стереть только ключи мало: вход остался бы открытым на сервере
+    throw new ClientError("Нет связи с сервером. Повторите, когда она появится", true);
+  }
+  await forgetKeys();
 }
 
 /** Стирает ключи с устройства. Вызывается и тогда, когда сеанс закрыл сервер. */

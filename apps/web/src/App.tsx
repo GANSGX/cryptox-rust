@@ -185,6 +185,8 @@ export const App: React.FC = () => {
         key={activeUser}
         activeUsername={activeUser}
         theme={theme}
+        onToggleTheme={handleLiquidThemeToggle}
+        onSignedOut={leaveAccount}
       />
     );
   }

@@ -24,6 +24,12 @@ export const ClientWireOp = {
   StorePrivateData: 33,
   FetchKeyLog: 34,
   AuditKeyLog: 35,
+  ListDevices: 36,
+  EndDevice: 37,
+  EndOtherDevices: 38,
+  ChangeDisplayName: 39,
+  StartPasswordChange: 40,
+  FinishPasswordChange: 41,
 } as const;
 
 export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
@@ -44,6 +50,7 @@ export interface AuthRequest {
   password_vault?: Uint8Array;
   recovery_vault?: Uint8Array;
   previous_master?: Uint8Array;
+  opaque_new_password?: Uint8Array;
 }
 
 export interface AuthResponse {
@@ -53,6 +60,7 @@ export interface AuthResponse {
   tenant_id: Uint8Array;
   vault: Uint8Array;
   previous_masters: Uint8Array;
+  opaque_new_password: Uint8Array;
 }
 
 export interface ClientWireRequest {
@@ -78,12 +86,24 @@ export interface ClientWireRequest {
   known_log?: Uint8Array;
   peer_log_size?: number;
   log_epoch?: number;
+  device_id?: Uint8Array;
+  display_name?: string;
 }
 
 /** Зашифрованное сообщение, каким его хранит сервер. */
 export interface StoredMessage {
   envelope: Uint8Array;
   is_read_by_peer: boolean;
+}
+
+/** Вход в аккаунт с одного устройства. */
+export interface WireDevice {
+  id: Uint8Array;
+  /** Например «Chrome, Windows». Пусто, если узнать не удалось. */
+  name: string;
+  last_used_ms: number;
+  is_current: boolean;
+  can_end: boolean;
 }
 
 /** Карточка чата, какой ее присылает сервер. */
@@ -166,6 +186,9 @@ export interface ClientWireResponse {
   key_log_audit: Uint8Array;
   /** У кого-то из участников чата сменились ключи: их надо получить и повторить запрос. */
   keys_outdated: boolean;
+  devices: WireDevice[];
+  /** До какого времени этому устройству нельзя менять пароль и завершать более ранние входы. */
+  limited_until_ms: number;
 }
 
 export interface ClientWireWsEvent {
