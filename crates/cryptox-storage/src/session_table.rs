@@ -23,6 +23,9 @@ pub struct PersistedSession {
     /// Откуда устройство подключалось в последний раз.
     #[prost(string, tag = "6")]
     pub last_address: String,
+    /// О входе есть уведомление. Его нет только у входа, с которым создали аккаунт.
+    #[prost(bool, tag = "7")]
+    pub is_announced: bool,
 }
 
 impl EncryptedStorageEngine {

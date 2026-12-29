@@ -7,7 +7,10 @@ use crate::{
     cookies::Cookies,
     device_cookie::{DEVICE_COOKIE, DEVICE_COOKIE_TTL_MS},
     limits::ClientAddr,
-    ops::{SignedIn, announce_devices, error_response, execute, execute_public, run_blocking},
+    ops::{
+        SignedIn, announce_devices, error_response, execute, execute_public, record_login,
+        run_blocking,
+    },
     session_auth::{AuthSession, SESSION_REQUIRED_MESSAGE, is_same_origin, set_session_cookie},
     session_registry::SessionRegistry,
     state::GatewayState,
@@ -46,7 +49,8 @@ struct Browser {
 /// Открывает сессию. `None`: пароль сменили, пока человек входил.
 fn open_session(state: &GatewayState, who: &SignedIn, visit: &Visit) -> Option<NewCookies> {
     let now_ms = GatewayState::now_ms();
-    let session = state.sessions.issue(&who.username, visit, now_ms);
+    let is_announced = !who.is_registration;
+    let session = (state.sessions).issue(&who.username, visit, is_announced, now_ms);
     // Проверка идет после выдачи: сброс пароля либо виден здесь, либо закроет сессию сам
     let is_current = who.password.is_none_or(|version| {
         let auth = state.gateway.auth_service();
@@ -55,6 +59,10 @@ fn open_session(state: &GatewayState, who: &SignedIn, visit: &Visit) -> Option<N
     if !is_current {
         state.sessions.revoke(&SessionRegistry::key_for(&session));
         return None;
+    }
+    if is_announced {
+        let key = SessionRegistry::key_for(&session);
+        record_login(state, &who.username, &key, visit, now_ms);
     }
     announce_devices(state, &who.username);
     Some(NewCookies {

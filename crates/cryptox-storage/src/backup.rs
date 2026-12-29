@@ -11,8 +11,9 @@ use crate::{
     key_ring, redb_err,
     tables::{
         ACCOUNTS_TABLE, BACKUP_TABLE, CHAT_KEYS_TABLE, CHATS_TABLE, HIDDEN_MESSAGES_TABLE,
-        KEY_LOG_TABLE, KEY_RING_TABLE, MEDIA_CHUNKS_TABLE, MEDIA_TABLE, MESSAGE_BYTES_TABLE,
-        MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE, READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE,
+        KEY_LOG_TABLE, KEY_RING_TABLE, LOGIN_NOTICES_TABLE, MEDIA_CHUNKS_TABLE, MEDIA_TABLE,
+        MESSAGE_BYTES_TABLE, MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE, READ_WATERMARKS_TABLE,
+        SERVER_SECRETS_TABLE,
     },
 };
 use prost::Message;
@@ -56,6 +57,7 @@ fn visit_data_tables(visitor: &mut impl TableVisitor) -> Result<(), StorageError
     visitor.visit(MEDIA_TABLE)?;
     visitor.visit(MEDIA_CHUNKS_TABLE)?;
     visitor.visit(PRIVATE_DATA_TABLE)?;
+    visitor.visit(LOGIN_NOTICES_TABLE)?;
     visitor.visit(SERVER_SECRETS_TABLE)?;
     visitor.visit(KEY_LOG_TABLE)
 }

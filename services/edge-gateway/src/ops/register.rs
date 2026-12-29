@@ -39,6 +39,9 @@ fn normalize_username(raw: &str) -> Result<String, String> {
     if username.len() > 32 || !is_valid {
         return Err("Только латиница, цифры и _ (до 32 символов)".to_string());
     }
+    if display_name::is_reserved(&username) {
+        return Err("Имя пользователя уже занято".to_string());
+    }
     Ok(username)
 }
 
@@ -129,6 +132,9 @@ pub fn finish(state: &GatewayState, req: ClientWireRequestProto) -> Result<Publi
     })?;
     Ok(PublicOutcome {
         response: account_response(&account),
-        signed_in: Some(SignedIn::with_new_password(account.username.clone())),
+        signed_in: Some(SignedIn {
+            is_registration: true,
+            ..SignedIn::with_new_password(account.username.clone())
+        }),
     })
 }

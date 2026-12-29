@@ -18,6 +18,8 @@ pub struct Device {
 pub struct Devices {
     /// Сначала то, которое спрашивает, дальше от недавно активных к давним.
     pub list: Vec<Device>,
+    /// Спрашивающее устройство вошло не меньше суток назад.
+    pub is_settled: bool,
     /// Когда спрашивающему устройству станет можно все. Ноль: уже можно.
     pub limited_until_ms: u64,
 }
@@ -26,13 +28,18 @@ impl Device {
     /// Номер для приложения. Хэш токена остается на сервере.
     #[must_use]
     pub fn id(&self) -> [u8; DEVICE_ID_LEN] {
-        let mut id = [0u8; DEVICE_ID_LEN];
-        blake3::Hasher::new_derive_key("cryptox 2026 device list id v1")
-            .update(&self.key)
-            .finalize_xof()
-            .fill(&mut id);
-        id
+        device_id(&self.key)
     }
+}
+
+#[must_use]
+pub fn device_id(key: &SessionKey) -> [u8; DEVICE_ID_LEN] {
+    let mut id = [0u8; DEVICE_ID_LEN];
+    blake3::Hasher::new_derive_key("cryptox 2026 device list id v1")
+        .update(key)
+        .finalize_xof()
+        .fill(&mut id);
+    id
 }
 
 impl SessionRegistry {
@@ -63,6 +70,7 @@ impl SessionRegistry {
             .any(|device| !device.is_current && !device.can_end);
         Some(Devices {
             list,
+            is_settled: !is_new(&current, now_ms),
             limited_until_ms: if is_limited {
                 current.created_ms.saturating_add(NEW_SESSION_MS)
             } else {
@@ -79,7 +87,7 @@ mod tests {
     use crate::visit::Visit;
 
     fn enter(reg: &SessionRegistry, at_ms: u64) -> SessionKey {
-        SessionRegistry::key_for(&reg.issue("anna", &Visit::default(), at_ms))
+        SessionRegistry::key_for(&reg.issue("anna", &Visit::default(), true, at_ms))
     }
 
     fn can_end(reg: &SessionRegistry, own: &SessionKey, other: &SessionKey, now_ms: u64) -> bool {
@@ -113,7 +121,7 @@ mod tests {
         let old = enter(&reg, 0);
         let own = enter(&reg, 10);
         let recent = enter(&reg, 20);
-        reg.issue("boris", &Visit::default(), 30);
+        reg.issue("boris", &Visit::default(), true, 30);
         let keys = |now_ms| -> Vec<SessionKey> {
             let devices = reg.devices(&own, now_ms).unwrap();
             devices.list.iter().map(|d| d.key).collect()

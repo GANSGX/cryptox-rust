@@ -107,6 +107,7 @@ pub fn finish(state: &GatewayState, req: &ClientWireRequestProto) -> Result<Publ
             Some(SignedIn {
                 username: done.username,
                 password: Some(done.version),
+                is_registration: false,
             }),
         ),
         CredentialKind::RecoveryKey => (

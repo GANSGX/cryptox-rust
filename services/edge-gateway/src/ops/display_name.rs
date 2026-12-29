@@ -1,5 +1,7 @@
 //! Имя, которое видят другие люди.
 
+use unicode_security::confusable_detection::skeleton;
+
 const MAX_CHARS: usize = 64;
 
 /// Знаки, которые Юникод велит не показывать (`Default_Ignorable_Code_Point`), и другие
@@ -32,6 +34,18 @@ fn is_emoji_part(c: char, previous: Option<char>) -> bool {
         })
 }
 
+/// Служебные уведомления приходят от имени `CryptoX`, поэтому людям оно недоступно, даже если
+/// часть букв заменить похожими или разделить пробелами.
+pub fn is_reserved(name: &str) -> bool {
+    let has_ours = |text: String| {
+        let letters = text.chars().filter(|c| c.is_alphanumeric());
+        letters.collect::<String>().contains("cryptox")
+    };
+    // Похожими бывают и заглавные, и строчные буквы
+    has_ours(skeleton(name).collect::<String>().to_lowercase())
+        || has_ours(skeleton(&name.to_lowercase()).collect())
+}
+
 /// Проверяет имя. Пустое заменяется на `username`.
 pub fn parse(raw: &str, username: &str) -> Result<String, String> {
     let name = raw.trim();
@@ -40,6 +54,9 @@ pub fn parse(raw: &str, username: &str) -> Result<String, String> {
     }
     if name.chars().count() > MAX_CHARS {
         return Err("Имя слишком длинное (до 64 символов)".to_string());
+    }
+    if is_reserved(name) {
+        return Err("Это имя занято самим мессенджером".to_string());
     }
     let previous = std::iter::once(None).chain(name.chars().map(Some));
     let is_clean = name
@@ -109,5 +126,23 @@ mod tests {
         assert!(parse("\u{301}\u{302}", "anna").is_err());
         assert!(parse("\u{1F469}\u{200D}", "anna").is_err());
         assert!(parse(&"я".repeat(65), "anna").is_err());
+    }
+
+    #[test]
+    fn nobody_can_pretend_to_be_the_messenger() {
+        for name in [
+            "CryptoX",
+            "Поддержка cryptox",
+            "C r y p t o X",
+            "crypt0_x",
+            "\u{421}ry\u{440}t\u{43E}\u{425}",
+            "\u{1D402}\u{1D42B}\u{1D432}\u{1D429}\u{1D42D}\u{1D428}\u{1D417}",
+            "ＣｒｙｐｔｏＸ",
+        ] {
+            assert!(parse(name, "anna").is_err(), "{name}");
+        }
+        for name in ["Crypto", "Криптон", "Max Crypt"] {
+            assert!(parse(name, "anna").is_ok(), "{name}");
+        }
     }
 }

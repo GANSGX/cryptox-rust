@@ -45,6 +45,10 @@ pub(crate) const MESSAGE_BYTES_TABLE: TableDefinition<[u8; 32], &[u8]> =
 pub(crate) const SESSIONS_TABLE: TableDefinition<[u8; 32], &[u8]> =
     TableDefinition::new("sessions_v2");
 
+/// Уведомления о входах: `[16B TenantId || 16B UserId] -> SealedRecord`.
+pub(crate) const LOGIN_NOTICES_TABLE: TableDefinition<[u8; 32], &[u8]> =
+    TableDefinition::new("login_notices_v1");
+
 /// Секреты сервера: `[16B TenantId || 16B назначение] -> SealedRecord`.
 pub(crate) const SERVER_SECRETS_TABLE: TableDefinition<[u8; 32], &[u8]> =
     TableDefinition::new("server_secrets_v1");

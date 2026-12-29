@@ -55,6 +55,53 @@ pub struct ClientWireResponseProto {
     /// Чья база городов. Пусто, если места на этом сервере не определяются.
     #[prost(string, tag = "20")]
     pub place_source: String,
+    /// Уведомления о входах, от старых к новым.
+    #[prost(message, repeated, tag = "21")]
+    pub login_notices: Vec<LoginNoticeProto>,
+}
+
+/// Чем закончился вход, о котором уведомили.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum LoginState {
+    /// Устройство в аккаунте, хозяин еще не ответил.
+    Open = 0,
+    /// Хозяин ответил «Это я».
+    Confirmed = 1,
+    /// Вход завершил хозяин.
+    Ended = 2,
+    /// Устройство вышло само, или срок входа истек.
+    Left = 3,
+}
+
+/// Уведомление о входе. Возможности посчитаны для спрашивающего устройства.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct LoginNoticeProto {
+    /// Тот же номер, что в списке устройств.
+    #[prost(bytes = "vec", tag = "1")]
+    pub id: Vec<u8>,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    #[prost(uint64, tag = "3")]
+    pub created_ms: u64,
+    /// Место на момент входа. Код страны, например `RU`.
+    #[prost(string, tag = "4")]
+    pub country: String,
+    #[prost(string, tag = "5")]
+    pub city: String,
+    #[prost(bool, tag = "6")]
+    pub is_local: bool,
+    #[prost(bool, tag = "7")]
+    pub is_vpn: bool,
+    #[prost(enumeration = "LoginState", tag = "8")]
+    pub state: i32,
+    /// Это вход спрашивающего устройства.
+    #[prost(bool, tag = "9")]
+    pub is_own: bool,
+    #[prost(bool, tag = "10")]
+    pub can_end: bool,
+    #[prost(bool, tag = "11")]
+    pub can_confirm: bool,
 }
 
 /// Вход в аккаунт с одного устройства.

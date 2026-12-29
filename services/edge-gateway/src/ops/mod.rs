@@ -11,6 +11,7 @@ mod display_name;
 mod history;
 mod key_log;
 mod login;
+mod login_notices;
 mod media;
 mod message_changes;
 mod password_change;
@@ -21,6 +22,7 @@ mod register;
 mod send;
 
 pub use devices::announce as announce_devices;
+pub use login_notices::record as record_login;
 pub use media::purge_stale_uploads;
 
 use crate::{
@@ -46,6 +48,8 @@ pub struct SignedIn {
     pub username: String,
     /// Пароль, с которым вошли. `None`, если он только что задан.
     pub password: Option<CredentialsVersion>,
+    /// Аккаунт создан этим же запросом: уведомлять о таком входе некого.
+    pub is_registration: bool,
 }
 
 impl SignedIn {
@@ -53,6 +57,7 @@ impl SignedIn {
         Self {
             username,
             password: None,
+            is_registration: false,
         }
     }
 }
@@ -173,6 +178,8 @@ pub fn execute(
         Some(ClientWireOp::ChangeDisplayName) => profile::rename(state, req),
         Some(ClientWireOp::StartPasswordChange) => password_change::start(state, session, req),
         Some(ClientWireOp::FinishPasswordChange) => password_change::finish(state, session, req),
+        Some(ClientWireOp::FetchLoginNotices) => login_notices::fetch(state, session, req),
+        Some(ClientWireOp::ConfirmLogin) => login_notices::confirm(state, session, req),
         _ => Err("Неизвестный код операции".to_string()),
     };
     result.unwrap_or_else(error_response)
