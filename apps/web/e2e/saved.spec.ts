@@ -1,4 +1,6 @@
 import { expect, test } from "./support/test";
+import { ClientWireOp } from "../src/lib/proto/wireTypes";
+import { holdRequest } from "./support/network";
 import { Person } from "./support/person";
 
 let anna: Person;
@@ -58,6 +60,9 @@ test("закреплённый чат остаётся наверху на вс�
 
   // Второе окно того же человека узнаёт о закреплении само
   const other = await anna.context.newPage();
+  // Первый запрос задержался в пути: сессия всё равно открывается одна
+  const release = await holdRequest(other, ClientWireOp.GetState);
+  setTimeout(release, 1_500);
   await other.goto("/");
   const window2 = { page: other } as Person;
   await expect.poll(order(window2, names)).toEqual([first, second, saved]);

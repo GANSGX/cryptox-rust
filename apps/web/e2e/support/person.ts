@@ -130,7 +130,8 @@ export class Person {
 
   async openChat(peer: Person): Promise<void> {
     await this.page.getByRole("textbox", { name: "Поиск" }).fill(peer.username);
-    await this.page.getByRole("button", { name: peer.displayName }).click();
+    // В открытом чате то же имя есть на аватаре в ленте
+    await this.page.locator("aside").getByRole("button", { name: peer.displayName }).click();
     await expect(this.messageInput).toBeVisible();
   }
 

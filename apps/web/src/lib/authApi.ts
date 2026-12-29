@@ -205,8 +205,20 @@ export async function recover(
   return username;
 }
 
-/** Продолжает сеанс после перезагрузки страницы ключами с этого устройства. */
-export async function restoreSession(): Promise<RestoreResult> {
+let restoring: Promise<RestoreResult> | undefined;
+
+/**
+ * Продолжает сеанс после перезагрузки страницы ключами с этого устройства. Одновременные вызовы
+ * получают один сеанс: второй подменил бы тот, за которым уже следит экран.
+ */
+export function restoreSession(): Promise<RestoreResult> {
+  restoring ??= openSavedSession().finally(() => {
+    restoring = undefined;
+  });
+  return restoring;
+}
+
+async function openSavedSession(): Promise<RestoreResult> {
   const resp = await callClientWireProtobuf({ op: ClientWireOp.GetState });
   if (resp.is_offline) return { status: "offline" };
   if (!resp.ok || !resp.username) return { status: "signed-out" };
