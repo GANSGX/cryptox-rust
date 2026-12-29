@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 
 const { networkName, placeName, placeSummary } = await import(
-  "../src/modules/settings/devicePlace.ts"
+  "../src/modules/shared/devicePlace.ts"
 );
 const device = (known) => ({ city: "", country: "", is_local: false, is_vpn: false, ...known });
 

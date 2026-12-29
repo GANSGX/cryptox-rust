@@ -9,11 +9,14 @@ import { useAttachmentComposer } from "../attachments/useAttachmentComposer";
 import { useAttachmentDropPaste } from "../attachments/useAttachmentDropPaste";
 import { useAttachmentSender } from "../attachments/useAttachmentSender";
 import { ChatSidebarIsland } from "../directory/ChatSidebarIsland";
+import { ServiceChatView } from "../notices/ServiceChatView";
+import { useLoginNotices } from "../notices/useLoginNotices";
 import { MainMenu } from "../settings/MainMenu";
 import { SettingsPanel } from "../settings/SettingsPanel";
 import { useSettings } from "../settings/useSettings";
 import { ChatCalendarModal } from "../search/ChatCalendarModal";
 import { useChatMessageSearch } from "../search/useChatMessageSearch";
+import { SERVICE_CHAT } from "../shared/serviceChat";
 import { useVoicePlayback } from "../voice/useVoicePlayback";
 import { useVoiceRecorder } from "../voice/useVoiceRecorder";
 import { ChatBlockedNotice } from "./ChatBlockedNotice";
@@ -22,8 +25,10 @@ import { ChatMessageFeed } from "./ChatMessageFeed";
 import { ChatHeader } from "./ChatHeader";
 import { composeAction } from "./composeAction";
 import { MessageOverlays } from "./MessageOverlays";
+import { NoChatSelected } from "./NoChatSelected";
 import { useChatMessageActions } from "./useChatMessageActions";
 import { useIsChatBlocked } from "./useIsChatBlocked";
+import { useChatsWithService } from "./useChatsWithService";
 import { useChatScrollController } from "./useChatScrollController";
 import { useEscapeKey } from "./useEscapeKey";
 import { useForwarding } from "./useForwarding";
@@ -45,19 +50,25 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
   const isDark = theme === "dark";
   const [selectedPeer, setSelectedPeer] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [isServiceOpen, setIsServiceOpen] = useState(false);
   const [lightboxState, setLightboxState] = useState<LightboxState | null>(null);
 
   const { notice, showNotice } = useNotice();
   const { notice: toast, showNotice: showToast } = useNotice();
 
   const settings = useSettings(activeUsername);
+  const login = useLoginNotices(isServiceOpen);
   const sync = useRealtimeChatSync({
     activeUsername,
     selectedPeer,
     searchQuery,
     onError: showNotice,
-    onAccountChanged: settings.account.refresh,
+    onAccountChanged: () => {
+      settings.account.refresh();
+      void login.refresh();
+    },
   });
+  const listed = useChatsWithService(sync.chatList, login.inList, searchQuery);
   const { messages, hasOlder, loadOlder } = sync.history;
   const { peers } = sync.chatList;
   const isChatBlocked = useIsChatBlocked(selectedPeer);
@@ -182,17 +193,18 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
         isCovered={settings.screen !== null}
         activeUsername={activeUsername}
         searchQuery={searchQuery}
-        selectedPeer={selectedPeer}
-        visibleChats={sync.chatList.visibleChats}
+        selectedPeer={isServiceOpen ? SERVICE_CHAT : selectedPeer}
+        visibleChats={listed.chats}
         chatNames={sync.chatList.chatNames}
         pinnedNames={sync.chatList.pinnedNames}
         isInitialChatsLoaded={sync.chatList.isLoaded}
-        chatSummaries={sync.chatList.chatSummaries}
+        chatSummaries={listed.summaries}
         peerTyping={sync.activity.typing}
         peerRecordingVoice={sync.activity.recordingVoice}
         onChangeSearchQuery={setSearchQuery}
         onSelectChat={(uname) => {
-          setSelectedPeer(uname);
+          setIsServiceOpen(uname === SERVICE_CHAT);
+          setSelectedPeer(uname === SERVICE_CHAT ? "" : uname);
           if (searchQuery.trim()) setSearchQuery("");
         }}
         onTogglePin={sync.chatList.togglePin}
@@ -202,20 +214,8 @@ export const MessengerWorkspace: React.FC<MessengerWorkspaceProps> = ({
         {activePeerObj && isChatBlocked && (
           <ChatBlockedNotice isDark={isDark} peerDisplayName={activePeerObj.display_name} />
         )}
-        {!activePeerObj && (
-          <div className="relative z-10 flex flex-1 items-center justify-center p-6">
-            <div
-              className={cn(
-                "rounded-full px-4 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md",
-                isDark
-                  ? "bg-[#352942]/75 text-purple-100/90"
-                  : "border border-zinc-200/90 bg-white/90 text-zinc-700",
-              )}
-            >
-              Выберите, кому хотели бы написать
-            </div>
-          </div>
-        )}
+        {isServiceOpen && <ServiceChatView isDark={isDark} login={login} />}
+        {!activePeerObj && !isServiceOpen && <NoChatSelected isDark={isDark} />}
         {activePeerObj && !isChatBlocked && (
           <>
             <ChatHeader

@@ -10,9 +10,10 @@ import { DeviceScreen } from "./DeviceScreen";
 import { DevicesScreen } from "./DevicesScreen";
 import { PasswordScreen } from "./PasswordScreen";
 import { ProfileScreen } from "./ProfileScreen";
-import { FormError, ScreenHeader } from "./SettingsParts";
+import { ScreenHeader } from "./SettingsParts";
+import { FormError } from "../shared/FormError";
 import type { Settings, SettingsScreen } from "./useSettings";
-import { useSaving } from "./useSaving";
+import { useSaving } from "../shared/useSaving";
 
 const TITLES: Record<SettingsScreen, string> = {
   main: "Настройки",

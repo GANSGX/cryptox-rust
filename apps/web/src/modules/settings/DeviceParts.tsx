@@ -2,7 +2,7 @@ import React from "react";
 import { Laptop, Smartphone } from "lucide-react";
 import type { WireDevice } from "../../lib/protoWire";
 import { cn } from "../../lib/utils";
-import { formatMoment } from "./deviceTime";
+import { formatMoment } from "../shared/deviceTime";
 import { SettingsNote } from "./SettingsParts";
 
 export const deviceName = (device: WireDevice) => device.name || "Неизвестное устройство";
@@ -27,21 +27,6 @@ export const LimitedNote: React.FC<{ isDark: boolean; untilMs: number }> = ({
     На этом устройстве вы вошли недавно. Завершить те, что вошли раньше, с него можно будет{" "}
     {formatMoment(untilMs)}.
   </SettingsNote>
-);
-
-/** Ссылка на владельца базы городов: без неё показывать место нельзя. */
-export const PlaceSource: React.FC<{ site: string }> = ({ site }) => (
-  <p className="px-1 text-[12px] leading-4 text-zinc-500">
-    Место определено примерно, по данным{" "}
-    <a
-      href={`https://${site}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="underline underline-offset-2"
-    >
-      {site}
-    </a>
-  </p>
 );
 
 export const EndButton: React.FC<{ isDark: boolean; isBusy: boolean; label: string; onEnd: () => void }> = ({

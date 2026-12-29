@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-const { formatLastUsed, formatMoment } = await import("../src/modules/settings/deviceTime.ts");
+const { formatLastUsed, formatMoment } = await import("../src/modules/shared/deviceTime.ts");
 const now = new Date(2026, 11, 27, 15, 0).getTime();
 const at = (...parts) => new Date(...parts).getTime();
 

@@ -2,12 +2,13 @@ import React from "react";
 import type { WireDevice } from "../../lib/protoWire";
 import { serverNow } from "../../lib/serverClock";
 import { cn } from "../../lib/utils";
-import { DeviceIcon, deviceName, EndButton, LimitedNote, PlaceSource } from "./DeviceParts";
-import { networkName, placeName } from "./devicePlace";
-import { formatLastUsed, formatMoment } from "./deviceTime";
-import { FormError } from "./SettingsParts";
+import { DeviceIcon, deviceName, EndButton, LimitedNote } from "./DeviceParts";
+import { networkName, placeName } from "../shared/devicePlace";
+import { formatLastUsed, formatMoment } from "../shared/deviceTime";
+import { FormError } from "../shared/FormError";
 import type { OwnAccount } from "./useAccount";
-import { useSaving } from "./useSaving";
+import { PlaceSource } from "../shared/PlaceSource";
+import { useSaving } from "../shared/useSaving";
 
 export interface DeviceScreenProps {
   isDark: boolean;

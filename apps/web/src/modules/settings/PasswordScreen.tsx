@@ -2,10 +2,11 @@ import React, { useMemo, useState } from "react";
 import { changePassword } from "../../lib/accountApi";
 import { evaluatePasswordStrength } from "../shared/passwordPolicy";
 import { PasswordStrengthHint } from "../shared/PasswordStrengthHint";
-import { formatMoment } from "./deviceTime";
+import { formatMoment } from "../shared/deviceTime";
 import type { OwnAccount } from "./useAccount";
-import { FormError, SettingsField, SettingsNote, SubmitButton } from "./SettingsParts";
-import { useSaving } from "./useSaving";
+import { SettingsField, SettingsNote, SubmitButton } from "./SettingsParts";
+import { FormError } from "../shared/FormError";
+import { useSaving } from "../shared/useSaving";
 
 export interface PasswordScreenProps {
   isDark: boolean;

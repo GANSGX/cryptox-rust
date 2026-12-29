@@ -2,7 +2,7 @@ import { afterPaint, authStep, samePassword } from "./authApi";
 import { loadCrypto } from "./e2ee/crypto";
 import { currentSession } from "./e2ee/secureSession";
 import { ClientError } from "./errors";
-import { ClientWireOp, type AuthRequest, type WireDevice } from "./protoWire";
+import { ClientWireOp, type AuthRequest, type WireDevice, type WireLoginNotice } from "./protoWire";
 
 export interface DeviceList {
   /** Первым идёт это устройство. */
@@ -51,6 +51,20 @@ export async function endDevice(id: Uint8Array): Promise<void> {
 
 export async function endOtherDevices(): Promise<void> {
   await currentSession().call({ op: ClientWireOp.EndOtherDevices });
+}
+
+/** Уведомления о входах, от старых к новым. */
+export async function fetchLoginNotices(): Promise<{
+  notices: WireLoginNotice[];
+  placeSource: string;
+}> {
+  const resp = await currentSession().call({ op: ClientWireOp.FetchLoginNotices });
+  return { notices: resp.login_notices, placeSource: resp.place_source };
+}
+
+/** «Это я»: хозяин подтверждает вход с другого устройства. */
+export async function confirmLogin(id: Uint8Array): Promise<void> {
+  await currentSession().call({ op: ClientWireOp.ConfirmLogin, device_id: id });
 }
 
 /** Доказывает знание старого пароля и готовит новый. Самих паролей сервер не получает. */
