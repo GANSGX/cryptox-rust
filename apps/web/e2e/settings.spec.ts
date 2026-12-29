@@ -1,6 +1,6 @@
 import { expect, test } from "./support/test";
 import { ClientWireOp } from "../src/lib/proto/wireTypes";
-import { loseReply } from "./support/network";
+import { changeReplies, loseReply } from "./support/network";
 import { paleText } from "./support/paleText";
 import { newPassword, Person } from "./support/person";
 
@@ -73,25 +73,40 @@ test("хозяин завершает чужой вход, а новое уст�
   await anna.openSettings("Устройства");
   const list = screen(anna, "Устройства").getByRole("listitem");
   await expect(list).toHaveCount(1);
-  await expect(list.first()).toContainText("Это устройство");
+  await expect(list.first()).toContainText("В сети");
+  await expect(list.first()).toContainText("Локальная сеть");
   await expect(anna.page.getByRole("button", { name: "Завершить все другие" })).toBeHidden();
 
   // Список обновляется сам, как только кто-то вошёл
   const thief = await anna.enterElsewhere();
   await expect(list).toHaveCount(2);
-  await expect(list.nth(1)).toContainText(/Chrome, Windows|Chrome, Linux|Chrome, Mac/);
+  await expect(list.nth(1)).toContainText(/Chrome \d+, (Windows|Linux|Mac)/);
   await expect(list.nth(1)).toContainText("В сети");
 
   await thief.openSettings("Устройства");
   await expect(screen(thief, "Устройства").getByRole("listitem")).toHaveCount(2);
   await expect(thief.page.getByRole("status")).toContainText("вошли недавно");
   await expect(thief.page.getByRole("button", { name: /Завершить/ })).toHaveCount(0);
+  await screen(thief, "Устройства").getByRole("listitem").nth(1).getByRole("button").click();
+  await expect(screen(thief, "Устройство").getByRole("status")).toContainText("вошли недавно");
+  await expect(thief.page.getByRole("button", { name: /Завершить/ })).toHaveCount(0);
+  await thief.page.keyboard.press("Escape");
   await screen(thief, "Устройства").getByRole("button", { name: "Назад" }).click();
   await thief.page.getByRole("button", { name: "Пароль" }).click();
   await expect(thief.page.getByRole("status")).toContainText("вошли недавно");
   await expect(thief.page.getByLabel("Старый пароль")).toHaveCount(0);
 
-  await anna.page.getByRole("button", { name: /^Завершить Chrome/ }).click();
+  await list.first().getByRole("button").click();
+  const card = screen(anna, "Устройство");
+  await expect(card).toContainText("Это устройство");
+  await expect(card).toContainText("127.0.0.1");
+  await expect(card.getByRole("button", { name: "Завершить" })).toHaveCount(0);
+  await card.getByRole("button", { name: "Назад" }).click();
+  await list.nth(1).getByRole("button").click();
+  await expect(card).toContainText("Первый вход");
+  await card.getByRole("button", { name: "Завершить" }).click();
+  // Показывать больше нечего, поэтому открывается список
+  await expect(card).toBeHidden();
   await expect(list).toHaveCount(1);
   await expect(thief.page.getByRole("button", { name: "Войти" })).toBeVisible();
 
@@ -102,7 +117,45 @@ test("хозяин завершает чужой вход, а новое уст�
   for (const other of [phone, laptop]) {
     await expect(other.page.getByRole("button", { name: "Войти" })).toBeVisible();
   }
-  await expect(list.first()).toContainText("Это устройство");
+  await expect(list.first()).toContainText("В сети");
+});
+
+test("у устройства видно место, модель и VPN", async ({ browser }) => {
+  const anna = await Person.register(browser, "Анна");
+  const { page } = anna;
+  await anna.enterElsewhere();
+  // Сценарии идут с одного компьютера, а его адрес не говорит о месте
+  await changeReplies(page, ClientWireOp.ListDevices, (reply) => {
+    const [own, phone] = reply.devices;
+    const known = { is_local: false, address: "203.0.113.24" };
+    Object.assign(own, known, { city: "Новосибирск", country: "RU" });
+    Object.assign(phone, known, {
+      name: "Chrome 143, Android 16",
+      model: "Pixel 9",
+      country: "NL",
+      is_vpn: true,
+    });
+    reply.place_source = "db-ip.com";
+  });
+  await anna.openSettings("Устройства");
+  const list = screen(anna, "Устройства");
+  await expect(list.getByText("Новосибирск, Россия")).toBeVisible();
+  await expect(list.getByRole("link", { name: "db-ip.com" })).toBeVisible();
+
+  await list.getByRole("button", { name: "Нидерланды, похоже на VPN" }).click();
+  const card = screen(anna, "Устройство");
+  const fact = (name: string) => card.getByRole("term").filter({ hasText: name }).locator("+ dd");
+  await expect(fact("Модель")).toHaveText("Pixel 9");
+  await expect(fact("Место")).toHaveText("Нидерланды");
+  await expect(fact("Сеть")).toHaveText("Похоже на VPN");
+  await expect(fact("IP-адрес")).toHaveText("203.0.113.24");
+  await expect(fact("Первый вход")).toContainText("Сегодня в");
+  await expect(card.getByRole("link", { name: "db-ip.com" })).toHaveAttribute(
+    "href",
+    "https://db-ip.com",
+  );
+  await page.keyboard.press("Escape");
+  await expect(list.getByText("Другие устройства")).toBeVisible();
 });
 
 test("пароль меняется только со старым, а другие устройства выходят", async ({ browser }) => {

@@ -6,6 +6,7 @@ import { signOut } from "../../lib/authApi";
 import { cn } from "../../lib/utils";
 import { ChatAvatar } from "../shared/ChatAvatar";
 import { ConfirmDialog } from "../shared/ConfirmDialog";
+import { DeviceScreen } from "./DeviceScreen";
 import { DevicesScreen } from "./DevicesScreen";
 import { PasswordScreen } from "./PasswordScreen";
 import { ProfileScreen } from "./ProfileScreen";
@@ -18,6 +19,7 @@ const TITLES: Record<SettingsScreen, string> = {
   profile: "Профиль",
   password: "Пароль",
   devices: "Устройства",
+  device: "Устройство",
 };
 
 interface SettingsRowProps {
@@ -102,7 +104,7 @@ export interface SettingsPanelProps {
 
 /** Настройки поверх списка чатов. Открытый чат справа остаётся на месте. */
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isDark, settings, onSignedOut }) => {
-  const { account, screen, isLeaving, setIsLeaving, back } = settings;
+  const { account, screen, device, isLeaving, setIsLeaving, openDevice, back } = settings;
   const { isBusy, error, run } = useSaving();
 
   const handleSignOut = async () => {
@@ -132,7 +134,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isDark, settings, 
                 <ProfileScreen isDark={isDark} account={account} onDone={back} />
               )}
               {screen === "password" && <PasswordScreen isDark={isDark} account={account} />}
-              {screen === "devices" && <DevicesScreen isDark={isDark} account={account} />}
+              {screen === "devices" && (
+                <DevicesScreen isDark={isDark} account={account} onOpen={openDevice} />
+              )}
+              {screen === "device" && device && (
+                <DeviceScreen isDark={isDark} account={account} device={device} />
+              )}
             </div>
           </motion.section>
         )}

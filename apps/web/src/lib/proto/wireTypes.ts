@@ -99,11 +99,20 @@ export interface StoredMessage {
 /** Вход в аккаунт с одного устройства. */
 export interface WireDevice {
   id: Uint8Array;
-  /** Например «Chrome, Windows». Пусто, если узнать не удалось. */
+  /** Например «Chrome 143, Windows 11». Пусто, если узнать не удалось. */
   name: string;
   last_used_ms: number;
   is_current: boolean;
   can_end: boolean;
+  /** Когда с устройства вошли. */
+  created_ms: number;
+  model: string;
+  address: string;
+  /** Код страны, например `RU`. */
+  country: string;
+  city: string;
+  is_local: boolean;
+  is_vpn: boolean;
 }
 
 /** Карточка чата, какой ее присылает сервер. */
@@ -189,6 +198,8 @@ export interface ClientWireResponse {
   devices: WireDevice[];
   /** До какого времени этому устройству нельзя менять пароль и завершать более ранние входы. */
   limited_until_ms: number;
+  /** Сайт базы городов. Пусто, если места на этом сервере не определяются. */
+  place_source: string;
 }
 
 export interface ClientWireWsEvent {
