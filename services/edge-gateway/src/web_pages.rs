@@ -1,6 +1,6 @@
 //! Веб-страницы, встроенные в сервер, и заголовки безопасности.
 
-use crate::{cookies::is_https, state::GatewayState};
+use crate::{cookies::is_https, state::GatewayState, visit::ASKED_HINTS};
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -57,6 +57,7 @@ pub async fn security_headers(
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),
     );
+    headers.insert("accept-ch", HeaderValue::from_static(ASKED_HINTS));
     if is_https {
         // Дальше браузер сам открывает сайт только по HTTPS
         headers.insert(

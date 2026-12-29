@@ -2,11 +2,15 @@
 
 use crate::{
     backups::BackupOptions,
+    places::Places,
     secrets::{ServerSecrets, is_beside_database},
     state::{StateOptions, StorageOptions},
 };
 use embedded_page::OwnHosts;
-use std::{net::SocketAddr, path::PathBuf};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
 const DEFAULT_BACKUP_HOURS: u32 = 24;
@@ -133,6 +137,10 @@ impl ServerConfig {
             every_ms: u64::from(every_hours) * 60 * 60 * 1_000,
             keep: keep as usize,
         });
+        let places = Places::open(
+            get("CRYPTOX_CITY_DB").as_deref().map(Path::new),
+            get("CRYPTOX_VPN_LIST").as_deref().map(Path::new),
+        );
         Ok(Self {
             bind,
             admin_bind,
@@ -146,6 +154,7 @@ impl ServerConfig {
                 min_free_bytes,
                 registrations_per_hour,
                 backups,
+                places,
                 ..defaults
             },
         })

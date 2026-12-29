@@ -198,6 +198,11 @@ impl ClientAddr {
             && (op != ClientWireOp::FinishRegister || self.check(state, &state.limits.register))
     }
 
+    #[must_use]
+    pub const fn ip(self) -> Option<IpAddr> {
+        self.0
+    }
+
     pub fn may_audit_log(self, state: &GatewayState) -> bool {
         self.check(state, &state.limits.log_audit)
     }

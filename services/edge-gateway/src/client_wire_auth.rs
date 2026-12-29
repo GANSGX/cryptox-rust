@@ -6,13 +6,13 @@
 use crate::{
     cookies::Cookies,
     device_cookie::{DEVICE_COOKIE, DEVICE_COOKIE_TTL_MS},
-    device_name::device_name,
     limits::ClientAddr,
     ops::{SignedIn, announce_devices, error_response, execute, execute_public, run_blocking},
     session_auth::{AuthSession, SESSION_REQUIRED_MESSAGE, is_same_origin, set_session_cookie},
     session_registry::SessionRegistry,
     state::GatewayState,
     telemetry::{Outcome, watch_failure},
+    visit::Visit,
 };
 use axum::{
     body::Bytes,
@@ -40,13 +40,13 @@ struct NewCookies {
 struct Browser {
     /// Cookie устройства, с которого в аккаунт уже входили.
     mark: Option<String>,
-    name: String,
+    visit: Visit,
 }
 
 /// Открывает сессию. `None`: пароль сменили, пока человек входил.
-fn open_session(state: &GatewayState, who: &SignedIn, device_name: &str) -> Option<NewCookies> {
+fn open_session(state: &GatewayState, who: &SignedIn, visit: &Visit) -> Option<NewCookies> {
     let now_ms = GatewayState::now_ms();
-    let session = state.sessions.issue(&who.username, device_name, now_ms);
+    let session = state.sessions.issue(&who.username, visit, now_ms);
     // Проверка идет после выдачи: сброс пароля либо виден здесь, либо закроет сессию сам
     let is_current = who.password.is_none_or(|version| {
         let auth = state.gateway.auth_service();
@@ -109,7 +109,7 @@ async fn run_public_op(
         let Some(who) = outcome.signed_in else {
             return (outcome.response, None);
         };
-        match open_session(state, &who, &browser.name) {
+        match open_session(state, &who, &browser.visit) {
             Some(cookies) => (outcome.response, Some(cookies)),
             None => (error_response(PASSWORD_REPLACED), None),
         }
@@ -163,11 +163,12 @@ pub async fn api_client_wire_protobuf(
     };
 
     let op = ClientWireOp::try_from_proto(req.op);
+    let visit = Visit::new(&headers, addr.ip());
     if let Some(op) = op.filter(|op| op.is_public()) {
         let cookies = Cookies::for_request(&state, &headers);
         let browser = Browser {
             mark: cookies.read(&headers, DEVICE_COOKIE),
-            name: device_name(&headers),
+            visit,
         };
         let work = run_public_op(&state, addr, op, req, browser);
         let (body, signed_in) = measured(&state, Some(op), work).await;
@@ -189,6 +190,7 @@ pub async fn api_client_wire_protobuf(
             &error_response(SESSION_REQUIRED_MESSAGE),
         );
     };
+    state.sessions.note_visit(&session.key, &visit);
     let (body, _) = measured(&state, op, run_session_op(&state, session, req)).await;
     proto_response(StatusCode::OK, &body)
 }

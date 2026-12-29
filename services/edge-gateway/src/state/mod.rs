@@ -21,6 +21,7 @@ use crate::{
     disk_space::DiskSpace,
     event_hub::EventHub,
     limits::Limits,
+    places::Places,
     secrets::ServerSecrets,
     session_registry::SessionRegistry,
     telemetry::Operations,
@@ -84,6 +85,8 @@ pub struct StateOptions {
     pub backups: Option<BackupOptions>,
     /// Брать адрес клиента из `X-Forwarded-For`. Включать только за своим прокси.
     pub trust_proxy: bool,
+    /// Базы, по которым адрес превращается в место.
+    pub places: Places,
 }
 
 impl StateOptions {
@@ -100,6 +103,7 @@ impl StateOptions {
             registrations_per_hour: 30,
             backups: None,
             trust_proxy: false,
+            places: Places::default(),
         }
     }
 }
@@ -134,6 +138,7 @@ pub struct GatewayState {
     pub diagnostics: bool,
     pub admin_hosts: OwnHosts,
     pub trust_proxy: bool,
+    pub places: Places,
 }
 
 pub struct ResetTicket {
@@ -213,6 +218,7 @@ impl GatewayState {
             diagnostics: options.diagnostics,
             admin_hosts: options.admin_hosts,
             trust_proxy: options.trust_proxy,
+            places: options.places,
         });
         state.load_accounts()?;
         Ok(state)

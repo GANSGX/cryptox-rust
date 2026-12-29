@@ -2,8 +2,10 @@
 
 use crate::{
     event_hub::resync_event,
+    limits::ClientAddr,
     session_auth::AuthSession,
     state::{Account, GatewayState},
+    visit::Visit,
 };
 use axum::{
     extract::{
@@ -34,6 +36,7 @@ const MAX_FRAME_BYTES: usize = 4 * 1024;
 
 pub async fn ws_upgrade_handler(
     session: AuthSession,
+    addr: ClientAddr,
     ws: WebSocketUpgrade,
     State(state): State<Arc<GatewayState>>,
 ) -> Response {
@@ -44,6 +47,9 @@ pub async fn ws_upgrade_handler(
     if opened >= MAX_SOCKETS_PER_USER {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
+    state
+        .sessions
+        .note_visit(&session.key, &Visit::from_address(addr.ip()));
     ws.max_message_size(MAX_FRAME_BYTES)
         .on_upgrade(move |socket| handle_ws_connection(socket, state, session))
         .into_response()

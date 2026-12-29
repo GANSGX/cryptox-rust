@@ -37,16 +37,27 @@ pub fn check_settled(state: &GatewayState, session: &SessionKey) -> Result<(), S
 
 pub fn list(state: &GatewayState, session: &SessionKey) -> OpResult {
     let own = own_devices(state, session)?;
-    let devices = own.list.into_iter().map(|device| DeviceProto {
-        id: device.id().to_vec(),
-        name: device.data.device_name,
-        last_used_ms: device.data.last_used_ms,
-        is_current: device.is_current,
-        can_end: device.can_end,
+    let devices = own.list.into_iter().map(|device| {
+        let place = state.places.find(&device.data.last_address);
+        DeviceProto {
+            id: device.id().to_vec(),
+            name: device.data.device_name,
+            last_used_ms: device.data.last_used_ms,
+            is_current: device.is_current,
+            can_end: device.can_end,
+            created_ms: device.data.created_ms,
+            model: device.data.device_model,
+            address: device.data.last_address,
+            country: place.country,
+            city: place.city,
+            is_local: place.is_local,
+            is_vpn: place.is_vpn,
+        }
     });
     Ok(ClientWireResponseProto {
         devices: devices.collect(),
         limited_until_ms: own.limited_until_ms,
+        place_source: state.places.source().to_string(),
         ..ok_response()
     })
 }

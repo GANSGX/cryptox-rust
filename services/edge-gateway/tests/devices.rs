@@ -81,7 +81,7 @@ async fn the_owner_sees_every_device_and_ends_a_stranger_at_once() {
     assert_eq!(list.len(), 2);
     assert!(list[0].is_current && !list[0].can_end);
     assert!(!list[1].is_current && list[1].can_end);
-    assert_eq!(list[1].name, "Firefox, Linux");
+    assert_eq!(list[1].name, "Firefox 142, Linux");
 
     let mut own_socket = srv.ws_as("anna").await;
     let (_, mut thief_socket) = srv.ws(&format!("Cookie: {thief}\r\n")).await;
