@@ -10,7 +10,7 @@ use common::{
 };
 use cryptox_proto::{ClientWireOp, SignedSessionToken};
 
-const PRIVATE_OPS: [ClientWireOp; 20] = [
+const PRIVATE_OPS: [ClientWireOp; 22] = [
     ClientWireOp::GetState,
     ClientWireOp::SearchDirectory,
     ClientWireOp::FetchChatKeys,
@@ -31,6 +31,8 @@ const PRIVATE_OPS: [ClientWireOp; 20] = [
     ClientWireOp::ChangeDisplayName,
     ClientWireOp::StartPasswordChange,
     ClientWireOp::FinishPasswordChange,
+    ClientWireOp::FetchLoginNotices,
+    ClientWireOp::ConfirmLogin,
 ];
 
 #[tokio::test]

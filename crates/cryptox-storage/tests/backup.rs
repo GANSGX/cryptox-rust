@@ -6,8 +6,8 @@ use cryptox_proto::{
     ChannelId, EncryptedEnvelope, MessageId, NONCE_LEN, PROTOCOL_VERSION_V1, TenantId, UserId,
 };
 use cryptox_storage::{
-    EncryptedStorageEngine, NewChunk, PersistedSession, StorageError, add_root_key, restore_backup,
-    retire_other_root_keys,
+    EncryptedStorageEngine, LoginNotice, NewChunk, PersistedSession, StorageError, add_root_key,
+    restore_backup, retire_other_root_keys,
 };
 use std::{
     path::Path,
@@ -67,8 +67,17 @@ fn a_copy_of_a_busy_database_is_complete_and_belongs_to_one_moment() {
         device_name: "Chrome 143, Windows 11".to_string(),
         device_model: String::new(),
         last_address: "203.0.113.24".to_string(),
+        is_announced: true,
     };
     engine.put_sessions(tenant, &[([3; 32], session)]).unwrap();
+    let login = LoginNotice {
+        device_id: vec![4; 16],
+        created_ms: NOW,
+        ..LoginNotice::default()
+    };
+    engine
+        .add_login_notice(tenant, user, login.clone())
+        .unwrap();
 
     // Сообщения продолжают приходить, пока снимается копия
     let copy = dir.path().join("copy.redb");
@@ -118,6 +127,13 @@ fn a_copy_of_a_busy_database_is_complete_and_belongs_to_one_moment() {
     let file = restored.fetch_media_chunks(tenant, [1; 16], 0, 1).unwrap();
     assert_eq!(file.0, [vec![9; 5_000]]);
     assert!(restored.load_all_sessions(tenant).unwrap().is_empty());
+    assert_eq!(restored.login_notices(tenant, user).unwrap(), [login]);
+    assert!(
+        restored
+            .login_notices(tenant, UserId::new_v7())
+            .unwrap()
+            .is_empty()
+    );
     assert!(matches!(
         restore(&copy, &ROOT, &target),
         Err(StorageError::File(_))

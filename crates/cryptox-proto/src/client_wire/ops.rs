@@ -34,6 +34,8 @@ pub enum ClientWireOp {
     ChangeDisplayName = 39,
     StartPasswordChange = 40,
     FinishPasswordChange = 41,
+    FetchLoginNotices = 42,
+    ConfirmLogin = 43,
 }
 
 impl ClientWireOp {
@@ -77,6 +79,8 @@ impl ClientWireOp {
             Self::ChangeDisplayName => "name_change",
             Self::StartPasswordChange => "password_change_start",
             Self::FinishPasswordChange => "password_change_finish",
+            Self::FetchLoginNotices => "login_notices_fetch",
+            Self::ConfirmLogin => "login_confirm",
         }
     }
 

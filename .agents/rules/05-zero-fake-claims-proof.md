@@ -24,6 +24,8 @@
 | Завалить человека сообщениями | `edge-gateway/tests/message_flood.rs` |
 | Читать новые сообщения старыми ключами после взлома | `edge-gateway/tests/account_keys.rs` |
 | Выгнать хозяина с нового устройства или сменить пароль, не зная старого | `edge-gateway/tests/devices.rs` |
+| Подтвердить чужой вход за хозяина, спрятать или вытеснить уведомление о нём | `edge-gateway/tests/login_notices.rs`, `cryptox-storage/src/login_notice_table.rs` |
+| Назваться именем мессенджера | `edge-gateway/src/ops/display_name.rs` |
 | Вписать свой текст в список устройств | `edge-gateway/src/visit.rs` |
 
 Новое устройство в тесте получает только то, что отдаёт сервер, и пароль. Этого должно хватить, чтобы открыть всю историю.

@@ -1,4 +1,4 @@
-import type { WireDevice } from "../../lib/protoWire";
+import type { WirePlace } from "../../lib/protoWire";
 
 const LOCAL_NETWORK = "Локальная сеть";
 const LIKELY_VPN = "похоже на VPN";
@@ -11,18 +11,18 @@ function countryName(code: string): string {
 }
 
 /** Например «Новосибирск, Россия». Пусто, если место неизвестно. */
-export function placeName({ city, country }: WireDevice): string {
+export function placeName({ city, country }: WirePlace): string {
   return [city, countryName(country)].filter(Boolean).join(", ");
 }
 
 /** Необычное в сети устройства: домашняя сеть или VPN. */
-export function networkName({ is_local, is_vpn }: WireDevice): string {
+export function networkName({ is_local, is_vpn }: WirePlace): string {
   if (is_local) return LOCAL_NETWORK;
   return is_vpn ? "Похоже на VPN" : "";
 }
 
 /** Место одной строкой для списка. */
-export function placeSummary(device: WireDevice): string {
+export function placeSummary(device: WirePlace): string {
   if (device.is_local) return LOCAL_NETWORK;
   const place = placeName(device);
   if (!device.is_vpn) return place;

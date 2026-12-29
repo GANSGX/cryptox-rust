@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import type { OwnAccount } from "./useAccount";
-import { FormError, SettingsField, SubmitButton } from "./SettingsParts";
-import { useSaving } from "./useSaving";
+import { SettingsField, SubmitButton } from "./SettingsParts";
+import { FormError } from "../shared/FormError";
+import { useSaving } from "../shared/useSaving";
 
 const MAX_NAME_LENGTH = 64;
 

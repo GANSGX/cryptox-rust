@@ -30,6 +30,19 @@ export function lastActivityMs(peer: ClientDirectoryPeer): number {
   return peer.last_message?.timestamp_ms ?? 0;
 }
 
+/** Ставит служебный чат по времени: ниже закреплённых и тех, где писали позже. */
+export function insertServiceChat(
+  chats: ClientDirectoryPeer[],
+  service: { chat: ClientDirectoryPeer; timeMs: number },
+  pinnedNames: readonly string[],
+): ClientDirectoryPeer[] {
+  const isBelow = (chat: ClientDirectoryPeer) =>
+    !pinnedNames.includes(chat.username) && lastActivityMs(chat) < service.timeMs;
+  const found = chats.findIndex(isBelow);
+  const place = found < 0 ? chats.length : found;
+  return [...chats.slice(0, place), service.chat, ...chats.slice(place)];
+}
+
 /** Сначала закреплённые в своём порядке, за ними остальные от новых к старым. */
 export function orderChats(
   chats: ClientDirectoryPeer[],

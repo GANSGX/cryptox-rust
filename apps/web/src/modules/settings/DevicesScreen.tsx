@@ -3,12 +3,13 @@ import { ChevronRight } from "lucide-react";
 import type { WireDevice } from "../../lib/protoWire";
 import { serverNow } from "../../lib/serverClock";
 import { cn } from "../../lib/utils";
-import { DeviceIcon, deviceName, EndButton, LimitedNote, PlaceSource } from "./DeviceParts";
-import { placeName, placeSummary } from "./devicePlace";
-import { formatLastUsed } from "./deviceTime";
-import { FormError } from "./SettingsParts";
+import { DeviceIcon, deviceName, EndButton, LimitedNote } from "./DeviceParts";
+import { placeName, placeSummary } from "../shared/devicePlace";
+import { formatLastUsed } from "../shared/deviceTime";
+import { FormError } from "../shared/FormError";
 import type { OwnAccount } from "./useAccount";
-import { useSaving } from "./useSaving";
+import { PlaceSource } from "../shared/PlaceSource";
+import { useSaving } from "../shared/useSaving";
 
 interface DeviceListProps {
   isDark: boolean;

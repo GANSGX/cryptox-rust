@@ -110,7 +110,8 @@ impl Limits {
                 | Op::EndOtherDevices
                 | Op::ChangeDisplayName
                 | Op::StartPasswordChange
-                | Op::FinishPasswordChange,
+                | Op::FinishPasswordChange
+                | Op::ConfirmLogin,
             ) => &self.account,
             Some(
                 Op::SendChatMessage

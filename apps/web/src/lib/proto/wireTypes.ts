@@ -30,6 +30,8 @@ export const ClientWireOp = {
   ChangeDisplayName: 39,
   StartPasswordChange: 40,
   FinishPasswordChange: 41,
+  FetchLoginNotices: 42,
+  ConfirmLogin: 43,
 } as const;
 
 export type ClientWireOpCode = (typeof ClientWireOp)[keyof typeof ClientWireOp];
@@ -96,8 +98,40 @@ export interface StoredMessage {
   is_read_by_peer: boolean;
 }
 
+/** Примерное место по адресу. Неизвестное пусто. */
+export interface WirePlace {
+  /** Код страны, например `RU`. */
+  country: string;
+  city: string;
+  is_local: boolean;
+  is_vpn: boolean;
+}
+
+/** Чем закончился вход, о котором уведомили. */
+export const LoginState = {
+  /** Устройство в аккаунте, хозяин ещё не ответил. */
+  Open: 0,
+  Confirmed: 1,
+  /** Вход завершил хозяин. */
+  Ended: 2,
+  /** Устройство вышло само, или срок входа истёк. */
+  Left: 3,
+} as const;
+
+/** Уведомление о входе. Возможности посчитаны для этого устройства. */
+export interface WireLoginNotice extends WirePlace {
+  /** Тот же номер, что в списке устройств. */
+  id: Uint8Array;
+  name: string;
+  created_ms: number;
+  state: number;
+  is_own: boolean;
+  can_end: boolean;
+  can_confirm: boolean;
+}
+
 /** Вход в аккаунт с одного устройства. */
-export interface WireDevice {
+export interface WireDevice extends WirePlace {
   id: Uint8Array;
   /** Например «Chrome 143, Windows 11». Пусто, если узнать не удалось. */
   name: string;
@@ -108,11 +142,6 @@ export interface WireDevice {
   created_ms: number;
   model: string;
   address: string;
-  /** Код страны, например `RU`. */
-  country: string;
-  city: string;
-  is_local: boolean;
-  is_vpn: boolean;
 }
 
 /** Карточка чата, какой ее присылает сервер. */
@@ -200,6 +229,8 @@ export interface ClientWireResponse {
   limited_until_ms: number;
   /** Сайт базы городов. Пусто, если места на этом сервере не определяются. */
   place_source: string;
+  /** Уведомления о входах, от старых к новым. */
+  login_notices: WireLoginNotice[];
 }
 
 export interface ClientWireWsEvent {

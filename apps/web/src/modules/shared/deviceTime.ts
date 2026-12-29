@@ -1,4 +1,4 @@
-import { formatDateSeparatorLabel, formatShortTime } from "../shared/chatFormatters";
+import { formatDateSeparatorLabel, formatShortTime } from "./chatFormatters";
 
 /** Открытая вкладка напоминает о себе каждые 15 секунд. */
 const ONLINE_MS = 60_000;

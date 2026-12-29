@@ -42,6 +42,20 @@ const DEVICE_SCHEMA: MessageSchema = {
   is_vpn: { tag: 12, type: "bool" },
 };
 
+const LOGIN_NOTICE_SCHEMA: MessageSchema = {
+  id: { tag: 1, type: "bytes" },
+  name: { tag: 2, type: "string" },
+  created_ms: { tag: 3, type: "uint" },
+  country: { tag: 4, type: "string" },
+  city: { tag: 5, type: "string" },
+  is_local: { tag: 6, type: "bool" },
+  is_vpn: { tag: 7, type: "bool" },
+  state: { tag: 8, type: "uint" },
+  is_own: { tag: 9, type: "bool" },
+  can_end: { tag: 10, type: "bool" },
+  can_confirm: { tag: 11, type: "bool" },
+};
+
 const STORED_MESSAGE_SCHEMA: MessageSchema = {
   envelope: { tag: 1, type: "bytes" },
   is_read_by_peer: { tag: 2, type: "bool" },
@@ -106,6 +120,7 @@ export const RESPONSE_SCHEMA: MessageSchema = {
   devices: { tag: 18, type: DEVICE_SCHEMA, repeated: true },
   limited_until_ms: { tag: 19, type: "uint" },
   place_source: { tag: 20, type: "string" },
+  login_notices: { tag: 21, type: LOGIN_NOTICE_SCHEMA, repeated: true },
 };
 
 export const WS_EVENT_SCHEMA: MessageSchema = {

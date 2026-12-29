@@ -18,6 +18,7 @@ mod group_commit;
 mod hidden_table;
 mod key_log_table;
 mod key_ring;
+mod login_notice_table;
 mod media_table;
 mod message_table;
 mod private_data_table;
@@ -31,6 +32,7 @@ mod watermark_table;
 pub use backup::{BackupInfo, restore_backup, verify_backup};
 pub use chat_table::SavedChat;
 pub use key_ring::{add_root_key, retire_other_root_keys};
+pub use login_notice_table::{LoginAnswer, LoginNotice};
 pub use media_table::{ChunkOutcome, MediaId, NewChunk, StoredMedia};
 pub use message_table::HistoryRange;
 pub use secret_table::{SecretName, ServiceKey};
@@ -48,8 +50,9 @@ use std::{
 };
 use tables::{
     ACCOUNTS_TABLE, CHAT_KEYS_TABLE, CHATS_TABLE, HIDDEN_MESSAGES_TABLE, KEY_LOG_TABLE,
-    MEDIA_CHUNKS_TABLE, MEDIA_TABLE, MESSAGE_BYTES_TABLE, MESSAGES_TIMELINE_TABLE,
-    PRIVATE_DATA_TABLE, READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE, SESSIONS_TABLE,
+    LOGIN_NOTICES_TABLE, MEDIA_CHUNKS_TABLE, MEDIA_TABLE, MESSAGE_BYTES_TABLE,
+    MESSAGES_TIMELINE_TABLE, PRIVATE_DATA_TABLE, READ_WATERMARKS_TABLE, SERVER_SECRETS_TABLE,
+    SESSIONS_TABLE,
 };
 use thiserror::Error;
 
@@ -169,6 +172,7 @@ impl EncryptedStorageEngine {
         for table in [
             PRIVATE_DATA_TABLE,
             SESSIONS_TABLE,
+            LOGIN_NOTICES_TABLE,
             SERVER_SECRETS_TABLE,
             MEDIA_TABLE,
             MESSAGE_BYTES_TABLE,

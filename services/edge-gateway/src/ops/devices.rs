@@ -1,6 +1,6 @@
 //! Устройства, с которых открыт аккаунт.
 
-use super::{OpResult, caller, ok_response};
+use super::{OpResult, caller, login_notices, ok_response};
 use crate::{
     session_auth::SESSION_REQUIRED_MESSAGE,
     session_registry::{Devices, SessionKey},
@@ -19,7 +19,7 @@ pub fn announce(state: &GatewayState, username: &str) {
         .publish_to(&[username], "devices_changed", username, username, 0);
 }
 
-fn own_devices(state: &GatewayState, session: &SessionKey) -> Result<Devices, String> {
+pub(super) fn own_devices(state: &GatewayState, session: &SessionKey) -> Result<Devices, String> {
     state
         .sessions
         .devices(session, GatewayState::now_ms())
@@ -75,6 +75,7 @@ pub fn end(state: &GatewayState, session: &SessionKey, req: &ClientWireRequestPr
             return Err(TOO_NEW.to_string());
         }
         state.sessions.revoke(&device.key);
+        login_notices::note_ended(state, &me, &req.device_id);
         announce(state, &me.username);
     }
     Ok(ok_response())
