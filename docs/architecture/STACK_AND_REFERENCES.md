@@ -4,7 +4,7 @@
 
 | Откуда | Что взято |
 |---|---|
-| Telegram | Удобство: вход с нового устройства сразу открывает всю историю, поиск по `@username`. Что показывать об устройстве ([описание](https://core.telegram.org/constructor/authorization)) |
+| Telegram | Удобство: вход с нового устройства сразу открывает всю историю, поиск по `@username`. Что показывать об устройстве ([описание](https://core.telegram.org/constructor/authorization)) и уведомления о входах ([описание](https://core.telegram.org/constructor/updateNewAuthorization)) |
 | WhatsApp | Открытый журнал ключей на библиотеке `akd` ([описание](https://github.com/facebook/akd)) |
 | Apple iMessage | Проверка ключей работает сама, без участия человека ([описание](https://security.apple.com/blog/imessage-contact-key-verification/)) |
 | Signal | Предел на каждый вид запросов |
@@ -22,6 +22,7 @@
 | `dashmap` | Общие карты в памяти |
 | `tracing` | Журнал сервера |
 | `maxminddb`, `ipnet` | Место входа по адресу, сети VPN |
+| `unicode-security` | Похожие буквы из разных алфавитов в именах (UTS 39) |
 
 ## 3. Шифрование
 
