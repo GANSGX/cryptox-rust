@@ -1,95 +1,96 @@
 import React from "react";
-import { Laptop, Smartphone } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { WireDevice } from "../../lib/protoWire";
 import { serverNow } from "../../lib/serverClock";
 import { cn } from "../../lib/utils";
-import { formatLastUsed, formatMoment } from "./deviceTime";
-import { FormError, SettingsNote } from "./SettingsParts";
+import { DeviceIcon, deviceName, EndButton, LimitedNote, PlaceSource } from "./DeviceParts";
+import { placeName, placeSummary } from "./devicePlace";
+import { formatLastUsed } from "./deviceTime";
+import { FormError } from "./SettingsParts";
 import type { OwnAccount } from "./useAccount";
 import { useSaving } from "./useSaving";
 
-interface DeviceRowProps {
+interface DeviceListProps {
   isDark: boolean;
-  isBusy: boolean;
-  device: WireDevice;
-  onEnd: () => void;
+  label: string;
+  devices: WireDevice[];
+  onOpen: (device: WireDevice) => void;
 }
 
-const DeviceRow: React.FC<DeviceRowProps> = ({ isDark, isBusy, device, onEnd }) => {
-  const Icon = /iPhone|iPad|Android/.test(device.name) ? Smartphone : Laptop;
-  const name = device.name || "Неизвестное устройство";
-  return (
-    <li className="flex items-center gap-3.5 rounded-2xl px-3 py-2.5">
-      <Icon className={cn("h-6 w-6 shrink-0", isDark ? "text-zinc-400" : "text-zinc-500")} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[14.5px] font-medium">{name}</p>
-        <p className={cn("text-[12.5px]", device.is_current ? "text-sky-500" : "text-zinc-500")}>
-          {device.is_current ? "Это устройство" : formatLastUsed(device.last_used_ms, serverNow())}
-        </p>
-      </div>
-      {device.can_end && (
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={onEnd}
-          aria-label={`Завершить ${name}`}
-          className={cn(
-            "shrink-0 rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50",
-            isDark ? "text-rose-400 hover:bg-rose-500/12" : "text-rose-600 hover:bg-rose-50",
-          )}
-        >
-          Завершить
-        </button>
-      )}
-    </li>
-  );
-};
+const DeviceList: React.FC<DeviceListProps> = ({ isDark, label, devices, onOpen }) => (
+  <>
+    <h3 className="px-3 pt-2 pb-1 text-[12.5px] font-medium text-zinc-500">{label}</h3>
+    <ul aria-label={label} className="space-y-0.5">
+      {devices.map((device) => {
+        const place = placeSummary(device);
+        return (
+          <li key={device.id.join()}>
+            <button
+              type="button"
+              onClick={() => onOpen(device)}
+              className={cn(
+                "flex w-full items-center gap-3.5 rounded-2xl px-3 py-2.5 text-left transition-colors cursor-pointer",
+                isDark ? "hover:bg-zinc-800/45" : "hover:bg-zinc-100",
+              )}
+            >
+              <DeviceIcon isDark={isDark} device={device} className="h-6 w-6" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14.5px] font-medium">
+                  {deviceName(device)}
+                </span>
+                {place && (
+                  <span className="block truncate text-[12.5px] text-zinc-500">{place}</span>
+                )}
+                <span
+                  className={cn(
+                    "block text-[12.5px]",
+                    device.is_current ? "text-sky-500" : "text-zinc-500",
+                  )}
+                >
+                  {formatLastUsed(device.last_used_ms, serverNow())}
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  </>
+);
 
 export interface DevicesScreenProps {
   isDark: boolean;
   account: OwnAccount;
+  onOpen: (device: WireDevice) => void;
 }
 
-export const DevicesScreen: React.FC<DevicesScreenProps> = ({ isDark, account }) => {
+export const DevicesScreen: React.FC<DevicesScreenProps> = ({ isDark, account, onOpen }) => {
   const { isBusy, error, run } = useSaving();
-  const { devices = [], limitedUntilMs = 0 } = account.devices ?? {};
-  const canEndAll = limitedUntilMs === 0 && devices.length > 1;
+  const { devices = [], limitedUntilMs = 0, placeSource = "" } = account.devices ?? {};
+  const current = devices.filter((device) => device.is_current);
+  const others = devices.filter((device) => !device.is_current);
+  const hasPlaces = devices.some((device) => placeName(device));
 
   return (
-    <div className="px-2 pt-1">
-      <ul aria-label="Устройства" className="space-y-0.5">
-        {devices.map((device) => (
-          <DeviceRow
-            key={device.id.join()}
-            isDark={isDark}
-            isBusy={isBusy}
-            device={device}
-            onEnd={() => void run(() => account.end(device.id))}
-          />
-        ))}
-      </ul>
+    <div className="px-2 pb-3">
+      <DeviceList isDark={isDark} label="Это устройство" devices={current} onOpen={onOpen} />
+      {others.length > 0 && (
+        <DeviceList isDark={isDark} label="Другие устройства" devices={others} onOpen={onOpen} />
+      )}
+      {limitedUntilMs === 0 && others.length > 0 && (
+        <EndButton
+          isDark={isDark}
+          isBusy={isBusy}
+          label="Завершить все другие"
+          onEnd={() => void run(account.endOthers)}
+        />
+      )}
       <div className="space-y-3 px-2 pt-2">
         <FormError isDark={isDark} text={error} />
-        {limitedUntilMs > 0 && (
-          <SettingsNote isDark={isDark}>
-            На этом устройстве вы вошли недавно. Завершить те, что вошли раньше, с него можно будет{" "}
-            {formatMoment(limitedUntilMs)}.
-          </SettingsNote>
-        )}
+        {limitedUntilMs > 0 && <LimitedNote isDark={isDark} untilMs={limitedUntilMs} />}
+        {hasPlaces && placeSource && <PlaceSource site={placeSource} />}
       </div>
-      {canEndAll && (
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={() => void run(account.endOthers)}
-          className={cn(
-            "mt-1 w-full rounded-2xl px-3 py-2.5 text-left text-[14.5px] font-medium transition-colors cursor-pointer disabled:opacity-50",
-            isDark ? "text-rose-400 hover:bg-rose-500/12" : "text-rose-600 hover:bg-rose-50",
-          )}
-        >
-          Завершить все другие
-        </button>
-      )}
     </div>
   );
 };

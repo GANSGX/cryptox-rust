@@ -76,9 +76,10 @@ impl SessionRegistry {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::visit::Visit;
 
     fn enter(reg: &SessionRegistry, at_ms: u64) -> SessionKey {
-        SessionRegistry::key_for(&reg.issue("anna", "Chrome, Windows", at_ms))
+        SessionRegistry::key_for(&reg.issue("anna", &Visit::default(), at_ms))
     }
 
     fn can_end(reg: &SessionRegistry, own: &SessionKey, other: &SessionKey, now_ms: u64) -> bool {
@@ -112,7 +113,7 @@ mod tests {
         let old = enter(&reg, 0);
         let own = enter(&reg, 10);
         let recent = enter(&reg, 20);
-        reg.issue("boris", "", 30);
+        reg.issue("boris", &Visit::default(), 30);
         let keys = |now_ms| -> Vec<SessionKey> {
             let devices = reg.devices(&own, now_ms).unwrap();
             devices.list.iter().map(|d| d.key).collect()

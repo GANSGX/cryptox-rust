@@ -9,6 +9,8 @@ export interface DeviceList {
   devices: WireDevice[];
   /** Вход новый: до этого времени нельзя менять пароль и завершать более ранние. Ноль: можно. */
   limitedUntilMs: number;
+  /** Чья база городов: её владелец просит ссылку рядом с местом. */
+  placeSource: string;
 }
 
 let ownName: Promise<string> | undefined;
@@ -36,7 +38,11 @@ export async function changeOwnName(name: string): Promise<string> {
 
 export async function fetchDevices(): Promise<DeviceList> {
   const resp = await currentSession().call({ op: ClientWireOp.ListDevices });
-  return { devices: resp.devices, limitedUntilMs: resp.limited_until_ms };
+  return {
+    devices: resp.devices,
+    limitedUntilMs: resp.limited_until_ms,
+    placeSource: resp.place_source,
+  };
 }
 
 export async function endDevice(id: Uint8Array): Promise<void> {

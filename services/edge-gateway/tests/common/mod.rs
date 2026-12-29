@@ -3,6 +3,7 @@
 #![allow(dead_code, clippy::expect_used, clippy::unwrap_used)]
 
 pub mod accounts;
+pub mod city_base;
 pub mod device;
 pub mod services;
 pub mod wait;

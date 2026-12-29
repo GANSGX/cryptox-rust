@@ -52,6 +52,9 @@ pub struct ClientWireResponseProto {
     /// Ноль: можно уже сейчас.
     #[prost(uint64, tag = "19")]
     pub limited_until_ms: u64,
+    /// Чья база городов. Пусто, если места на этом сервере не определяются.
+    #[prost(string, tag = "20")]
+    pub place_source: String,
 }
 
 /// Вход в аккаунт с одного устройства.
@@ -59,7 +62,7 @@ pub struct ClientWireResponseProto {
 pub struct DeviceProto {
     #[prost(bytes = "vec", tag = "1")]
     pub id: Vec<u8>,
-    /// Например «Chrome, Windows». Пусто, если узнать не удалось.
+    /// Например «Chrome 143, Windows 11». Пусто, если узнать не удалось.
     #[prost(string, tag = "2")]
     pub name: String,
     #[prost(uint64, tag = "3")]
@@ -70,6 +73,22 @@ pub struct DeviceProto {
     /// Может ли спрашивающее устройство его завершить.
     #[prost(bool, tag = "5")]
     pub can_end: bool,
+    /// Когда с устройства вошли.
+    #[prost(uint64, tag = "6")]
+    pub created_ms: u64,
+    #[prost(string, tag = "7")]
+    pub model: String,
+    #[prost(string, tag = "8")]
+    pub address: String,
+    /// Код страны, например `RU`.
+    #[prost(string, tag = "9")]
+    pub country: String,
+    #[prost(string, tag = "10")]
+    pub city: String,
+    #[prost(bool, tag = "11")]
+    pub is_local: bool,
+    #[prost(bool, tag = "12")]
+    pub is_vpn: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]

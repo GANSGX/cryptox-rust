@@ -7,7 +7,7 @@ mod devices;
 
 pub use devices::Devices;
 
-use crate::hex::to_hex;
+use crate::{hex::to_hex, visit::Visit};
 use cryptox_proto::TenantId;
 use cryptox_storage::{EncryptedStorageEngine, PersistedSession};
 use dashmap::DashMap;
@@ -91,7 +91,7 @@ impl SessionRegistry {
     /// Создает сессию и возвращает токен для cookie. Сам токен на сервере не сохраняется.
     /// Когда входов слишком много, место уступает самый давно не нужный. Сначала из новых: иначе
     /// вор вытеснил бы хозяина, просто входя много раз подряд.
-    pub fn issue(&self, username: &str, device_name: &str, now_ms: u64) -> String {
+    pub fn issue(&self, username: &str, visit: &Visit, now_ms: u64) -> String {
         let mut own: Vec<(bool, u64, SessionKey)> = self
             .keys_of(username)
             .into_iter()
@@ -116,7 +116,9 @@ impl SessionRegistry {
             username: username.to_string(),
             created_ms: now_ms,
             last_used_ms: now_ms,
-            device_name: device_name.to_string(),
+            device_name: visit.name.clone(),
+            device_model: visit.model.clone(),
+            last_address: visit.address.clone(),
         };
         self.persist(&[(key, data.clone())]);
         self.insert(
@@ -138,6 +140,31 @@ impl SessionRegistry {
         }
         rec.data.last_used_ms = rec.data.last_used_ms.max(now_ms);
         Some(rec.data.username.clone())
+    }
+
+    /// Запоминает, с какого браузера и адреса пришли сейчас. Заодно получают название входы,
+    /// открытые до появления списка устройств. На диск попадает с ближайшим `save_activity`.
+    pub fn note_visit(&self, key: &SessionKey, visit: &Visit) {
+        let Some(mut rec) = self.sessions.get_mut(key) else {
+            return;
+        };
+        let mut is_changed = false;
+        let mut note = |known: &mut String, seen: &String| {
+            if known != seen {
+                known.clone_from(seen);
+                is_changed = true;
+            }
+        };
+        if !visit.address.is_empty() {
+            note(&mut rec.data.last_address, &visit.address);
+        }
+        if !visit.name.is_empty() {
+            note(&mut rec.data.device_name, &visit.name);
+            note(&mut rec.data.device_model, &visit.model);
+        }
+        if is_changed {
+            rec.persisted_ms = 0;
+        }
     }
 
     /// Сохраняет время последнего использования сессий одной записью на диск.
@@ -220,13 +247,13 @@ mod tests {
     #[test]
     fn session_expires_and_is_revoked() {
         let reg = SessionRegistry::default();
-        let token = reg.issue("anna", "", 1_000);
+        let token = reg.issue("anna", &Visit::default(), 1_000);
         let key = SessionRegistry::key_for(&token);
         assert_eq!(reg.resolve(&key, 2_000).as_deref(), Some("anna"));
         assert!(reg.resolve(&key, 2_000 + SESSION_IDLE_TTL_MS).is_none());
 
-        let first = SessionRegistry::key_for(&reg.issue("anna", "", 1_000));
-        let other = SessionRegistry::key_for(&reg.issue("boris", "", 1_000));
+        let first = SessionRegistry::key_for(&reg.issue("anna", &Visit::default(), 1_000));
+        let other = SessionRegistry::key_for(&reg.issue("boris", &Visit::default(), 1_000));
         reg.revoke_user("anna");
         assert!(reg.resolve(&first, 1_001).is_none());
         assert!(reg.resolve(&other, 1_001).is_some());
@@ -235,7 +262,7 @@ mod tests {
     #[test]
     fn active_session_still_hits_absolute_limit() {
         let reg = SessionRegistry::default();
-        let key = SessionRegistry::key_for(&reg.issue("anna", "", 0));
+        let key = SessionRegistry::key_for(&reg.issue("anna", &Visit::default(), 0));
         let step = SESSION_IDLE_TTL_MS / 2;
         let mut now = 0;
         while now + step < SESSION_ABSOLUTE_TTL_MS {
@@ -248,9 +275,9 @@ mod tests {
     #[test]
     fn sessions_per_user_are_bounded() {
         let reg = SessionRegistry::default();
-        let owner = SessionRegistry::key_for(&reg.issue("anna", "", 0));
+        let owner = SessionRegistry::key_for(&reg.issue("anna", &Visit::default(), 0));
         for i in 0..100 {
-            reg.issue("anna", "", NEW_SESSION_MS + i);
+            reg.issue("anna", &Visit::default(), NEW_SESSION_MS + i);
         }
         assert!(reg.resolve(&owner, NEW_SESSION_MS + 100).is_some());
         assert_eq!(reg.sessions.len(), MAX_SESSIONS_PER_USER);

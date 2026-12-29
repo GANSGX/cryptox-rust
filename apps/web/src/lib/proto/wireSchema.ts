@@ -33,6 +33,13 @@ const DEVICE_SCHEMA: MessageSchema = {
   last_used_ms: { tag: 3, type: "uint" },
   is_current: { tag: 4, type: "bool" },
   can_end: { tag: 5, type: "bool" },
+  created_ms: { tag: 6, type: "uint" },
+  model: { tag: 7, type: "string" },
+  address: { tag: 8, type: "string" },
+  country: { tag: 9, type: "string" },
+  city: { tag: 10, type: "string" },
+  is_local: { tag: 11, type: "bool" },
+  is_vpn: { tag: 12, type: "bool" },
 };
 
 const STORED_MESSAGE_SCHEMA: MessageSchema = {
@@ -98,6 +105,7 @@ export const RESPONSE_SCHEMA: MessageSchema = {
   keys_outdated: { tag: 17, type: "bool" },
   devices: { tag: 18, type: DEVICE_SCHEMA, repeated: true },
   limited_until_ms: { tag: 19, type: "uint" },
+  place_source: { tag: 20, type: "string" },
 };
 
 export const WS_EVENT_SCHEMA: MessageSchema = {

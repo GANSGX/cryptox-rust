@@ -1,6 +1,12 @@
 import type { Page, Route } from "@playwright/test";
 import { decodeClientWireResponse } from "../../src/lib/proto/wireCodec";
-import { ClientWireOp, type ClientWireOpCode } from "../../src/lib/proto/wireTypes";
+import { encodeMessage } from "../../src/lib/proto/protoTable";
+import { RESPONSE_SCHEMA } from "../../src/lib/proto/wireSchema";
+import {
+  ClientWireOp,
+  type ClientWireOpCode,
+  type ClientWireResponse,
+} from "../../src/lib/proto/wireTypes";
 
 const WIRE = "**/rpc/v1/client-wire";
 
@@ -56,4 +62,19 @@ export async function forgeKeyLog(page: Page): Promise<() => Promise<void>> {
   };
   await page.route(WIRE, handler);
   return () => page.unroute(WIRE, handler);
+}
+
+/** Меняет ответы сервера на такую операцию. */
+export async function changeReplies(
+  page: Page,
+  op: ClientWireOpCode,
+  change: (reply: ClientWireResponse) => void,
+): Promise<void> {
+  await page.route(WIRE, async (route) => {
+    if (opOf(route) !== op) return route.fallback();
+    const response = await route.fetch();
+    const reply = decodeClientWireResponse(new Uint8Array(await response.body()));
+    change(reply);
+    return route.fulfill({ response, body: Buffer.from(encodeMessage(RESPONSE_SCHEMA, reply)) });
+  });
 }
